@@ -31,11 +31,17 @@ Run from the repository root.
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint, warnings as errors | M0-T2 |
 | `cargo deny check licenses bans sources` | License allow-list, banned crates, crates.io-only sources | M0-T2 |
 | `cargo llvm-cov -p radium-core --fail-under-lines 90` | Core line coverage gate (MNT-04) | M0-T3 |
+| `cargo deny --manifest-path crates/core/Cargo.toml check bans` | Refuses any crate in core that is not on its allow-list | M0-T2 |
 | `cargo audit` | Security advisories | M0-T3 |
 
 **There is no CI until M0-T3.** The TypeScript workflow was removed in M0-T1.
 
-Local setup: Rust stable through rustup, 1.95 or later (egui 0.38.1 needs it). The user runs any `sudo` command; never run it yourself.
+Local setup:
+
+- Install rustup; it then installs the Rust version pinned in `rust-toolchain.toml`. Update that pin deliberately, and check the list in `clippy.toml` against the new version.
+- `cargo install cargo-deny --version 0.22.3 --locked`
+- Running the app under X11 on Ubuntu needs `sudo apt install libxkbcommon-x11-0`. The user runs any `sudo` command; never run it yourself.
+- In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see M1-T5 in the plan).
 
 ## Layers (Section 11, MNT-02)
 
@@ -47,7 +53,11 @@ Three crates, with dependencies one way only: `app → layout → core`.
 | `radium-layout` | `crates/layout` | Document to Typst content, block images, position map, paged layout, PDF, bundled fonts | egui, files, network |
 | `radium-app` | `crates/app` | Window, canvas, input, panels, dialogs, clipboard, file reads and writes, threads | Typst directly |
 
-Three checks enforce this once M0-T2 sets them up: the compiler (crate dependencies), `cargo deny` (banned crates in core's tree) and clippy (`std::fs`, `std::net` and `std::process` disallowed in `core` and `layout`).
+Three checks enforce this:
+
+- **Compiler:** a crate can use only what its `Cargo.toml` lists. Rust warns about unused dependencies, so add the links between our crates when they are first needed.
+- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and bans common network crates. Add the matching rule for Typst (`radium-layout` only) when Typst is added.
+- **clippy:** `clippy.toml` lists the items of `std::fs`, `std::net` and `std::process` that `core` and `layout` must not use. `radium-app` opts out at the top of `main.rs`.
 
 If a feature seems to need a forbidden import, the design is wrong. Move the code to the right crate, or pass the data in as an argument. Never weaken a rule to make an import pass without the user's approval.
 

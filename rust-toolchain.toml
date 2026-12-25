@@ -1,0 +1,6 @@
+# Pinned so that a new Rust release cannot add warnings that fail the build.
+# Update it deliberately.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]

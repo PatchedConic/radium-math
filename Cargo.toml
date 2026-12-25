@@ -1,0 +1,36 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/layout", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+# default-features is off to leave out two features:
+# - links: would open a browser without showing the address first (SEC-09)
+# - system_fonts: the plan uses bundled fonts only (Section 18)
+eframe = { version = "0.38.1", default-features = false, features = [
+  "accesskit",
+  "clipboard",
+  "default_fonts",
+  "wayland",
+  "wgpu",
+  "x11",
+] }
+
+[workspace.lints.rust]
+unsafe_code = "forbid" # MNT-01
+
+[workspace.lints.clippy]
+# MNT-01: every lint exception carries a reason.
+allow_attributes_without_reason = "deny"
+# MNT-02 and SEC-03: the lists are in clippy.toml.
+disallowed_methods = "deny"
+disallowed_types = "deny"
+
+[profile.release]
+# catch_unwind contains a failure in one region or block (REL-02).
+panic = "unwind"

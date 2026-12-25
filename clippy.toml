@@ -1,0 +1,63 @@
+# Standard library items that core and layout must not use (MNT-02, SEC-03).
+# Clippy cannot ban a whole module, so each item is listed. The app crate, which
+# owns files, opts out at the top of its main.rs. List taken from Rust 1.101.0;
+# check it when rust-toolchain.toml changes.
+
+disallowed-methods = [
+  "std::fs::canonicalize",
+  "std::fs::copy",
+  "std::fs::create_dir",
+  "std::fs::create_dir_all",
+  "std::fs::exists",
+  "std::fs::hard_link",
+  "std::fs::metadata",
+  "std::fs::read",
+  "std::fs::read_dir",
+  "std::fs::read_link",
+  "std::fs::read_to_string",
+  "std::fs::remove_dir",
+  "std::fs::remove_dir_all",
+  "std::fs::remove_file",
+  "std::fs::rename",
+  "std::fs::rename_noreplace",
+  "std::fs::set_permissions",
+  "std::fs::set_permissions_nofollow",
+  "std::fs::set_times",
+  "std::fs::set_times_nofollow",
+  "std::fs::soft_link",
+  "std::fs::symlink_metadata",
+  "std::fs::write",
+  "std::path::Path::canonicalize",
+  "std::path::Path::exists",
+  "std::path::Path::is_dir",
+  "std::path::Path::is_file",
+  "std::path::Path::is_symlink",
+  "std::path::Path::metadata",
+  "std::path::Path::read_dir",
+  "std::path::Path::read_link",
+  "std::path::Path::symlink_metadata",
+  "std::path::Path::try_exists",
+  "std::net::ToSocketAddrs::to_socket_addrs",
+  "std::net::hostname",
+  "std::process::abort",
+  "std::process::exit",
+]
+
+disallowed-types = [
+  "std::fs::Dir",
+  "std::fs::DirBuilder",
+  "std::fs::File",
+  "std::fs::HomeDirs",
+  "std::fs::MediaDirs",
+  "std::fs::OpenOptions",
+  "std::fs::ReadDir",
+  "std::net::TcpListener",
+  "std::net::TcpStream",
+  "std::net::UdpSocket",
+  "std::process::Child",
+  "std::process::Command",
+  # Unix only: allow-invalid stops a warning on Windows, where these do not exist.
+  { path = "std::os::unix::net::UnixDatagram", allow-invalid = true },
+  { path = "std::os::unix::net::UnixListener", allow-invalid = true },
+  { path = "std::os::unix::net::UnixStream", allow-invalid = true },
+]

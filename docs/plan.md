@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M0-T2 (Section 21)
+Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M0-T3 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -413,14 +413,17 @@ There are three crates (Rust's unit of compilation): `core` holds the document, 
 **How the rules are enforced.** Three checks are needed, because no single one covers everything:
 
 - **Compiler:** a crate cannot import another crate that is missing from its `Cargo.toml`.
-- **`cargo deny`:** GUI, network and Typst crates are banned from core's dependency tree.
-- **clippy:** `std::fs`, `std::net` and `std::process` are on the disallowed list for `core` and `layout`. They are part of Rust's standard library, so they need no `Cargo.toml` entry and the first two checks cannot see them (SEC-03, calculation has no file or network access).
+- **`cargo deny`:** core may use only the crates on its own allow-list (`crates/core/deny.toml`). In the root `deny.toml`, egui is allowed only in `radium-app`, and common network crates are banned everywhere. Typst gets the same rule as egui when it is added.
+- **clippy:** the file, network and process items of `std::fs`, `std::net` and `std::process` are on the disallowed list for `core` and `layout`. Clippy cannot ban a whole module, so `clippy.toml` lists each item and must be checked when Rust is updated. They are part of Rust's standard library, so they need no `Cargo.toml` entry and the first two checks cannot see them (SEC-03, calculation has no file or network access).
 
 ```text
 radium-math/
   Cargo.toml              workspace, shared versions and lints
+  rust-toolchain.toml     pinned Rust version
+  clippy.toml             standard library items banned outside app
   deny.toml               license, source and ban rules
   crates/
+    core/deny.toml        the only crates core may use
     core/src/
       doc.rs              Document, Block, Text, settings
       edit/               Caret, Selection, Action, apply, undo
@@ -668,7 +671,8 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Pasted Markdown | pulldown-cmark | MIT | core |
 | Property tests (dev) | proptest | MIT or Apache-2.0 | core, layout |
 
-- **Versions** are the latest on crates.io on 2026-12-24 where shown. egui 0.38.1 needs Rust 1.95 or later.
+- **Versions** are the latest on crates.io on 2026-12-24 where shown. egui 0.38.1 needs Rust 1.95 or later; `rust-toolchain.toml` pins 1.101.0.
+- **egui drawing:** `wgpu`, egui's default, which uses DirectX 12, Metal or Vulkan. Revisit if M1 finds graphics defects or slow startup; the alternative is `glow` (OpenGL).
 - **Tools:** rustfmt, clippy, cargo-deny, cargo-audit, cargo-llvm-cov (coverage), cargo-fuzz.
 - **Fonts** must have licenses that allow redistribution. They are chosen in M1.
 - **Not covered yet:** finding the app's data folder (M3-T9), reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
@@ -723,7 +727,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 ### M0 Restart
 
 - [x] M0-T1 Clear the old code from `main` (kept at tag `archive/typescript`). Remove `docs/adr/`, whose surviving decisions are in Section 2 (MNT-06 decisions recorded here). Rewrite `CLAUDE.md` and `README.md` for Rust.
-- [ ] M0-T2 Cargo workspace with the three crates, shared lints, `unsafe` forbidden, the disallowed `std` modules from Section 11, and an empty egui window (MNT-01 no `unsafe`; MNT-02 inward-only layers; MNT-03 Typst and egui each in one crate).
+- [x] M0-T2 Cargo workspace with the three crates, shared lints, `unsafe` forbidden, the disallowed `std` modules from Section 11, and an empty egui window (MNT-01 no `unsafe`; MNT-02 inward-only layers; MNT-03 Typst and egui each in one crate).
 - [ ] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, coverage gate, `cargo deny`, `cargo audit` (MNT-04 ≥ 90% core coverage; MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
 
 ### M1 Editor spike
@@ -735,6 +739,8 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
 - [ ] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
 - [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
 - [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
+  - **Known issue to check on Fedora (Wayland):** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
+  - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and treat it as a blocking defect under pass criterion 5.
 
 **Pass criteria.** All five must hold.
 

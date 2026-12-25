@@ -1,0 +1,8 @@
+# The only crates radium-core may use, directly or indirectly (MNT-02, SEC-03).
+# Anything not listed is refused. Adding one needs the user's approval.
+# Licenses and sources are checked for the whole workspace in /deny.toml.
+
+[bans]
+allow = [
+  { crate = "radium-core" },
+]
