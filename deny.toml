@@ -33,6 +33,8 @@ exceptions = [
   { crate = "error-code", allow = ["BSL-1.0"] },
   # egui's built-in interface fonts. Font licenses that allow bundling.
   { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+  # Through Typst's bibliography support. Permissive, needs no attribution.
+  { crate = "roman-numerals-rs", allow = ["0BSD"] },
 ]
 
 [licenses.private]
@@ -47,6 +49,14 @@ deny = [
   # MNT-03: egui is used only in radium-app.
   { crate = "eframe", wrappers = ["radium-app"] },
   { crate = "egui", wrappers = ["eframe", "egui-wgpu", "egui-winit"] },
+  # MNT-03: Typst is used only in radium-layout. The other wrappers are Typst's
+  # own crates.
+  { crate = "typst", wrappers = ["radium-layout"] },
+  { crate = "typst-layout", wrappers = ["radium-layout", "typst", "typst-render", "typst-svg"] },
+  { crate = "typst-render", wrappers = ["radium-layout"] },
+  { crate = "typst-library", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-realize", "typst-render", "typst-svg"] },
+  { crate = "typst-syntax", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-library", "typst-realize"] },
+  { crate = "typst-assets", wrappers = ["radium-layout", "typst-html", "typst-layout", "typst-library", "typst-render", "typst-svg"] },
   # SEC-07: no network. Common HTTP and TLS crates; not a complete list.
   { crate = "curl" },
   { crate = "hyper" },

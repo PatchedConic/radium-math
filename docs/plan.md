@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M0-T3 (Section 21)
+Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M1-T2 (Section 21); M0-T3 waits for a macOS CI run
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -413,7 +413,7 @@ There are three crates (Rust's unit of compilation): `core` holds the document, 
 **How the rules are enforced.** Three checks are needed, because no single one covers everything:
 
 - **Compiler:** a crate cannot import another crate that is missing from its `Cargo.toml`.
-- **`cargo deny`:** core may use only the crates on its own allow-list (`crates/core/deny.toml`). In the root `deny.toml`, egui is allowed only in `radium-app`, and common network crates are banned everywhere. Typst gets the same rule as egui when it is added.
+- **`cargo deny`:** core may use only the crates on its own allow-list (`crates/core/deny.toml`). In the root `deny.toml`, egui is allowed only in `radium-app`, and common network crates are banned everywhere. Typst is allowed only in `radium-layout`.
 - **clippy:** the file, network and process items of `std::fs`, `std::net` and `std::process` are on the disallowed list for `core` and `layout`. Clippy cannot ban a whole module, so `clippy.toml` lists each item and must be checked when Rust is updated. They are part of Rust's standard library, so they need no `Cargo.toml` entry and the first two checks cannot see them (SEC-03, calculation has no file or network access).
 
 ```text
@@ -529,7 +529,12 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 
 **The hook.** Every glyph Typst draws carries a span (a number identifying its source) and a character offset. If each text run and math node gets its own span, every glyph can be traced back to a position in the document.
 
-**The weak point.** Typst's constructor for numbered spans is private. The public alternative, `Span::from_raw`, is documented as being only for numbers Typst itself produced, and warns that misuse may panic. The spike must therefore show that our own numbers survive layout. This was read in the 0.15.1 source and has not been run.
+**The weak point.** Typst's constructor for numbered spans is private. The public alternative, `Span::from_raw`, is documented as being only for numbers Typst itself produced, and warns that misuse may panic. M1-T1 tested this with Typst 0.15.1: our own numbers survive paragraph layout, and every glyph traced back to its text across line wraps, bold runs, ligatures and accents. Math layout is tested in M1-T3.
+
+**Limits found in M1-T1:**
+
+- **Offsets are 16-bit.** Typst reports 0 for an offset above 65,535 bytes, so a longer run is split into pieces, each with its own span.
+- **Raised accents** are drawn as a separate text item on a shifted baseline. A line cannot be recognized by baseline alone.
 
 **The fallback.** If M1 fails, use a **block editor**: the page still looks typeset, but clicking a block opens it as text with a live preview. It needs no glyph-to-position map, and everything outside the editor stays the same.
 
@@ -551,7 +556,8 @@ impl PositionMap {
 }
 ```
 
-- **Gaps to fill.** Places with no glyph need explicit handling: empty paragraphs, spaces at line ends, and empty math slots, which are drawn as small boxes.
+- **Gaps to fill.** Some places need explicit handling. An empty paragraph gets a no-break space, which draws nothing but gives the caret a line. Spaces at a line end keep their glyphs but have zero width, so their width comes from the font. Empty math slots are drawn as small boxes.
+- **Line wraps.** The position at a wrap has two places on screen, so `Caret` also records a side: line end or line start.
 - **Vertical movement** (Up, Down, Home, End) depends on line breaks, so `app` asks the position map for the target and sends core a "set caret" action.
 
 ### 13.4 Canvas and page breaks
@@ -659,6 +665,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Purpose | Crate | License | Used in |
 | --- | --- | --- | --- |
 | Typesetting, images, PDF | typst 0.15.1 family: typst, typst-library, typst-layout, typst-syntax, typst-render, typst-pdf (pinned exactly) | Apache-2.0 | layout |
+| Bundled fonts for the spike | typst-assets 0.15.1 with its `fonts` feature (pinned exactly); final fonts are chosen in M1-T5 | Apache-2.0; fonts under their own licenses | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image clipboard | arboard | MIT or Apache-2.0 | app |
@@ -667,7 +674,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Zip | zip | MIT | core |
 | Asset names | sha2 | MIT or Apache-2.0 | core |
 | Exact fractions | num-rational, num-bigint | MIT or Apache-2.0 | core |
-| Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core |
+| Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core, layout |
 | Pasted Markdown | pulldown-cmark | MIT | core |
 | Property tests (dev) | proptest | MIT or Apache-2.0 | core, layout |
 
@@ -734,7 +741,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 
 Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst layout good enough to build on?
 
-- [ ] M1-T1 First confirm that our own span numbers survive Typst layout (Section 13.1). Then lay out one paragraph built as Rust content, draw it in egui, and place the caret from glyph spans, including line wraps, bold runs, trailing spaces and an empty paragraph.
+- [x] M1-T1 First confirm that our own span numbers survive Typst layout (Section 13.1). Then lay out one paragraph built as Rust content, draw it in egui, and place the caret from glyph spans, including line wraps, bold runs, trailing spaces and an empty paragraph.
 - [ ] M1-T2 Typing, click to place, drag to select, arrow keys, and accented and Asian text through an input method editor (IME).
 - [ ] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
 - [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.

@@ -57,7 +57,7 @@ Three crates, with dependencies one way only: `app → layout → core`.
 Three checks enforce this:
 
 - **Compiler:** a crate can use only what its `Cargo.toml` lists. Rust warns about unused dependencies, so add the links between our crates when they are first needed.
-- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and bans common network crates. Add the matching rule for Typst (`radium-layout` only) when Typst is added.
+- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and Typst only in `radium-layout`, and bans common network crates.
 - **clippy:** `clippy.toml` lists the items of `std::fs`, `std::net` and `std::process` that `core` and `layout` must not use. `radium-app` opts out at the top of `main.rs`.
 
 If a feature seems to need a forbidden import, the design is wrong. Move the code to the right crate, or pass the data in as an argument. Never weaken a rule to make an import pass without the user's approval.

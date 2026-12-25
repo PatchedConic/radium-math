@@ -21,6 +21,13 @@ eframe = { version = "0.38.1", default-features = false, features = [
   "x11",
 ] }
 
+# Typst is pinned exactly: its Rust interface changes between releases.
+typst = "=0.15.1"
+typst-assets = { version = "=0.15.1", features = ["fonts"] } # bundled fonts
+typst-layout = "=0.15.1"
+typst-render = "=0.15.1"
+unicode-segmentation = "1.12"
+
 [workspace.lints.rust]
 unsafe_code = "forbid" # MNT-01
 
