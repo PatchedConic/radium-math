@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M1-T2 (Section 21); M0-T3 waits for a macOS CI run
+Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M1-T3 (Section 21), after M1-T2 is tried with a real input method on Windows; M0-T3 waits for a macOS CI run
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -542,6 +542,9 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 
 `edit::apply(&State, Action) -> State` is a pure function. `State` is the document plus a selection, and an `Action` is something like insert text, delete, move or toggle bold. All editing behavior is tested here with no window (PLT-02, logic tested without a window).
 
+- **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret.
+- **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo.
+
 ### 13.3 Layout side
 
 For each block, `layout_block(block, result, theme, width)` returns an image and a position map.
@@ -665,7 +668,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Purpose | Crate | License | Used in |
 | --- | --- | --- | --- |
 | Typesetting, images, PDF | typst 0.15.1 family: typst, typst-library, typst-layout, typst-syntax, typst-render, typst-pdf (pinned exactly) | Apache-2.0 | layout |
-| Bundled fonts for the spike | typst-assets 0.15.1 with its `fonts` feature (pinned exactly); final fonts are chosen in M1-T5 | Apache-2.0; fonts under their own licenses | layout |
+| Bundled fonts for the spike | typst-assets 0.15.1 with its `fonts` feature (pinned exactly), and Noto Sans JP as a file for testing Asian text; final fonts are chosen in M1-T5 | Apache-2.0; fonts under their own licenses | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image clipboard | arboard | MIT or Apache-2.0 | app |

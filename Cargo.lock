@@ -3410,22 +3410,26 @@ name = "radium-app"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "radium-core",
  "radium-layout",
 ]
 
 [[package]]
 name = "radium-core"
 version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+]
 
 [[package]]
 name = "radium-layout"
 version = "0.1.0"
 dependencies = [
+ "radium-core",
  "typst",
  "typst-assets",
  "typst-layout",
  "typst-render",
- "unicode-segmentation",
 ]
 
 [[package]]

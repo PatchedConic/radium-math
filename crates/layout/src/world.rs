@@ -19,9 +19,14 @@ pub struct BundledWorld {
     main: FileId,
 }
 
+/// For testing Asian text in M1-T2. Typst falls back to it for characters that
+/// the other fonts lack.
+const JAPANESE_FONT: &[u8] = include_bytes!("../fonts/NotoSansJP-Regular.otf");
+
 /// Loading fonts is slow, so it happens once.
 pub static WORLD: LazyLock<BundledWorld> = LazyLock::new(|| {
     let fonts: Vec<Font> = typst_assets::fonts()
+        .chain([JAPANESE_FONT])
         .flat_map(|data| Font::iter(Bytes::new(data)))
         .collect();
     let path = VirtualPath::new("document").expect("a fixed, valid path");

@@ -6,8 +6,8 @@ mod paragraph;
 mod positions;
 mod world;
 
-pub use paragraph::Run;
-pub use positions::{Caret, CaretRect, Point, PositionMap, Side};
+pub use positions::{Area, CaretRect, Direction, Point, PositionMap};
+use radium_core::edit::Run;
 
 /// Pixels as rows of red, green, blue and alpha bytes, with the colors already
 /// multiplied by alpha.

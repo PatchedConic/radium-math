@@ -8,14 +8,14 @@
     reason = "app is the only crate that may use files and processes (Section 11)"
 )]
 
-mod caret_demo;
+mod editor;
 
 use eframe::egui;
 
-use caret_demo::CaretDemo;
+use editor::Demo;
 
 struct RadiumApp {
-    demo: CaretDemo,
+    demo: Demo,
 }
 
 impl eframe::App for RadiumApp {
@@ -28,10 +28,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Radium Math",
         eframe::NativeOptions::default(),
-        Box::new(|_creation_context| {
-            Ok(Box::new(RadiumApp {
-                demo: CaretDemo::new(),
-            }))
-        }),
+        Box::new(|_creation_context| Ok(Box::new(RadiumApp { demo: Demo::new() }))),
     )
 }

@@ -5,4 +5,5 @@
 [bans]
 allow = [
   { crate = "radium-core" },
+  { crate = "unicode-segmentation" }, # caret steps over whole characters
 ]

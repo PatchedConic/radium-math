@@ -6,6 +6,7 @@
 
 use std::num::NonZeroU64;
 
+use radium_core::edit::Run;
 use typst::World;
 use typst::comemo::Track;
 use typst::engine::{Engine, Route, Sink, Traced};
@@ -19,13 +20,6 @@ use typst::utils::Protected;
 use typst_layout::{Page, layout_document};
 
 use crate::world::WORLD;
-
-/// Text with one format.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Run {
-    pub text: String,
-    pub bold: bool,
-}
 
 /// Blank border around the paragraph in Typst points (1/72 inch), so that the
 /// caret on the first and last lines is not cut off.

@@ -78,3 +78,29 @@ jobs:
       # Fails on known vulnerabilities. Unmaintained crates only give a warning.
       - name: Security advisories (SEC-15)
         run: cargo audit
+
+  # Spike branch only: a Windows program to download and try with a real input
+  # method (M1-T2). It is under "Artifacts" on the run's page.
+  windows-build:
+    name: Windows program
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build
+        run: cargo build --release --locked -p radium-app
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: radium-math-windows
+          path: target/release/radium-app.exe
+          if-no-files-found: error
+          retention-days: 14
