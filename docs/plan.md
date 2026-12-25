@@ -683,7 +683,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 2. **Layout:** position map round trips (caret to rectangle to click gives the same caret), line breaks equal on canvas and page, text extracted from the PDF.
 3. **App:** kept thin, and checked by the release checklist on each OS.
 
-**Continuous integration (CI).** Every push runs format, clippy with warnings as errors, tests with ≥ 90% core line coverage, `cargo deny` and `cargo audit`, on Linux, Windows and macOS.
+**Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. The ≥ 90% core line coverage gate joins in M2-T1, because `cargo llvm-cov` fails while core has no code.
 
 **Release artifacts** (PLT-03, no installer or admin rights).
 
@@ -728,7 +728,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 
 - [x] M0-T1 Clear the old code from `main` (kept at tag `archive/typescript`). Remove `docs/adr/`, whose surviving decisions are in Section 2 (MNT-06 decisions recorded here). Rewrite `CLAUDE.md` and `README.md` for Rust.
 - [x] M0-T2 Cargo workspace with the three crates, shared lints, `unsafe` forbidden, the disallowed `std` modules from Section 11, and an empty egui window (MNT-01 no `unsafe`; MNT-02 inward-only layers; MNT-03 Typst and egui each in one crate).
-- [ ] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, coverage gate, `cargo deny`, `cargo audit` (MNT-04 ≥ 90% core coverage; MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
+- [ ] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, `cargo deny`, `cargo audit`. The coverage gate moved to M2-T1 (MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
 
 ### M1 Editor spike
 
@@ -754,7 +754,7 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
 
 ### M2 Calculation (no UI)
 
-- [ ] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests (UNT-08 exact factors; MNT-04 property tests for units).
+- [ ] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
 - [ ] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
 - [ ] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
 - [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator). Needs Q15.

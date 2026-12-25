@@ -30,16 +30,17 @@ Run from the repository root.
 | `cargo fmt --all --check` | Formatting check (without `--check`, rewrites files) | M0-T2 |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint, warnings as errors | M0-T2 |
 | `cargo deny check licenses bans sources` | License allow-list, banned crates, crates.io-only sources | M0-T2 |
-| `cargo llvm-cov -p radium-core --fail-under-lines 90` | Core line coverage gate (MNT-04) | M0-T3 |
+| `cargo llvm-cov -p radium-core --fail-under-lines 90` | Core line coverage gate (MNT-04) | M2-T1 |
 | `cargo deny --manifest-path crates/core/Cargo.toml check bans` | Refuses any crate in core that is not on its allow-list | M0-T2 |
 | `cargo audit` | Security advisories | M0-T3 |
 
-**There is no CI until M0-T3.** The TypeScript workflow was removed in M0-T1.
+**CI** (`.github/workflows/ci.yml`) runs these on every push: clippy and tests on Linux, Windows and macOS, and the rest on Linux only. The coverage gate joins it in M2-T1, because `cargo llvm-cov` fails while core has no code.
 
 Local setup:
 
 - Install rustup; it then installs the Rust version pinned in `rust-toolchain.toml`. Update that pin deliberately, and check the list in `clippy.toml` against the new version.
 - `cargo install cargo-deny --version 0.22.3 --locked`
+- `cargo install cargo-audit --version 0.23.0 --locked`
 - Running the app under X11 on Ubuntu needs `sudo apt install libxkbcommon-x11-0`. The user runs any `sudo` command; never run it yourself.
 - In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see M1-T5 in the plan).
 

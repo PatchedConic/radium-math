@@ -1,0 +1,80 @@
+# Checks run by GitHub on every push (plan Section 18).
+#
+# Each action is pinned to an exact commit, because a version tag can later be
+# moved to different code. The comment beside it gives the matching version.
+# Choose versions published at least one day ago (CLAUDE.md).
+name: CI
+
+on: push
+
+# The jobs only read the code, so they get no write access to the repository.
+permissions:
+  contents: read
+
+# A new push to a branch cancels the run still in progress for that branch.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Clippy and the tests compile the code, so they can differ between systems.
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      # Let the other systems finish when one fails.
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Installs the version pinned in rust-toolchain.toml.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      # Keeps compiled dependencies between runs.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Clippy (MNT-01, MNT-02, MNT-05, SEC-03)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+  # These read only the source text and Cargo.lock, so one system is enough.
+  # deny.toml lists all three release targets.
+  policy:
+    name: Format, licenses, advisories
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      # Downloads prebuilt tools and verifies their checksums. "fallback: none"
+      # refuses any other download source.
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-deny@0.22.3,cargo-audit@0.23.0
+          fallback: none
+
+      - name: Format (MNT-05)
+        run: cargo fmt --all --check
+
+      - name: Licenses, banned crates and sources (MNT-03, SEC-07, SEC-15)
+        run: cargo deny --locked check licenses bans sources
+
+      - name: Crates allowed in core (MNT-02, SEC-03)
+        run: cargo deny --locked --manifest-path crates/core/Cargo.toml check bans
+
+      # Fails on known vulnerabilities. Unmaintained crates only give a warning.
+      - name: Security advisories (SEC-15)
+        run: cargo audit
