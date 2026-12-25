@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 24, 2026 · Isaiah Ware · Status: not started · Next task: M0-T1 (Section 21)
+Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M0-T2 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -722,7 +722,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 
 ### M0 Restart
 
-- [ ] M0-T1 Clear the old code from `main` (kept at tag `archive/typescript`). Remove `docs/adr/`, whose surviving decisions are in Section 2 (MNT-06 decisions recorded here). Rewrite `CLAUDE.md` and `README.md` for Rust.
+- [x] M0-T1 Clear the old code from `main` (kept at tag `archive/typescript`). Remove `docs/adr/`, whose surviving decisions are in Section 2 (MNT-06 decisions recorded here). Rewrite `CLAUDE.md` and `README.md` for Rust.
 - [ ] M0-T2 Cargo workspace with the three crates, shared lints, `unsafe` forbidden, the disallowed `std` modules from Section 11, and an empty egui window (MNT-01 no `unsafe`; MNT-02 inward-only layers; MNT-03 Typst and egui each in one crate).
 - [ ] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, coverage gate, `cargo deny`, `cargo audit` (MNT-04 ≥ 90% core coverage; MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
 

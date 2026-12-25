@@ -1,109 +1,91 @@
 # Radium Math
 
-Desktop app for engineering calculation documents: formatted text, images, and live math with units, evaluated top to bottom, exported to PDF. Tauri 2 shell, React + ProseMirror editor, all computation in a sandboxed Web Worker.
+Desktop app for engineering calculation documents: formatted text, images, and live math with units, evaluated top to bottom, exported to PDF. Native Rust: egui window, Typst typesetting, and our own editor, evaluator and units layer.
 
-- Requirements: [docs/requirements.md](docs/requirements.md). IDs such as `SEC-03` or `D5` refer to it.
-- Architecture: [docs/architecture.md](docs/architecture.md). "Section n" below means a section of that doc.
-- Milestone plan: [docs/plan.md](docs/plan.md). Its milestones, task IDs (e.g. `M1-T4`) and "Rules for every session" govern what to work on. Read it after this file.
-- Decisions: [docs/adr/](docs/adr/). A baseline decision (requirements Section 2) changes only through a new ADR (MNT-06).
+[docs/plan.md](docs/plan.md) is the only planning document. "Section n" below means a section of that file, and IDs such as `SEC-03`, `D5`, `Q9` or `M1-T4` refer to it. Read it after this file, starting with "Rules for every session" (Section 19).
 
 Goal G4 governs everything: one hobbyist developer must be able to understand, test and change any part. Prefer the plain, explicit solution.
 
+The earlier TypeScript version is at tag `archive/typescript`. Commits before the restart use task IDs from the old plan.
+
 ## Working agreement
 
-- Work only on tasks in the current milestone of [docs/plan.md](docs/plan.md). Propose how you will do a task and wait for approval before starting it. Ideas outside the milestone go in its Backlog.
+- Work only on tasks in the current milestone. Propose how you will do a task and wait for approval before starting it. Ideas outside the milestone go in the Backlog (Section 22).
 - Work one task at a time. Show what changed, then **wait for an explicit OK before each commit**.
 - Edit the main checkout directly. Don't use git worktrees, even in background sessions (`.claude/settings.json` turns off the background-session worktree guard). Check `git status` before editing, and stop and ask if there are changes you didn't make.
-- **Ask before adding any dependency** not listed in architecture Section 10, npm or Rust. Every dependency must be MIT-compatible (no GPL, LGPL or AGPL).
-- Choose package versions that are past pnpm's minimum release age (`minimumReleaseAge: 1440`, one day, in `pnpm-workspace.yaml`). Never add `minimumReleaseAge` exemptions or edit `pnpm-workspace.yaml` to get around the policy.
-- Never push, and never change Tauri capabilities or the CSP, without asking.
+- **Ask before adding any crate** not listed in Section 18. Every dependency must be MIT-compatible (no GPL, LGPL or AGPL).
+- Choose crate versions published at least one day ago, so that a compromised release has time to be caught. Nothing enforces this automatically; check the date on crates.io.
+- Never push without asking.
+- A baseline decision (Section 2) changes only with the user's approval, by updating its row and adding a line to the change log (MNT-06).
 
 ## Commands
 
-| Command                                       | What it does                                                                                          |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `pnpm install`                                | Install dependencies from `pnpm-lock.yaml`                                                            |
-| `pnpm tauri dev`                              | Run the desktop app with hot reload                                                                   |
-| `pnpm dev`                                    | Run only the Vite dev server (browser at http://localhost:1420, no Tauri APIs)                        |
-| `pnpm check`                                  | **Every gate:** typecheck, lint, format, layer rules, licenses, SEC-01 scan, tests with core coverage |
-| `pnpm test` / `pnpm test:watch`               | Vitest, once or on save                                                                               |
-| `pnpm test:coverage`                          | Vitest once, failing if `src/core` line coverage is below 90% (MNT-04); report in `coverage/`         |
-| `pnpm exec vitest run src/core/units`         | Tests for one folder                                                                                  |
-| `pnpm typecheck`                              | `tsc` for the app, for core with no DOM or Node types, and for config files                           |
-| `pnpm lint` / `pnpm format`                   | ESLint / Prettier (format rewrites files)                                                             |
-| `pnpm deps:check`                             | dependency-cruiser layer rules                                                                        |
-| `pnpm licenses:check` / `pnpm security:check` | npm license allow-list / SEC-01 code search                                                           |
-| `pnpm build` / `pnpm tauri build`             | Frontend bundle / desktop bundle                                                                      |
+Run from the repository root.
 
-Rust commands run from `src-tauri/`:
+| Command | What it does | Works from |
+| --- | --- | --- |
+| `cargo run -p radium-app` | Run the app | M0-T2 |
+| `cargo test --workspace` | All tests | M0-T2 |
+| `cargo test -p radium-core units` | Core tests whose path contains `units` | M0-T2 |
+| `cargo fmt --all --check` | Formatting check (without `--check`, rewrites files) | M0-T2 |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Lint, warnings as errors | M0-T2 |
+| `cargo deny check licenses bans sources` | License allow-list, banned crates, crates.io-only sources | M0-T2 |
+| `cargo llvm-cov -p radium-core --fail-under-lines 90` | Core line coverage gate (MNT-04) | M0-T3 |
+| `cargo audit` | Security advisories | M0-T3 |
 
-| Command                                     | What it does                                        |
-| ------------------------------------------- | --------------------------------------------------- |
-| `cargo fmt --check`                         | Rust formatting                                     |
-| `cargo clippy --all-targets -- -D warnings` | Rust lint                                           |
-| `cargo deny check licenses bans sources`    | Crate license allow-list and crates.io-only sources |
-| `cargo audit`                               | Rust security advisories                            |
+**There is no CI until M0-T3.** The TypeScript workflow was removed in M0-T1.
 
-CI (`.github/workflows/ci.yml`) runs all of the above on every push.
+Local setup: Rust stable through rustup, 1.95 or later (egui 0.38.1 needs it). The user runs any `sudo` command; never run it yourself.
 
-CI also runs `vite build` (the bundle Tauri ships). `pnpm audit` fails only on high or critical advisories. Moderate dev-only advisories (e.g. minimatch via ESLint) are tolerated until upstream fixes them. Reviewed Rust advisory exceptions live in `src-tauri/.cargo/audit.toml`, one per advisory with its reason, and any new unsound advisory fails CI.
+## Layers (Section 11, MNT-02)
 
-Local setup: Node 22 (`.nvmrc`), pnpm pinned by `packageManager` in `package.json`, and Rust stable via rustup. `~/.cargo/env` must be sourced for `cargo` to be on PATH. Tauri 2 also needs these system packages (the user runs these; never run sudo):
+Three crates, with dependencies one way only: `app → layout → core`.
 
-- Fedora: `sudo dnf install webkit2gtk4.1-devel openssl-devel curl wget file libappindicator-gtk3-devel librsvg2-devel libxdo-devel` and `sudo dnf group install c-development`
-- Ubuntu/Debian: `sudo apt install build-essential curl wget file libwebkit2gtk-4.1-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev` (the same set CI installs)
-- Check with `pnpm tauri info`.
+| Crate | Folder | Owns | Must not use |
+| --- | --- | --- | --- |
+| `radium-core` | `crates/core` | Document model, editing, undo, math parser, units, evaluator, number formatting, file format | egui, Typst, files, network |
+| `radium-layout` | `crates/layout` | Document to Typst content, block images, position map, paged layout, PDF, bundled fonts | egui, files, network |
+| `radium-app` | `crates/app` | Window, canvas, input, panels, dialogs, clipboard, file reads and writes, threads | Typst directly |
 
-## Layers (Section 2, MNT-02)
+Three checks enforce this once M0-T2 sets them up: the compiler (crate dependencies), `cargo deny` (banned crates in core's tree) and clippy (`std::fs`, `std::net` and `std::process` disallowed in `core` and `layout`).
 
-Dependencies point only toward `core`. `pnpm deps:check` (`.dependency-cruiser.cjs`) enforces this, and so does `tsconfig.core.json`, which typechecks core with no DOM or Node types.
+If a feature seems to need a forbidden import, the design is wrong. Move the code to the right crate, or pass the data in as an argument. Never weaken a rule to make an import pass without the user's approval.
 
-| Layer             | Folder                    | May import                                                                                                                                                     |
-| ----------------- | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core              | `src/core`                | Only core, plus npm packages on `coreAllowedPackages` in `.dependency-cruiser.cjs` (currently none). No DOM, no Node built-ins, no React, ProseMirror or Tauri |
-| Core: CAS adapter | `src/core/compute/cortex` | The only place CortexJS may be imported (MNT-03)                                                                                                               |
-| Worker            | `src/worker`              | `core`                                                                                                                                                         |
-| Editor            | `src/editor`              | `core`, except `core/engine` and `core/compute` (evaluation runs in the worker)                                                                                |
-| UI                | `src/ui`                  | `editor`, `platform`, and core **types only** (`import type`)                                                                                                  |
-| Platform          | `src/platform`            | `@tauri-apps/api` only. The only layer that may import `@tauri-apps/*`                                                                                         |
-| Shell             | `src-tauri`               | Tauri crates. Kept to the five commands in Section 8                                                                                                           |
-
-If a feature seems to need a forbidden import, the design is wrong. Move the code to the right layer or pass the data through an interface. Never weaken a rule to make an import pass: changing a rule needs an ADR and the user's approval.
-
-## Security rules (requirements Section 5)
+## Security rules (Sections 5 and 16)
 
 Documents are data, never code.
 
-- **No code from strings, anywhere (SEC-01):** no `eval`, `new Function` / `Function()`, dynamic `import()`, string `setTimeout` or `setInterval`, `innerHTML` / `outerHTML` assignment, `insertAdjacentHTML`, `dangerouslySetInnerHTML`, or `document.write`. ESLint and `scripts/check-forbidden.mjs` both enforce this.
-- **Never call CortexJS `compile()`:** it generates JavaScript. LaTeX reaches CortexJS only in the worker, through the adapter's parse, under length limits and the timeout (ADR 0017). Evaluate only validated MathJSON through `ComputeBackend`.
-- **Math crosses into compute only as `ValidExpr` (SEC-02):** `ValidExpr` is a branded type that only `core/validate` can produce. Never cast to it.
-- **The worker gets no DOM, file, network or Tauri IPC access (SEC-03).** Every evaluation has a timeout, enforced by terminate and restart (SEC-04).
-- **Untrusted bytes enter at three points only:** file open, paste and image import. Each goes through its single validator (Section 8), and nothing downstream trusts raw input.
-- **No network:** opening or rendering a document makes no request (SEC-07). The CSP lives in `src-tauri/tauri.conf.json` (SEC-08).
-- **Tauri capabilities stay at the explicit core sets of [ADR 0015](docs/adr/0015-tauri-capabilities.md) plus the dialog and file commands of Section 8 (SEC-09):** never `core:default`, `core:image:allow-from-path` or `core:tray`, and no shell, http, process or updater plugins. A new permission needs an ADR.
-- **`any` is banned (MNT-01).** The rare justified exception uses `// eslint-disable-next-line @typescript-eslint/no-explicit-any -- <reason>`. Every disable comment needs a `-- reason`.
+- **Document text never reaches Typst as source (SEC-01).** Build Typst content as Rust values with text as literal strings. Never format document text into Typst markup or parse it as Typst.
+- **Only our evaluator computes math (SEC-02),** from a parsed tree. Unknown functions are errors.
+- **Calculation has no file, network or UI access (SEC-03).**
+- **Every evaluation is bounded:** a time limit checked in every loop and call (SEC-04), and size, nesting and call-depth limits (SEC-05). The depth limits matter most, because `catch_unwind` cannot catch a stack overflow.
+- **Untrusted bytes enter at three points only:** file open, paste and image import. Each is validated before use (SEC-10, SEC-11, SEC-12), and nothing downstream trusts raw input.
+- **Typst's environment (`world.rs`) serves only bundled fonts and the document's own images.** It refuses every other request, including relative paths from an SVG (SEC-06).
+- **No network requests at all (SEC-07).**
+- **Files and processes (SEC-09):** touch only files the user chose, plus the app's recovery and settings folder. Start no process except the default browser for a clicked link, after showing its address.
 
 ## Conventions
 
-- **TypeScript:** strict mode with `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes` (`tsconfig.base.json`). Use `import type` for types. Make `switch` statements over unions exhaustive.
+- **No `unsafe`** in this repo (MNT-01). Every lint exception carries a reason: `#[allow(clippy::name, reason = "…")]`.
+- **Core purity:** core is pure functions over plain data. Edits go through `edit::apply(&State, Action) -> State`. Never store computed results in the document (FIL-03).
+- **Errors:** return `Result`; don't use `unwrap` or `expect` on anything that depends on user input. A failing region reports a plain-language error. It never closes the app and never shows stale values (MTH-12, REL-02).
+- **Release builds keep `panic = "unwind"`,** which `catch_unwind` needs (Section 14).
+- **Matches** over our own enums list every variant instead of using `_`, so a new variant is a compile error until it is handled.
 - **Tests:**
-  - Test files live next to the code as `*.test.ts(x)`. Golden documents go in `tests/golden/` (MNT-07, ACC-02), hostile files in `tests/malicious/`, and Playwright tests in `tests/e2e/`.
-  - Start each test name with the requirement IDs it verifies, e.g. `it("[UNT-10] adds m and in", …)`, which gives traceability (requirements Section 9). `[placeholder]` marks a test that verifies nothing yet.
-  - Use fast-check property tests for the units layer (MNT-04).
-- **Core purity:** core is pure functions over plain data. The editor owns document state, and React holds only UI state (Section 7). Never store computed results in the document (FIL-03).
-- **Errors:** a failing region reports an `ErrorCode` and a plain-language message. It never throws past the engine, and it never shows stale values (MTH-12, REL-02).
-- **Rust:** keep the shell thin. All logic belongs in TypeScript core.
-- **Formatting:** Prettier owns it. Don't hand-format, and don't reformat `docs/requirements.md`, `docs/architecture.md` or `docs/plan.md`: they're maintained here but excluded from Prettier (`.prettierignore`) so their tables and long lines stay as written.
+  - Start each test name with the requirement it verifies, for example `unt_10_mixed_lengths_multiply`.
+  - Unit tests live beside the code. Golden documents go in `tests/golden/` (MNT-07, ACC-02), hostile files in `tests/malicious/`, and fuzz targets in `fuzz/`.
+  - Use proptest property tests for the units layer (MNT-04).
+- **Formatting:** rustfmt owns Rust code; don't hand-format it.
+- **Documents:** in `docs/plan.md`, add a short description in parentheses after a requirement ID, except in the requirement tables. IDs are never reused.
 - **Commits:** use Conventional Commit prefixes (`feat:`, `fix:`, `test:`, `chore:`, `ci:`, `docs:`). Keep one task per commit.
 
 ## Definition of done
 
 A change is done when all of these hold:
 
-1. `pnpm check` passes.
-2. If `src-tauri/` changed, `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo deny check licenses bans sources` pass.
-3. New behaviour has tests, tagged with requirement IDs. Core changes keep core line coverage at ≥ 90% (MNT-04), checked by `pnpm test:coverage`.
-4. No new dependency, Tauri permission, CSP change or layer-rule change went in without the user's approval. Any baseline change has an ADR.
-5. Docs match the code: architecture, the ADRs, and this file's commands and rules.
-6. The task's box in [docs/plan.md](docs/plan.md) is ticked in the same commit.
-7. The user has reviewed the diff and said OK to commit.
+1. Every command above that works at the current milestone passes, and CI passes once it exists.
+2. New behavior has tests named by requirement. Core line coverage stays at ≥ 90% (MNT-04).
+3. No new crate or layer-rule change went in without the user's approval.
+4. Docs match the code: the plan, and this file's commands and rules.
+5. The task's box in `docs/plan.md` is ticked in the same commit, and its "Next task" line is updated.
+6. The user has reviewed the diff and said OK to commit.
