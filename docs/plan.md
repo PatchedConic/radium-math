@@ -926,6 +926,24 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
+**State on 2026-12-25.** T1 to T3 are done, and work stopped before any code for T4.
+
+- **Works in the window:** typing, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
+- **Does not work yet:** typing in a math block does nothing until T4, and links cannot be set or opened until T10.
+- **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
+- **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
+
+**Planned approach for T4 to T10.** These are proposals, not decisions; each can change when its task starts.
+
+- **T4, math entry:** bring over the typing rules of `spike/editor` (`crates/core/src/math.rs` there). Typing `sqrt(`, `cbrt(`, `nthroot(`, `sum(` or `int(` inserts the structure. Tab goes to the next empty slot. Units are suggested from the unit registry while a unit is typed. Every edit is checked against the size and depth limits (SEC-05, bounded expressions). The empty-box click named in the task is already fixed and tested in T3.
+- **T5, calculation:** wait about 10 ms for new results after an edit. After that, show the affected regions as pending, never with an old value.
+- **T6, Markdown:** a typed shortcut converts as its own undo step, so one undo brings back the typed characters. Math is copied as `$$…$$`.
+- **T7, files:** use `zip` 8.6.0, not 9.x. Version 9 brings `libc`, `nix`, `getrandom` and `windows-sys` into core; 8.6.0 needs only `crc32fast`, `indexmap`, `memchr` and `typed-path`. Store entries uncompressed and refuse compressed ones, which rules out zip bombs (SEC-11, zip limits).
+- **T6 and T7, core's allow-list:** the approved crates serde, serde_json, zip and pulldown-cmark use further crates, which must be added to `crates/core/deny.toml`. List them for the user's approval.
+- **T8, saving:** read the temporary file back and check it before it replaces the document.
+- **T9, recovery:** find the data folder from environment variables, which needs no new crate. A file lock shows whether another running copy of the app owns a recovery file. Test with a real `kill -9`.
+- **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.
+
 ### M4 Engineering completeness
 
 - [ ] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
@@ -972,3 +990,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Changed the M2 exit criterion from 10 of the user's past problems to 10 worked problems written by Claude and approved by the user for now. The first check against real work is now M4, which rewrites a past analysis. Revisit if a past problem with a known answer is at hand sooner.
 - 2026-12-25: Reviewed M2. Fixed four defects: results too small for an `f64` shown as zero, an old value left in use after some failed redefinitions, mixed temperature kinds in `min` and `max`, and long expressions that could not be read back. Added a tolerance to floor and ceil, and recorded cos(90°) as an accepted gap (both in Section 15). Added a stack size to M3-T5. M2 closes once CI passes.
 - 2026-12-25: Started M3. The user settled Q14 (allow `zenity`, which changes SEC-09), Q16 (break wide equations at operators) and the 30 s autosave interval in Q9, and put off the Fedora Wayland test. The reasons are in Sections 13.5 and 17.
+- 2026-12-25: Stopped M3 after T3. Its section records what works, what is untested, and the planned approach for T4 to T10.

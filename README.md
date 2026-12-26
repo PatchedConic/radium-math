@@ -2,7 +2,7 @@
 
 A desktop app for writing engineering calculation documents: formatted text, captioned images, and live natural-notation math with units, evaluated top to bottom and exported to PDF.
 
-Status: being rewritten as a native Rust app. An editor prototype (milestone M1) showed that the approach works, and calculation (M2) is next. The app only opens an empty window so far. The roadmap, requirements, architecture and tasks are in the [project plan](docs/plan.md).
+Status: being rewritten as a native Rust app. Calculation with units (milestone M2) works but is not connected to the window yet. The editor (M3) is in progress: text, headings, lists and undo work. Typing math, showing results, and saving files do not work yet. The roadmap, requirements, architecture and tasks are in the [project plan](docs/plan.md).
 
 The earlier TypeScript version is kept at the git tag `archive/typescript`.
 
