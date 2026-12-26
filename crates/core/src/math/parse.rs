@@ -32,34 +32,39 @@ fn incomplete<T>(message: &str) -> Parsed<T> {
 }
 
 pub fn parse_region(row: &MathRow) -> ParsedRegion {
-    let failed = |error| ParsedRegion {
-        defines: None,
-        region: Err(error),
-    };
-    if let Err(error) = row.check_limits() {
-        return failed(error);
-    }
-    let nodes = row.0.as_slice();
-    let assign = nodes
-        .windows(2)
-        .position(|pair| pair[0].is_char(':') && pair[1].is_char('='));
-    if let Some(at) = assign {
-        return match parse_target(&nodes[..at]) {
-            Ok((name, params)) => ParsedRegion {
-                defines: Some(name.clone()),
-                region: parse_sum(&nodes[at + 2..]).map(|expr| Region::Definition {
-                    name,
-                    params,
-                    expr,
-                }),
-            },
-            Err(error) => failed(error),
-        };
-    }
+    let region = row
+        .check_limits()
+        .and_then(|()| match split_definition(row) {
+            Some((target, value)) => {
+                let (name, params) = parse_target(target)?;
+                let expr = parse_sum(value)?;
+                Ok(Region::Definition { name, params, expr })
+            }
+            None => parse_statement(&row.0),
+        });
     ParsedRegion {
-        defines: None,
-        region: parse_statement(nodes),
+        defines: defined_name(row),
+        region,
     }
+}
+
+/// The name that a definition is for, found without reading the rest. It works
+/// on a row beyond the limits too, because it looks only at the top level.
+pub fn defined_name(row: &MathRow) -> Option<Name> {
+    let (nodes, _) = split_definition(row)?;
+    let mut parser = Parser { nodes, at: 0 };
+    let name = parser.plain_name().ok()??;
+    // In a+b := 3, no name is being defined.
+    matches!(parser.peek(), None | Some(MathNode::Paren(_))).then_some(name)
+}
+
+/// What comes before and after the := of a definition.
+fn split_definition(row: &MathRow) -> Option<(&[MathNode], &[MathNode])> {
+    let at = row
+        .0
+        .windows(2)
+        .position(|pair| pair[0].is_char(':') && pair[1].is_char('='))?;
+    Some((&row.0[..at], &row.0[at + 2..]))
 }
 
 /// An evaluation or a check.
@@ -740,17 +745,14 @@ mod tests {
         let region = parse("A:=2+");
         assert_eq!(region.defines.as_deref(), Some("A"));
         assert_eq!(region.region.unwrap_err().code, ErrorCode::Incomplete);
-        for text in [
-            "2:=3",
-            ":=3",
-            "a+b:=3",
-            "x^2:=3",
-            "x_1^2:=3",
-            "f(x,x):=1",
-            "f(2):=1",
-        ] {
+        for text in ["2:=3", ":=3", "a+b:=3", "x^2:=3", "x_1^2:=3"] {
             let region = parse(text);
             assert_eq!(region.defines, None, "{text}");
+            assert_eq!(region.region.unwrap_err().code, ErrorCode::Syntax, "{text}");
+        }
+        for text in ["f(x,x):=1", "f(2):=1"] {
+            let region = parse(text);
+            assert_eq!(region.defines.as_deref(), Some("f"), "{text}");
             assert_eq!(region.region.unwrap_err().code, ErrorCode::Syntax, "{text}");
         }
     }

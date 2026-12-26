@@ -9,5 +9,5 @@ pub mod text;
 pub mod tree;
 
 pub use expr::{Expr, Name, Region};
-pub use parse::{ParsedRegion, parse_region, parse_unit};
+pub use parse::{ParsedRegion, defined_name, parse_region, parse_unit};
 pub use tree::{BigOp, MathNode, MathRow};

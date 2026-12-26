@@ -10,7 +10,7 @@ use super::eval::{Evaluator, Lookup};
 use super::quantity::Quantity;
 use crate::doc::BlockId;
 use crate::error::{ErrorCode, MathError};
-use crate::math::{MathRow, Name, ParsedRegion, Region, parse_region};
+use crate::math::{MathRow, Name, ParsedRegion, Region, defined_name, parse_region};
 
 /// One math region of the document.
 #[derive(Debug, Clone, Copy)]
@@ -202,7 +202,8 @@ fn contain<T>(f: impl FnOnce() -> T) -> Result<T, MathError> {
 
 fn parse(row: &MathRow) -> ParsedRegion {
     contain(|| parse_region(row)).unwrap_or_else(|error| ParsedRegion {
-        defines: None,
+        // The name still counts, so that an older value is not used below.
+        defines: contain(|| defined_name(row)).ok().flatten(),
         region: Err(error),
     })
 }
@@ -276,6 +277,7 @@ fn evaluate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::tree::MAX_DEPTH;
     use proptest::prelude::*;
 
     /// A clock that stands still.
@@ -376,7 +378,18 @@ mod tests {
 
     #[test]
     fn mth_12_a_broken_redefinition_never_leaves_the_old_value() {
-        for broken in ["a:=", "a:=2*", "a:=2x", "a:=zz", "a(x):=x"] {
+        // Reads as text, but its tree is one level too deep.
+        let deep = format!("a:={}2^2{}", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH));
+        for broken in [
+            "a:=",
+            "a:=2*",
+            "a:=2x",
+            "a:=zz",
+            "a(x):=x",
+            "a(x,x):=x",
+            "a(2):=5",
+            &deep,
+        ] {
             let results = run(&["a:=2", broken, "a="]);
             assert!(matches!(results[1], RegionResult::Error(_)), "{broken}");
             assert_eq!(results[2], blocked(1, "a"), "{broken}");
