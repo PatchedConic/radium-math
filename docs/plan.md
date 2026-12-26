@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 reviewed, fixes done · Next: confirm that CI passes on all three systems, which closes M2; then the Fedora Wayland test (start of M3)
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T1
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -67,7 +67,7 @@ flowchart TB
 | M0 Restart | A clean Rust project that opens an empty window | None |
 | M1 Editor spike | A go or fall-back decision on the editor | None |
 | M2 Calculation | Correct answers with units, checked against 10 worked problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
-| M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | Q9 (autosave interval), Q14 (Linux file dialogs), Q16 (wide equations) |
+| M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | None left |
 | M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention), Q13 (convergence tolerance) |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
 | M6 Release | v1.0.0, portable on all three operating systems | Q9 (reference machine), Q10 (macOS versions) |
@@ -102,7 +102,7 @@ These decisions are fixed for v1. Changing one means updating this table and add
 
 | ID | Decision | Choice | Rationale | Revisit if |
 | --- | --- | --- | --- | --- |
-| D1 | App shell | Native window with egui; no webview | One toolchain, and nothing in the app can run JavaScript | The Fedora Wayland test due before M3 (Section 21) finds a blocking defect, or one appears later on Windows or Linux |
+| D1 | App shell | Native window with egui; no webview | One toolchain, and nothing in the app can run JavaScript | The Fedora Wayland test (Section 21, M3) finds a blocking defect, or one appears later on Windows or Linux |
 | D2 | Language | Rust throughout | Typst is available as a Rust library; no equivalent was found in Go | — |
 | D3 | Document editor | Our own WYSIWYG (what you see is what you get) editor, drawn from Typst layout | No suitable native library was found. This is the main project risk (Section 13). M1 confirmed the approach on 2026-12-25 | A Typst upgrade stops carrying our span numbers, or typing in ordinary paragraphs exceeds 50 ms; fall back to the block editor |
 | D4 | Math input | Our own 2D math editor, saved as one line of plain text | Natural on screen, readable in the file. The user judged entry natural in M1-T3 | Entry stops feeling natural once M3-T4 adds the full set of templates |
@@ -250,7 +250,7 @@ Documents are data, never code: no path may exist from document content to code 
 | SEC-05 | Parse-time limits on expression size and nesting depth, and a run-time limit on call depth. | Must |
 | SEC-06 | SVG images cannot run scripts or load external resources. | Must |
 | SEC-07 | The app makes no network requests at all. | Must |
-| SEC-09 | The app reads and writes only files the user chose, plus its own recovery and settings folder. It starts no other processes, except to open a clicked link in the default browser after showing its address. | Must |
+| SEC-09 | The app reads and writes only files the user chose, plus its own recovery and settings folder. It starts no other processes, with two exceptions: the default browser, to open a clicked link after showing its address; and on Linux, `zenity`, to show a file dialog when the desktop's dialog service is missing. | Must |
 | SEC-10 | Files are validated against the schema before use; invalid input is rejected with an error, never partially loaded. | Must |
 | SEC-11 | The file container is protected against path traversal and decompression bombs (size and entry-count limits). | Must |
 | SEC-12 | Pasted content is reduced to the document model's own block and mark types; everything else is dropped. | Must |
@@ -332,16 +332,14 @@ These features are deferred or dropped.
 
 ## 8. Open questions
 
-These questions are still open; none blocks M2. The change log (Section 23) records when each of the others was settled.
+These questions are still open; none blocks M3. The change log (Section 23) records when each of the others was settled.
 
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
 | Q6 | Show-work convention | Which values are substituted (inputs only, or intermediates too), and whether units show at each step | Decide from your own reports | M4-T5 |
-| Q9 | Numeric parameters | Autosave interval, and the reference machine for speed targets | 30 s; machine to be chosen | M3-T9 (autosave), M6-T2 (machine) |
+| Q9 | Reference machine for speed targets | Which computer the PRF numbers are judged on | Your own Windows PC | M6-T2 |
 | Q10 | macOS coverage | Which versions | Apple Silicon, current plus previous two | M6-T5 |
 | Q13 | Convergence tolerance for integrals and root finding (MTH-16, numeric methods that never fail silently) | One fixed tolerance, or adjustable per region | Fixed at 1e-12 relative, to match ACC-02 (verification suite). Scale integrals by ∫\|f\| dx, where f is the integrand, and roots by the search interval, so that answers near zero still converge | M4-T4 |
-| Q14 | Linux file dialogs. If the desktop's dialog service is unavailable, `rfd` starts a separate program, `zenity`, which SEC-09 (no other processes) forbids | (a) Allow `zenity` as a named exception; (b) use `rfd`'s GTK backend, which adds a GTK dependency to the AppImage | (a): it only picks a path, and never receives document content | M3-T8 |
-| Q16 | Equations wider than the text. Typst keeps a block equation on one line, so a long one runs off both sides of the page. Show-work lines (MTH-10, formula, values, result) can easily be that long | (a) Break automatically at operators; (b) the author places the breaks; (c) shrink the equation to fit | (a): it needs no action from the author and keeps the text size. The canvas and the page must break alike (EXP-02, PDF matches screen) | M3-T3 |
 
 ## 9. Verification
 
@@ -559,7 +557,7 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 
 - **Rationale:** carets, line breaks and math entry passed, and so did typing speed in ordinary paragraphs and math.
 - **Gaps accepted by the user:** typing speed in a three-page paragraph on Windows, Wayland outside WSL, macOS on a real machine, and real input methods. Section 21 gives the details under M1-T5.
-- **Revisit if** the Wayland test due before M3 fails, or typing in a long paragraph feels slow.
+- **Revisit if** the Wayland test fails, or typing in a long paragraph feels slow.
 
 **The fallback.** If the approach fails later, use a **block editor**: the page still looks typeset, but clicking a block opens it as text with a live preview. It needs no glyph-to-position map, and everything outside the editor stays the same.
 
@@ -592,17 +590,26 @@ impl PositionMap {
 
 - **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. Layouts are cached by block content, result, theme, width and zoom. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
 - **Keystroke budget** (PRF-03, ≤ 50 ms per keystroke). A keystroke lays out only the block being edited, on the UI thread. Calculation, page breaks and other blocks follow from background threads.
-- **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks agree. M1-T4 confirmed this for paragraphs; equations wider than the text are Q16.
+- **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks agree. M1-T4 confirmed this for paragraphs.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
 
-### 13.5 Math entry
+### 13.5 Wide equations
+
+An equation wider than the text breaks onto further lines, because Typst alone would let it run off both sides of the page.
+
+- **Decision, 2026-12-25 (was Q16):** break automatically before an operator that is outside fractions, roots and parentheses: `+`, `−`, `=`, a comparison or a multiplication sign. Later lines are indented.
+- **Rationale:** it needs no action from the author and keeps the text size. The breaks are chosen from the expression, its result and the text width only, so the canvas and the page break alike (EXP-02, PDF matches screen).
+- **Accepted gap:** a single fraction, root or pair of parentheses wider than the text still runs past the right edge.
+- **Revisit if** that happens often in M4, when show-work lines (MTH-10) make equations longer.
+
+### 13.6 Math entry
 
 - **Keys.** Space after a number or `)` opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name.
 - **Appearance.** Units are upright and variables italic, and the two never share names.
 - **Text syntax.** In files, on the clipboard and in tests, a row is one line of text: `sigma_max := F/A + 3.4{in}*k`. Writing and rereading a row gives the same row, checked by property tests (tests on many randomly generated inputs).
 - **Parser.** One parser turns a `MathRow` into an `Expr`, the tree the evaluator uses. Multi-letter names are allowed, so multiplication is always explicit: `F*A`, never `F A`.
 
-### 13.6 Markdown and links
+### 13.7 Markdown and links
 
 - **Markdown** (TXT-05, Markdown converts as you type). Typed shortcuts are rules in `edit`. Pasted Markdown is converted to blocks, and anything the model has no type for is dropped (SEC-12, paste reduced to the model).
 - **Links** (SEC-09, no other processes except the browser). A clicked link shows its address before it opens in the default browser, and only http, https and mailto links open.
@@ -716,6 +723,13 @@ example.rmath
 - **Versioning** (FIL-02). Each schema change adds one migration function with a golden test (a stored reference with a known correct result). Newer versions are refused with a message.
 - **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, then renames it over the target.
 - **Autosave** (EDT-05). A recovery copy goes to the app's data folder. One found at launch is offered for restore.
+  - **Decision, 2026-12-25 (was part of Q9):** every 30 s while there are unsaved changes.
+  - **Rationale:** a crash then costs at most about 30 s of work, for very little disk use.
+  - **Revisit if** a crash loses work that was hard to repeat, or a large document makes the writes noticeable.
+- **File dialogs on Linux.** `rfd` asks the desktop's dialog service first, and starts the separate program `zenity` if that service is missing.
+  - **Decision, 2026-12-25 (was Q14):** allow `zenity` as a named exception to SEC-09 (no other processes).
+  - **Rationale:** it only picks a path and never receives document content. The alternative, `rfd`'s GTK backend, adds the GTK library to the AppImage.
+  - **Revisit if** `rfd` drops `zenity`, or it is found to be missing on Fedora or Ubuntu.
 
 ## 18. Toolchain, testing and packaging
 
@@ -879,21 +893,21 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 
 Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
-**Before M3-T1: test Wayland on Fedora** (moved from M1-T5; PLT-01 supported platforms).
+**Test Wayland on Fedora** (moved from M1-T5; PLT-01 supported platforms). The user put this off on 2026-12-25 and set no new date. M6-T6 (release checklist) is the latest, because it covers Fedora. Until then, M3 rests on X11 under WSL and on earlier Windows runs.
 
 - **Known issue:** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
-- **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and revisit D1 (egui) before any editor work.
+- **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and revisit D1 (egui).
 - **Typing speed:** on the same machine, run `cargo run --release -p radium-app -- --measure` on `spike/editor`, and record the results beside those in M1-T4 (PRF-03 typing latency ≤ 50 ms). WSL may not represent a real Linux desktop.
 
 - [ ] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
-- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Needs Q16.
+- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
-- [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files). Needs Q14.
-- [ ] M3-T9 Autosave and recovery (EDT-05). Needs Q9.
+- [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
+- [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
 ### M4 Engineering completeness
@@ -941,3 +955,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Planned M2. Settled Q11 (neutral display defaults), Q12 (°C in products is an error, with `kelvin(T)` to convert), Q15 (only written numbers as exponents on units) and the 5 s time limit in Q9. The reasons are in Sections 14 and 15. Left out num-bigint: 128-bit integers hold every planned unit factor. Test-only crates are no longer checked against the core allow-list.
 - 2026-12-25: Changed the M2 exit criterion from 10 of the user's past problems to 10 worked problems written by Claude and approved by the user for now. The first check against real work is now M4, which rewrites a past analysis. Revisit if a past problem with a known answer is at hand sooner.
 - 2026-12-25: Reviewed M2. Fixed four defects: results too small for an `f64` shown as zero, an old value left in use after some failed redefinitions, mixed temperature kinds in `min` and `max`, and long expressions that could not be read back. Added a tolerance to floor and ceil, and recorded cos(90°) as an accepted gap (both in Section 15). Added a stack size to M3-T5. M2 closes once CI passes.
+- 2026-12-25: Started M3. The user settled Q14 (allow `zenity`, which changes SEC-09), Q16 (break wide equations at operators) and the 30 s autosave interval in Q9, and put off the Fedora Wayland test. The reasons are in Sections 13.5 and 17.
