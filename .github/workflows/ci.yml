@@ -45,6 +45,32 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+  # The units and math code is the same on every system, so one is enough.
+  coverage:
+    name: Core coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # llvm-tools turns the raw counts into a report.
+      - name: Install Rust
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
+        with:
+          tool: cargo-llvm-cov@0.9.4
+          fallback: none
+
+      - name: Line coverage of core, at least 90% (MNT-04)
+        run: cargo llvm-cov -p radium-core --locked --fail-under-lines 90
+
   # These read only the source text and Cargo.lock, so one system is enough.
   # deny.toml lists all three release targets.
   policy:

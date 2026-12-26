@@ -2,8 +2,17 @@
 # Anything not listed is refused. Adding one needs the user's approval.
 # Licenses and sources are checked for the whole workspace in /deny.toml.
 
+[graph]
+# Test-only crates (proptest and what it uses) never ship, so they are not
+# listed here. /deny.toml still checks their licenses and sources.
+exclude-dev = true
+
 [bans]
 allow = [
   { crate = "radium-core" },
+  { crate = "num-rational" }, # exact fractions
+  { crate = "num-integer" }, # used by num-rational
+  { crate = "num-traits" }, # used by num-rational
+  { crate = "autocfg" }, # build script of num-traits
   { crate = "unicode-segmentation" }, # caret steps over whole characters
 ]

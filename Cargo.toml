@@ -21,6 +21,10 @@ eframe = { version = "0.38.1", default-features = false, features = [
   "x11",
 ] }
 
+# Exact fractions. Default features are off to leave out num-bigint.
+num-rational = { version = "0.4.2", default-features = false, features = ["std"] }
+proptest = "1.12.0"
+
 [workspace.lints.rust]
 unsafe_code = "forbid" # MNT-01
 

@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 done and reviewed · Next: M2-T1 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T2 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -66,7 +66,7 @@ flowchart TB
 | --- | --- | --- |
 | M0 Restart | A clean Rust project that opens an empty window | None |
 | M1 Editor spike | A go or fall-back decision on the editor | None |
-| M2 Calculation | Correct answers with units, checked against your past problems; no window yet | Q9 (time limit), Q11 (torque and rpm display), Q12 (°C in products), Q15 (named exponents) |
+| M2 Calculation | Correct answers with units, checked against your past problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
 | M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | Q9 (autosave interval), Q14 (Linux file dialogs), Q16 (wide equations) |
 | M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention), Q13 (convergence tolerance) |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
@@ -246,7 +246,7 @@ Documents are data, never code: no path may exist from document content to code 
 | SEC-01 | No document content is ever executed or interpreted as code. Document text and math never reach Typst as markup or script, only as literal content. | Must |
 | SEC-02 | Math is evaluated only by our own evaluator, from a parsed tree. Functions not in the built-in table or defined in the document are errors. | Must |
 | SEC-03 | Calculation code has no file, network or UI access: it lives in a crate with no such dependency, and lint rules forbid the standard library's file, network and process modules there. | Must |
-| SEC-04 | Each region has a time limit (Q9), checked inside every loop and call of the evaluator; on breach the region shows a timeout error and the rest of the document continues. | Must |
+| SEC-04 | Each region has a time limit of 5 s, checked inside every loop and call of the evaluator; on breach the region shows a timeout error and the rest of the document continues. | Must |
 | SEC-05 | Parse-time limits on expression size and nesting depth, and a run-time limit on call depth. | Must |
 | SEC-06 | SVG images cannot run scripts or load external resources. | Must |
 | SEC-07 | The app makes no network requests at all. | Must |
@@ -332,18 +332,15 @@ These features are deferred or dropped.
 
 ## 8. Open questions
 
-Q11 and Q12 matter most, because both can put a misleading number in a report. Q11 to Q15 were raised in the Dec 24 review, and Q16 in the M1 review.
+These questions are still open; none blocks M2. The change log (Section 23) records when each of the others was settled.
 
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
 | Q6 | Show-work convention | Which values are substituted (inputs only, or intermediates too), and whether units show at each step | Decide from your own reports | M4-T5 |
-| Q9 | Numeric parameters | Region time limit, autosave interval, and the reference machine for speed targets | 5 s and 30 s; machine to be chosen | M2-T7 (time limit), M3-T9 (autosave), M6-T2 (machine) |
+| Q9 | Numeric parameters | Autosave interval, and the reference machine for speed targets | 30 s; machine to be chosen | M3-T9 (autosave), M6-T2 (machine) |
 | Q10 | macOS coverage | Which versions | Apple Silicon, current plus previous two | M6-T5 |
-| Q11 | Default display when different quantities share a dimension. Torque and energy both have dimension force × length. Hz, rad/s and rpm are all 1/time, so 60 rpm displayed in Hz would read 6.283 Hz, not 1 Hz | (a) Neutral defaults (N·m or lbf·in, and 1/s), with J and Hz shown only when the author picks them; (b) also track angle as a separate tag, so rpm to Hz converts correctly | (a) for v1: small and predictable. It does not stop an author from choosing Hz for an rpm value | M2-T8 |
-| Q12 | A °C or °F value inside ×, ÷ or a power. The current rule converts it to kelvin. That is right for p = ρRT (pressure p, density ρ, gas constant R, temperature T), but in a thermal strain α·ΔT (expansion coefficient α, temperature change ΔT), a ΔT typed as 20 °C becomes 293.15 K with no error | (a) Convert silently; (b) make it an error that offers K or Δ°C; (c) convert, and mark the region | (b): the only option that meets G2 (never a silent wrong answer) | M2-T5 |
 | Q13 | Convergence tolerance for integrals and root finding (MTH-16, numeric methods that never fail silently) | One fixed tolerance, or adjustable per region | Fixed at 1e-12 relative, to match ACC-02 (verification suite). Scale integrals by ∫\|f\| dx, where f is the integrand, and roots by the search interval, so that answers near zero still converge | M4-T4 |
 | Q14 | Linux file dialogs. If the desktop's dialog service is unavailable, `rfd` starts a separate program, `zenity`, which SEC-09 (no other processes) forbids | (a) Allow `zenity` as a named exception; (b) use `rfd`'s GTK backend, which adds a GTK dependency to the AppImage | (a): it only picks a path, and never receives document content | M3-T8 |
-| Q15 | Exponents on a quantity with units: does a defined name count as a constant, as in x^n with n := 2? | (a) Only numbers written in the exponent; (b) also names whose definitions are exact fractions | (a) for v1; (b) can be added later without breaking documents | M2-T4 |
 | Q16 | Equations wider than the text. Typst keeps a block equation on one line, so a long one runs off both sides of the page. Show-work lines (MTH-10, formula, values, result) can easily be that long | (a) Break automatically at operators; (b) the author places the breaks; (c) shrink the equation to fit | (a): it needs no action from the author and keeps the text size. The canvas and the page must break alike (EXP-02, PDF matches screen) | M3-T3 |
 
 ## 9. Verification
@@ -414,7 +411,7 @@ There are three crates (Rust's unit of compilation): `core` holds the document, 
 **How the rules are enforced.** Three checks are needed, because no single one covers everything:
 
 - **Compiler:** a crate cannot import another crate that is missing from its `Cargo.toml`.
-- **`cargo deny`:** core may use only the crates on its own allow-list (`crates/core/deny.toml`). In the root `deny.toml`, egui is allowed only in `radium-app`, and common network crates are banned everywhere. Typst is allowed only in `radium-layout`.
+- **`cargo deny`:** core may use only the crates on its own allow-list (`crates/core/deny.toml`). Test-only crates are left out of that check because they never ship. In the root `deny.toml`, egui is allowed only in `radium-app`, and common network crates are banned everywhere. Typst is allowed only in `radium-layout`.
 - **clippy:** the file, network and process items of `std::fs`, `std::net` and `std::process` are on the disallowed list for `core` and `layout`. Clippy cannot ban a whole module, so `clippy.toml` lists each item and must be checked when Rust is updated. They are part of Rust's standard library, so they need no `Cargo.toml` entry and the first two checks cannot see them (SEC-03, calculation has no file or network access).
 
 ```text
@@ -602,7 +599,7 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 - **Change detection.** Each region's cache key is its own input plus the results it read.
 - **Errors.** A failed definition enters the scope marked failed. Regions that use it show as blocked, never with a stale value (MTH-12, errors in plain language).
 - **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error; tolerances are Q13.
-- **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every loop and call checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error.
+- **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every loop and call checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
 - **Size limits** (SEC-05). The parser limits expression size and depth, and the evaluator limits call depth.
 - **Panics** (REL-02, one failure never closes the app). Each region runs inside `catch_unwind`, which turns a panic into an error result.
 
@@ -628,7 +625,11 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 | sum | Every term has the same dimension |
 | root(f, x, a, b) | Dimension of x; a and b must match x |
 
-**Exponents.** The exponent n is read from the expression tree as an exact fraction, not from an `f64` result, because 1/3 has no exact `f64` value. Whether a defined name qualifies is Q15.
+**Exponents.** The exponent n is read from the expression tree as an exact fraction, not from an `f64` result, because 1/3 has no exact `f64` value.
+
+- **Decision, 2026-12-25 (was Q15):** if a has a dimension, n must be written as numbers, as in `L^2` or `L^(1/3)`. A defined name is an error there, even if its value is a whole number.
+- **Rationale:** it is simple, and named exponents can be added later without breaking documents.
+- **Revisit if** a real analysis needs a named exponent on a quantity with units.
 
 **Angles** (UNT-07, radian dimensionless). Degree is a unit with factor π/180, so sin(30°) needs no special case.
 
@@ -636,10 +637,21 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 
 - absolute − absolute gives a difference; absolute + difference gives an absolute;
 - absolute + absolute is an error;
-- in ×, ÷ and powers, an absolute temperature is used in kelvin (**under review, Q12**);
-- K and °R values are ordinary. As a result, 20 °C − 293.15 K currently gives an absolute temperature of 0 K rather than a difference of zero, which Q12 should also settle.
+- in ×, ÷ and powers, an absolute temperature is an error, whose message offers K or Δ°C;
+- `kelvin(T)` turns an absolute temperature into an ordinary value in kelvin, for formulas such as p = ρRT (pressure p, density ρ, gas constant R, temperature T);
+- K and °R values are ordinary. Adding one to an absolute temperature treats it as a difference, but subtracting one is an error, because in 20 °C − 293.15 K the second value could be a temperature or a difference.
 
-**Default display** (UNT-04, default unit system). Each unit system has a table of preferred display units by dimension. Dimensions shared by different quantities are Q11.
+**Decision, 2026-12-25 (was Q12):** the last three rules.
+
+- **Rationale:** converting to kelvin silently is right for p = ρRT but wrong for a thermal strain α·ΔT (expansion coefficient α, temperature change ΔT), where a ΔT typed as 20 °C would become 293.15 K with no error. That breaks G2 (never a silent wrong answer).
+- **Revisit if** these errors stop correct formulas often in M4.
+
+**Default display** (UNT-04, default unit system). Each unit system has a table of preferred display units by dimension. Some dimensions are shared by different quantities: torque and energy are both force × length, and Hz, rad/s and rpm are all 1/time.
+
+- **Decision, 2026-12-25 (was Q11):** the defaults are neutral, N·m or lbf·in and 1/s. J and Hz appear only when the author picks them.
+- **Rationale:** it is small and predictable. The alternative is to track angle as a separate tag.
+- **Accepted gap:** an author can still choose Hz for an rpm value, and 60 rpm in Hz reads 6.283 Hz, not 1 Hz.
+- **Revisit if** that mistake appears in a real document.
 
 ## 16. Security boundary
 
@@ -688,7 +700,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | JSON | serde, serde_json | MIT or Apache-2.0 | core |
 | Zip | zip | MIT | core |
 | Asset names | sha2 | MIT or Apache-2.0 | core |
-| Exact fractions | num-rational, num-bigint | MIT or Apache-2.0 | core |
+| Exact fractions | num-rational 0.4.2, without its default features. It uses num-integer and num-traits | MIT or Apache-2.0 | core |
 | Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core, layout |
 | Pasted Markdown | pulldown-cmark | MIT | core |
 | Property tests (dev) | proptest | MIT or Apache-2.0 | core, layout |
@@ -711,7 +723,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 2. **Layout:** position map round trips (caret to rectangle to click gives the same caret), line breaks equal on canvas and page, text extracted from the PDF.
 3. **App:** kept thin, and checked by the release checklist on each OS.
 
-**Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. Advisories that cannot be fixed yet are ignored by ID in `.cargo/audit.toml`, each with a reason and a "revisit if" condition. The ≥ 90% core line coverage gate joins in M2-T1, because `cargo llvm-cov` fails while core has no code.
+**Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. Advisories that cannot be fixed yet are ignored by ID in `.cargo/audit.toml`, each with a reason and a "revisit if" condition. The ≥ 90% core line coverage gate also runs on Linux only.
 
 **Release artifacts** (PLT-03, no installer or admin rights).
 
@@ -817,15 +829,15 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 
 ### M2 Calculation (no UI)
 
-- [ ] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
+- [x] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
 - [ ] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
 - [ ] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
-- [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator). Needs Q15.
-- [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference). Needs Q12.
+- [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
+- [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [ ] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
-- [ ] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit). Needs Q9.
-- [ ] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept). Needs Q11.
-- [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise Q12 and Q11.
+- [ ] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
+- [ ] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
+- [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
 
 ### M3 Editor and files
 
@@ -890,3 +902,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-24: Reorganized this file into requirements, architecture and milestones, and added a roadmap. Decisions D1 to D14 and all task IDs are unchanged. Corrected SEC-03 enforcement, the SVG control, the span risk, dimension overflow and the performance test method. Linked SEC-01, SEC-07 and REL-02 to M3-T3. Added Q11 to Q15.
 - 2026-12-25: M1 chose the WYSIWYG editor (D3), with gaps accepted by the user and listed under M1-T5. Updated the "revisit if" conditions of D1, D3 and D4; their choices are unchanged. Chose New Computer Modern in Book weight for text and math. Moved the Fedora Wayland test to the start of M3.
 - 2026-12-25: Reviewed M1 and closed it. Added Q16 (equations wider than the text), a typing speed measurement to the Fedora test, and the empty-box click fix to M3-T4. No decision changed.
+- 2026-12-25: Planned M2. Settled Q11 (neutral display defaults), Q12 (°C in products is an error, with `kelvin(T)` to convert), Q15 (only written numbers as exponents on units) and the 5 s time limit in Q9. The reasons are in Sections 14 and 15. Left out num-bigint: 128-bit integers hold every planned unit factor. Test-only crates are no longer checked against the core allow-list.

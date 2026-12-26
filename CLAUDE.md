@@ -34,13 +34,14 @@ Run from the repository root.
 | `cargo deny --manifest-path crates/core/Cargo.toml check bans` | Refuses any crate in core that is not on its allow-list | M0-T2 |
 | `cargo audit` | Security advisories | M0-T3 |
 
-**CI** (`.github/workflows/ci.yml`) runs these on every push: clippy and tests on Linux, Windows and macOS, and the rest on Linux only. The coverage gate joins it in M2-T1, because `cargo llvm-cov` fails while core has no code.
+**CI** (`.github/workflows/ci.yml`) runs these on every push: clippy and tests on Linux, Windows and macOS, and the rest on Linux only.
 
 Local setup:
 
 - Install rustup; it then installs the Rust version pinned in `rust-toolchain.toml`. Update that pin deliberately, and check the list in `clippy.toml` against the new version.
 - `cargo install cargo-deny --version 0.22.3 --locked`
 - `cargo install cargo-audit --version 0.23.0 --locked`
+- `rustup component add llvm-tools`, then `cargo install cargo-llvm-cov --version 0.9.4 --locked`
 - Running the app under X11 on Ubuntu needs `sudo apt install libxkbcommon-x11-0`. The user runs any `sudo` command; never run it yourself.
 - In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see the start of M3 in the plan).
 
@@ -57,7 +58,7 @@ Three crates, with dependencies one way only: `app → layout → core`.
 Three checks enforce this:
 
 - **Compiler:** a crate can use only what its `Cargo.toml` lists. Rust warns about unused dependencies, so add the links between our crates when they are first needed.
-- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and Typst only in `radium-layout`, and bans common network crates.
+- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use, apart from test-only crates. The root `deny.toml` allows egui only in `radium-app` and Typst only in `radium-layout`, and bans common network crates.
 - **clippy:** `clippy.toml` lists the items of `std::fs`, `std::net` and `std::process` that `core` and `layout` must not use. `radium-app` opts out at the top of `main.rs`.
 
 If a feature seems to need a forbidden import, the design is wrong. Move the code to the right crate, or pass the data in as an argument. Never weaken a rule to make an import pass without the user's approval.
