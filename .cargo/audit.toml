@@ -1,0 +1,14 @@
+# Settings for `cargo audit` (SEC-15 dependency audits).
+# Ignore an advisory only with the user's approval, by its exact ID, and with a
+# reason and a "revisit if" condition.
+
+[advisories]
+ignore = [
+  # Both are denial of service (hang or memory exhaustion) from a crafted XML
+  # file, in quick-xml 0.38.4. It arrives through Typst's bibliography feature
+  # (typst-library > hayagriva > citationberg), which we never use. The fix is in
+  # quick-xml 0.41, but the newest citationberg (0.7.0) requires 0.38.
+  # Revisit if Typst moves to quick-xml 0.41 or later, or we add bibliographies.
+  "RUSTSEC-2026-0194", # slow check for duplicate attribute names
+  "RUSTSEC-2026-0195", # unlimited memory for namespace declarations
+]

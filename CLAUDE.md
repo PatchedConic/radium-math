@@ -42,7 +42,7 @@ Local setup:
 - `cargo install cargo-deny --version 0.22.3 --locked`
 - `cargo install cargo-audit --version 0.23.0 --locked`
 - Running the app under X11 on Ubuntu needs `sudo apt install libxkbcommon-x11-0`. The user runs any `sudo` command; never run it yourself.
-- In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see M1-T5 in the plan).
+- In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see the start of M3 in the plan).
 
 ## Layers (Section 11, MNT-02)
 
@@ -57,7 +57,7 @@ Three crates, with dependencies one way only: `app → layout → core`.
 Three checks enforce this:
 
 - **Compiler:** a crate can use only what its `Cargo.toml` lists. Rust warns about unused dependencies, so add the links between our crates when they are first needed.
-- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and bans common network crates. Add the matching rule for Typst (`radium-layout` only) when Typst is added.
+- **`cargo deny`:** `crates/core/deny.toml` lists the only crates core may use. The root `deny.toml` allows egui only in `radium-app` and Typst only in `radium-layout`, and bans common network crates.
 - **clippy:** `clippy.toml` lists the items of `std::fs`, `std::net` and `std::process` that `core` and `layout` must not use. `radium-app` opts out at the top of `main.rs`.
 
 If a feature seems to need a forbidden import, the design is wrong. Move the code to the right crate, or pass the data in as an argument. Never weaken a rule to make an import pass without the user's approval.
