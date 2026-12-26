@@ -1,0 +1,214 @@
+//! Runs the whole window without a screen: events go in, and the tests look at
+//! the document and at what was drawn.
+
+use eframe::egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use radium_core::doc::{BlockKind, Settings, Text};
+use radium_core::edit::{Caret, Place};
+
+use super::*;
+
+struct Window {
+    context: egui::Context,
+    app: RadiumApp,
+    time: f64,
+}
+
+impl Window {
+    /// `$` starts a math block.
+    fn new(blocks: &[&str]) -> Window {
+        let kinds = blocks.iter().map(|text| match text.strip_prefix('$') {
+            Some(math) => BlockKind::Math(math.parse().unwrap()),
+            None => BlockKind::Paragraph(Text::plain(text)),
+        });
+        let context = egui::Context::default();
+        let mut app = RadiumApp::new(&context);
+        let document = Document::new(Settings::default(), kinds);
+        app.history = History::new(State::new(document));
+        let mut window = Window {
+            context,
+            app,
+            time: 0.0,
+        };
+        window.frame(vec![]);
+        window.frame(vec![]);
+        window
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        self.time += 1.0;
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 600.0))),
+            time: Some(self.time),
+            events,
+            focused: true,
+            ..RawInput::default()
+        };
+        let app = &mut self.app;
+        let mut output = self.context.run_ui(input, |ui| app.show(ui));
+        // There is no screen to send pictures to.
+        output.textures_delta.clear();
+        output
+    }
+
+    fn key(&mut self, modifiers: Modifiers, key: Key) {
+        let event = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let held = |modifiers| Event::ModifiersChanged(modifiers);
+        let events = vec![
+            held(modifiers),
+            event(true),
+            event(false),
+            held(Modifiers::NONE),
+        ];
+        self.frame(events);
+    }
+
+    fn text(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.to_owned())]);
+    }
+
+    fn button(&mut self, pos: Pos2, pressed: bool) {
+        let button = Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos), button]);
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let doc = &self.app.history.state().doc;
+        let line = |kind: &BlockKind| match kind.math() {
+            Some(row) => format!("${row}"),
+            None => kind.text().unwrap().to_string(),
+        };
+        doc.blocks.iter().map(|block| line(&block.kind)).collect()
+    }
+
+    fn focus(&self) -> Caret {
+        self.app.history.state().selection.focus.clone()
+    }
+
+    /// Where the caret is on screen.
+    fn caret(&mut self) -> Rect {
+        let output = self.frame(vec![]);
+        output.platform_output.ime.expect("no caret").cursor_rect
+    }
+}
+
+const CTRL: Modifiers = Modifiers::COMMAND;
+const SHIFT: Modifiers = Modifiers::SHIFT;
+
+#[test]
+fn edt_02_typing_and_keys_edit_the_document() {
+    let mut window = Window::new(&[""]);
+    window.text("Hello world");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.text("x");
+    assert_eq!(window.lines(), ["Hello world", "x"]);
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.key(CTRL, Key::Backspace);
+    assert_eq!(window.lines(), ["Hello "]);
+    window.key(CTRL, Key::Z);
+    assert_eq!(window.lines(), ["Hello world"]);
+}
+
+#[test]
+fn edt_02_up_and_down_cross_blocks_and_keep_the_column() {
+    let mut window = Window::new(&["abcdefghij", "a", "$x", "abcdefghij"]);
+    window.key(Modifiers::NONE, Key::End);
+    let column = window.caret().left();
+    for block in 1..=3 {
+        window.key(Modifiers::NONE, Key::ArrowDown);
+        assert_eq!(window.focus().block, block);
+    }
+    assert!((window.caret().left() - column).abs() < 1.0);
+    window.key(SHIFT, Key::ArrowUp);
+    let selection = window.app.history.state().selection.clone();
+    assert_eq!((selection.anchor.block, selection.focus.block), (3, 2));
+}
+
+#[test]
+fn edt_02_a_click_places_the_caret_and_a_drag_selects() {
+    let mut window = Window::new(&["abcdefghij", "klmnop"]);
+    window.key(Modifiers::NONE, Key::End);
+    let end = window.caret().center();
+    window.key(CTRL, Key::End);
+    let last = window.caret().center();
+    window.button(end, true);
+    assert_eq!(window.focus(), Caret::text(0, 10));
+    window.frame(vec![Event::PointerMoved(last)]);
+    window.button(last, false);
+    let selection = window.app.history.state().selection.clone();
+    assert_eq!(selection.anchor, Caret::text(0, 10));
+    assert_eq!(selection.focus, Caret::text(1, 6));
+    window.text("X");
+    assert_eq!(window.lines(), ["abcdefghijX"]);
+}
+
+#[test]
+fn edt_03_dragging_the_handle_moves_a_block() {
+    let mut window = Window::new(&["one", "two", "three"]);
+    let first = window.caret();
+    window.key(CTRL, Key::End);
+    let last = window.caret();
+    // The handle is left of the text, which starts a few points after the edge.
+    let handle = Pos2::new(first.left() - 25.0, first.center().y);
+    let below = Pos2::new(handle.x, last.bottom() + 30.0);
+    window.frame(vec![Event::PointerMoved(handle)]);
+    window.button(handle, true);
+    window.frame(vec![Event::PointerMoved(handle + vec2(0.0, 20.0))]);
+    window.frame(vec![Event::PointerMoved(below)]);
+    window.button(below, false);
+    assert_eq!(window.lines(), ["two", "three", "one"]);
+    window.key(CTRL, Key::Z);
+    assert_eq!(window.lines(), ["one", "two", "three"]);
+}
+
+#[test]
+fn plt_02_composed_text_is_added_when_it_is_committed() {
+    let mut window = Window::new(&["ab"]);
+    let preedit = |text: &str| {
+        Event::Ime(ImeEvent::Preedit {
+            text: text.to_owned(),
+            active_range_chars: None,
+        })
+    };
+    window.frame(vec![preedit("にほ")]);
+    assert_eq!(window.lines(), ["ab"]);
+    // Keys belong to the input method while it composes.
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.frame(vec![preedit("")]);
+    assert_eq!(window.lines(), ["ab"]);
+    window.frame(vec![preedit("にほ")]);
+    window.frame(vec![
+        preedit(""),
+        Event::Ime(ImeEvent::Commit("日本".into())),
+    ]);
+    assert_eq!(window.lines(), ["日本ab"]);
+}
+
+#[test]
+fn prf_02_only_blocks_near_the_window_are_kept() {
+    let text = "A paragraph of some length. ".repeat(12);
+    let mut window = Window::new(&vec![text.as_str(); 400]);
+    assert!(window.app.canvas.kept_layouts() < 40);
+    window.key(CTRL, Key::End);
+    // The heights above were guesses, so the view settles over a few frames.
+    for _ in 0..200 {
+        window.frame(vec![]);
+    }
+    let caret = window.caret();
+    assert!(caret.top() > 0.0 && caret.bottom() < 600.0, "{caret:?}");
+    assert!(window.app.canvas.kept_layouts() < 40);
+    window.key(Modifiers::NONE, Key::PageUp);
+    assert!(window.focus().block < 399);
+    assert!(matches!(window.focus().place, Place::Text(_)));
+}

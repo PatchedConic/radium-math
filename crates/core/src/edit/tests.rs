@@ -218,6 +218,42 @@ fn edt_02_arrows_cross_blocks() {
 }
 
 #[test]
+fn edt_02_a_word_or_a_block_is_selected() {
+    let select = |state: State, action| {
+        let selection = apply(&state, action).selection;
+        (selection.anchor, selection.focus)
+    };
+    let text = |byte| at(&["$x", "one two."], t(1, byte));
+    assert_eq!(select(text(5), Action::SelectWord), (t(1, 4), t(1, 7)));
+    assert_eq!(select(text(8), Action::SelectWord), (t(1, 7), t(1, 8)));
+    assert_eq!(select(text(5), Action::SelectBlock), (t(1, 0), t(1, 8)));
+    let empty = at(&[""], t(0, 0));
+    assert_eq!(select(empty, Action::SelectWord), (t(0, 0), t(0, 0)));
+    // In math, everything in the same part.
+    let step = Step {
+        index: 0,
+        part: crate::math::Part::Den,
+    };
+    let den = |index| {
+        let path = vec![step];
+        Caret::math(0, MathCaret { path, index })
+    };
+    let math = at(&["$a/(b+c)"], den(1));
+    assert_eq!(select(math, Action::SelectWord), (den(0), den(3)));
+}
+
+#[test]
+fn plt_02_a_preedit_shows_without_changing_the_state() {
+    let original = state(&["abc"], t(0, 1), t(0, 2));
+    let (shown, range) = with_preedit(&original, "に");
+    assert_eq!(lines(&shown), ["aにc"]);
+    assert_eq!(range, 1..4);
+    assert_eq!(lines(&original), ["abc"]);
+    let math = at(&["$x"], m(0, 1));
+    assert_eq!(with_preedit(&math, "に"), (math, 0..0));
+}
+
+#[test]
 fn edt_02_whole_document_moves_and_selection() {
     let doc = ["ab", "$x"];
     let to_end = |forward| Action::MoveToEnd {
@@ -588,6 +624,8 @@ pub(super) fn any_action() -> impl Strategy<Value = Action> {
         1 => prop::sample::select(vec!["$", "$a/b^2", "# h", "- i"])
             .prop_map(|line| Action::InsertBlock(kind(line))),
         1 => Just(Action::DeleteBlocks),
+        1 => Just(Action::SelectWord),
+        1 => Just(Action::SelectBlock),
         1 => any::<bool>().prop_map(|down| Action::MoveBlocks { down }),
         1 => (0..9usize).prop_map(|to| Action::MoveBlocksTo { to }),
         1 => prop::sample::select(ALL_MARKS.to_vec()).prop_map(Action::ToggleMark),

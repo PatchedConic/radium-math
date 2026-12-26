@@ -7,6 +7,8 @@ publish.workspace = true
 
 [dependencies]
 eframe.workspace = true
+radium-core = { path = "../core" }
+radium-layout = { path = "../layout" }
 
 [lints]
 workspace = true

@@ -1,0 +1,191 @@
+//! What the user can ask for. One table gives the menus, the names and the
+//! keyboard shortcuts, so that everything in a menu can be reached from the
+//! keyboard (EDT-06).
+
+use eframe::egui::{Key, KeyboardShortcut, Modifiers};
+use radium_core::edit::{Mark, TextKind};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    Undo,
+    Redo,
+    SelectAll,
+    Mark(Mark),
+    Kind(TextKind),
+    Indent { deeper: bool },
+    InsertMath,
+    MoveBlocks { down: bool },
+    DeleteBlocks,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Entry {
+    pub command: Command,
+    pub name: &'static str,
+    pub shortcut: Option<KeyboardShortcut>,
+}
+
+pub struct Menu {
+    pub title: &'static str,
+    /// Groups of entries, with a line between them.
+    pub groups: &'static [&'static [Entry]],
+}
+
+/// Ctrl, or Command on a Mac.
+const CTRL: Modifiers = Modifiers::COMMAND;
+const CTRL_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const CTRL_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
+
+const fn entry(command: Command, name: &'static str, modifiers: Modifiers, key: Key) -> Entry {
+    Entry {
+        command,
+        name,
+        shortcut: Some(KeyboardShortcut::new(modifiers, key)),
+    }
+}
+
+use Command as C;
+
+pub const MENUS: [Menu; 3] = [
+    Menu {
+        title: "Edit",
+        groups: &[
+            &[
+                entry(C::Undo, "Undo", CTRL, Key::Z),
+                entry(C::Redo, "Redo", CTRL_SHIFT, Key::Z),
+            ],
+            &[entry(C::SelectAll, "Select all", CTRL, Key::A)],
+            &[
+                entry(
+                    C::MoveBlocks { down: false },
+                    "Move block up",
+                    Modifiers::ALT,
+                    Key::ArrowUp,
+                ),
+                entry(
+                    C::MoveBlocks { down: true },
+                    "Move block down",
+                    Modifiers::ALT,
+                    Key::ArrowDown,
+                ),
+                entry(C::DeleteBlocks, "Delete block", CTRL_SHIFT, Key::K),
+            ],
+        ],
+    },
+    Menu {
+        title: "Insert",
+        groups: &[&[entry(C::InsertMath, "Math", CTRL, Key::M)]],
+    },
+    Menu {
+        title: "Format",
+        groups: &[
+            &[
+                entry(C::Mark(Mark::Bold), "Bold", CTRL, Key::B),
+                entry(C::Mark(Mark::Italic), "Italic", CTRL, Key::I),
+                entry(C::Mark(Mark::Underline), "Underline", CTRL, Key::U),
+                entry(C::Mark(Mark::Code), "Code", CTRL, Key::E),
+                entry(C::Mark(Mark::Subscript), "Subscript", CTRL, Key::Comma),
+                entry(C::Mark(Mark::Superscript), "Superscript", CTRL, Key::Period),
+            ],
+            &[
+                entry(
+                    C::Kind(TextKind::Paragraph),
+                    "Paragraph",
+                    CTRL_ALT,
+                    Key::Num0,
+                ),
+                entry(
+                    C::Kind(TextKind::Heading(1)),
+                    "Heading 1",
+                    CTRL_ALT,
+                    Key::Num1,
+                ),
+                entry(
+                    C::Kind(TextKind::Heading(2)),
+                    "Heading 2",
+                    CTRL_ALT,
+                    Key::Num2,
+                ),
+                entry(
+                    C::Kind(TextKind::Heading(3)),
+                    "Heading 3",
+                    CTRL_ALT,
+                    Key::Num3,
+                ),
+                entry(
+                    C::Kind(TextKind::Heading(4)),
+                    "Heading 4",
+                    CTRL_ALT,
+                    Key::Num4,
+                ),
+            ],
+            &[
+                entry(
+                    C::Kind(TextKind::List { ordered: false }),
+                    "Bulleted list",
+                    CTRL_ALT,
+                    Key::B,
+                ),
+                entry(
+                    C::Kind(TextKind::List { ordered: true }),
+                    "Numbered list",
+                    CTRL_ALT,
+                    Key::N,
+                ),
+                entry(
+                    C::Indent { deeper: true },
+                    "Indent list item",
+                    CTRL,
+                    Key::CloseBracket,
+                ),
+                entry(
+                    C::Indent { deeper: false },
+                    "Outdent list item",
+                    CTRL,
+                    Key::OpenBracket,
+                ),
+            ],
+        ],
+    },
+];
+
+/// Also Redo, because many Windows programs use it.
+const SECOND_REDO: Entry = entry(C::Redo, "Redo", CTRL, Key::Y);
+
+/// Every entry with a shortcut.
+pub fn entries() -> impl Iterator<Item = &'static Entry> {
+    static MENUS: [Menu; 3] = self::MENUS;
+    let entries = MENUS
+        .iter()
+        .flat_map(|menu| menu.groups.iter().copied().flatten());
+    entries.chain([&SECOND_REDO])
+}
+
+/// The command for a pressed key. The modifiers must match exactly: Ctrl+Z and
+/// Ctrl+Shift+Z are different commands.
+pub fn for_key(modifiers: Modifiers, key: Key) -> Option<Command> {
+    let is_pressed = |entry: &&Entry| {
+        entry.shortcut.is_some_and(|shortcut| {
+            shortcut.logical_key == key && modifiers.matches_exact(shortcut.modifiers)
+        })
+    };
+    entries().find(is_pressed).map(|entry| entry.command)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edt_06_every_menu_entry_has_its_own_shortcut() {
+        let mut seen = Vec::new();
+        for entry in entries() {
+            let shortcut = entry.shortcut.expect(entry.name);
+            assert!(!seen.contains(&shortcut), "{} is used twice", entry.name);
+            seen.push(shortcut);
+            let found = for_key(shortcut.modifiers, shortcut.logical_key);
+            assert_eq!(found, Some(entry.command));
+        }
+        assert_eq!(for_key(Modifiers::NONE, Key::Z), None);
+    }
+}

@@ -8,20 +8,23 @@
     reason = "app is the only crate that may use files and processes (Section 11)"
 )]
 
+mod app;
+mod canvas;
+mod commands;
+mod strip;
+
 use eframe::egui;
 
-struct RadiumApp;
-
-impl eframe::App for RadiumApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |_ui| {});
-    }
-}
+use app::RadiumApp;
 
 fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 800.0]),
+        ..eframe::NativeOptions::default()
+    };
     eframe::run_native(
         "Radium Math",
-        eframe::NativeOptions::default(),
-        Box::new(|_creation_context| Ok(Box::new(RadiumApp))),
+        options,
+        Box::new(|creation| Ok(Box::new(RadiumApp::new(&creation.egui_ctx)))),
     )
 }

@@ -1,0 +1,878 @@
+//! The document on screen: draws the blocks, the caret and the selection, and
+//! turns keys and the mouse into actions (plan Section 13.4).
+//!
+//! Only blocks near the visible area are laid out. Lengths inside a block are in
+//! Typst points (1/72 inch), and `ZOOM` turns them into egui's screen units.
+//! Heights on the page are in screen units, counted from the top of the document.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use eframe::egui::{
+    self, Color32, CursorIcon, Event, EventFilter, FontId, IMEPurpose, Id, ImeEvent, Key,
+    Modifiers, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, output::IMEOutput,
+    pos2, vec2,
+};
+use radium_core::calc::Outcome;
+use radium_core::doc::{Block, BlockId, BlockKind, Text};
+use radium_core::edit::{
+    Action, Caret, Covered, History, Selection, State, TextKind, with_preedit,
+};
+use radium_core::math::MathRow;
+use radium_layout::{
+    BlockContent, BlockLayout, Direction, PAGE_WIDTH, Point, Positions, layout_block,
+};
+
+use crate::commands::{self, Command};
+use crate::strip::Strip;
+
+/// Screen units per Typst point, so that 11 pt text is easy to read.
+const ZOOM: f32 = 1.6;
+
+/// The width of the text blocks on screen.
+const TEXT_WIDTH: f32 = PAGE_WIDTH as f32 * ZOOM;
+
+/// The strip left of the text that holds the handles for moving blocks.
+const GUTTER: f32 = 32.0;
+const HANDLE_WIDTH: f32 = 16.0;
+
+/// Blank paper above the first block and below the last.
+const TOP_SPACE: f32 = 24.0;
+const BOTTOM_SPACE: f32 = 200.0;
+
+/// Blocks this far outside the window are laid out too, so that a short scroll
+/// finds them ready.
+const NEAR: f32 = 600.0;
+
+/// How long one frame may spend on measuring blocks that are out of sight.
+const MEASURING_TIME: Duration = Duration::from_millis(6);
+
+const REVEAL_FRAMES: u8 = 10;
+
+/// The height of a block that could not be laid out.
+const FAILED_HEIGHT: f32 = 40.0;
+
+const DESK_COLOR: Color32 = Color32::from_gray(228);
+const PAPER_COLOR: Color32 = Color32::WHITE;
+const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(20, 60, 110, 90);
+const CARET_COLOR: Color32 = Color32::from_rgb(20, 60, 200);
+const HANDLE_COLOR: Color32 = Color32::from_gray(150);
+const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
+const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
+
+/// What to show with each math block. Blocks without an entry show nothing.
+pub type Outcomes = HashMap<BlockId, Outcome>;
+
+/// Unfinished text from the input method.
+struct Preedit {
+    text: String,
+    /// The part being worked on, counted in characters.
+    active: Option<Range<usize>>,
+}
+
+/// Everything a layout depends on. A layout is reused while this is unchanged.
+#[derive(PartialEq)]
+struct Source {
+    block: Arc<Block>,
+    number: Option<u32>,
+    outcome: Outcome,
+    pixels_per_point: f32,
+}
+
+struct Cached {
+    source: Source,
+    /// The error text of a block that could not be laid out.
+    layout: Result<BlockLayout, String>,
+    strip: Strip,
+}
+
+impl Cached {
+    fn new(source: Source) -> Cached {
+        let content = BlockContent {
+            kind: &source.block.kind,
+            number: source.number,
+            outcome: &source.outcome,
+        };
+        let scale = f64::from(ZOOM * source.pixels_per_point);
+        Cached {
+            layout: layout_block(content, scale),
+            source,
+            strip: Strip::default(),
+        }
+    }
+
+    fn height(&self) -> f32 {
+        match &self.layout {
+            Ok(layout) => layout.picture.height() as f32 / self.source.pixels_per_point,
+            Err(_) => FAILED_HEIGHT,
+        }
+    }
+
+    fn positions(&self) -> Option<&Positions> {
+        self.layout.as_ref().ok().map(|layout| &layout.positions)
+    }
+}
+
+/// What is to be drawn.
+struct View<'a> {
+    state: &'a State,
+    numbers: Vec<Option<u32>>,
+    outcomes: &'a Outcomes,
+    pixels_per_point: f32,
+}
+
+impl View<'_> {
+    fn source(&self, block: usize) -> Source {
+        let block_ref = &self.state.doc.blocks[block];
+        let outcome = self.outcomes.get(&block_ref.id).cloned();
+        Source {
+            block: Arc::clone(block_ref),
+            number: self.numbers[block],
+            outcome: outcome.unwrap_or(Outcome::Nothing),
+            pixels_per_point: self.pixels_per_point,
+        }
+    }
+}
+
+/// Blocks being dragged by the handle of one of them.
+struct Drag {
+    handle: BlockId,
+    /// The block they would go before.
+    to: usize,
+}
+
+pub struct Canvas {
+    /// The blocks near the visible area.
+    layouts: HashMap<BlockId, Cached>,
+    /// The height of every block that has been laid out before.
+    heights: HashMap<BlockId, f32>,
+    /// The top of each block, and the bottom of the last.
+    tops: Vec<f32>,
+    /// The height of the visible area.
+    window_height: f32,
+    preedit: Option<Preedit>,
+    /// The column that Up and Down aim for, kept while crossing short lines.
+    goal_x: Option<f64>,
+    /// For how many more frames to scroll towards the caret. One is not always
+    /// enough: blocks laid out on the way can push the caret away again.
+    reveal: u8,
+    /// Where the next frame must scroll to.
+    scroll_to: Option<f32>,
+    drag: Option<Drag>,
+    wants_focus: bool,
+    /// Commands from the keyboard that the canvas cannot carry out itself.
+    requests: Vec<Command>,
+}
+
+impl Canvas {
+    pub fn new() -> Canvas {
+        Canvas {
+            layouts: HashMap::new(),
+            heights: HashMap::new(),
+            tops: Vec::new(),
+            window_height: 0.0,
+            preedit: None,
+            goal_x: None,
+            reveal: 0,
+            scroll_to: None,
+            drag: None,
+            wants_focus: true,
+            requests: Vec::new(),
+        }
+    }
+
+    pub fn id() -> Id {
+        Id::unique("canvas")
+    }
+
+    #[cfg(test)]
+    pub fn kept_layouts(&self) -> usize {
+        self.layouts.len()
+    }
+
+    /// Gives the canvas the keyboard in the next frame.
+    pub fn take_focus(&mut self) {
+        self.wants_focus = true;
+    }
+
+    /// Commands that were asked for since the last call.
+    pub fn take_requests(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.requests)
+    }
+
+    pub fn act(&mut self, history: &mut History, action: Action) {
+        history.act(action);
+        self.goal_x = None;
+        self.reveal = REVEAL_FRAMES;
+    }
+
+    /// Carries out a command that edits the document or moves the caret. False if
+    /// it is another kind of command.
+    pub fn run(&mut self, history: &mut History, command: Command) -> bool {
+        let action = match command {
+            Command::Undo => {
+                history.undo();
+                self.goal_x = None;
+                self.reveal = REVEAL_FRAMES;
+                return true;
+            }
+            Command::Redo => {
+                history.redo();
+                self.goal_x = None;
+                self.reveal = REVEAL_FRAMES;
+                return true;
+            }
+            Command::SelectAll => Action::SelectAll,
+            Command::Mark(mark) => Action::ToggleMark(mark),
+            Command::Kind(kind) => Action::SetTextKind(kind),
+            Command::Indent { deeper } => Action::Indent { deeper },
+            Command::InsertMath => Action::InsertBlock(BlockKind::Math(MathRow::default())),
+            Command::MoveBlocks { down } => Action::MoveBlocks { down },
+            Command::DeleteBlocks => Action::DeleteBlocks,
+        };
+        self.act(history, action);
+        true
+    }
+
+    /// What to draw: the state with any preedit in place, the bytes the preedit
+    /// covers, and the caret.
+    fn displayed(&self, state: &State) -> (State, Range<usize>, Caret) {
+        let Some(preedit) = &self.preedit else {
+            return (state.clone(), 0..0, state.selection.focus.clone());
+        };
+        let (shown, range) = with_preedit(state, &preedit.text);
+        // The caret goes after the part being worked on, or after the whole
+        // preedit if the input method does not say.
+        let end = preedit.active.as_ref().map(|active| active.end);
+        let offset = end.and_then(|end| preedit.text.char_indices().nth(end));
+        let focus = shown.selection.focus.clone();
+        let caret = match offset {
+            Some((byte, _)) if !range.is_empty() => Caret::text(focus.block, range.start + byte),
+            Some(_) | None => focus,
+        };
+        (shown, range, caret)
+    }
+
+    /// The layout of a block, made again only if something it depends on has
+    /// changed.
+    fn layout(&mut self, view: &View, block: usize) -> &mut Cached {
+        let source = view.source(block);
+        let id = source.block.id;
+        let cached = match self.layouts.remove(&id) {
+            Some(cached) if cached.source == source => cached,
+            Some(_) | None => Cached::new(source),
+        };
+        self.heights.insert(id, cached.height());
+        self.layouts.entry(id).or_insert(cached)
+    }
+
+    fn update_tops(&mut self, state: &State) {
+        let mut top = TOP_SPACE;
+        self.tops.clear();
+        for block in &state.doc.blocks {
+            self.tops.push(top);
+            let height = self.heights.get(&block.id).copied();
+            top += height.unwrap_or_else(|| guess_height(&block.kind));
+        }
+        self.tops.push(top);
+    }
+
+    /// The block at a height. Above the first and below the last, those count.
+    fn block_at(&self, y: f32) -> usize {
+        let last = self.tops.len().saturating_sub(2);
+        let tops = &self.tops[..=last];
+        tops.partition_point(|top| *top <= y).saturating_sub(1)
+    }
+
+    /// The caret position nearest to a place on the page. `x` is in points from
+    /// the left of the text.
+    fn hit(&mut self, view: &View, x: f64, y: f32) -> Caret {
+        let block = self.block_at(y);
+        let y = f64::from((y - self.tops[block]) / ZOOM);
+        match self.layout(view, block).positions() {
+            Some(positions) => Caret {
+                block,
+                place: positions.hit(Point { x, y }),
+            },
+            None => view.state.start_of(block),
+        }
+    }
+
+    fn go_to(&mut self, history: &mut History, focus: Caret, extend: bool) {
+        let anchor = if extend {
+            history.state().selection.anchor.clone()
+        } else {
+            focus.clone()
+        };
+        self.act(history, Action::Select(Selection { anchor, focus }));
+    }
+
+    /// Turns the keyboard input of this frame into actions, if the canvas has the
+    /// focus.
+    pub fn handle_input(&mut self, ui: &egui::Ui, history: &mut History, outcomes: &Outcomes) {
+        if std::mem::take(&mut self.wants_focus) {
+            ui.memory_mut(|memory| memory.request_focus(Self::id()));
+        }
+        if !ui.memory(|memory| memory.has_focus(Self::id())) {
+            self.preedit = None;
+            return;
+        }
+        // Otherwise egui would use these keys to move the focus. Escape leaves the
+        // document, and then Tab goes through the buttons.
+        let filter = EventFilter {
+            tab: true,
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            escape: false,
+        };
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(Self::id(), filter));
+        let pixels_per_point = ui.ctx().pixels_per_point();
+        for event in ui.input(|input| input.filtered_events(&filter)) {
+            self.on_event(&event, history, outcomes, pixels_per_point);
+        }
+    }
+
+    fn on_event(
+        &mut self,
+        event: &Event,
+        history: &mut History,
+        outcomes: &Outcomes,
+        pixels_per_point: f32,
+    ) {
+        match event {
+            Event::Ime(event) => self.on_ime(event, history),
+            // While composing, the keys belong to the input method.
+            _ if self.preedit.is_some() => {}
+            Event::Text(text) => self.act(history, Action::Type(text.clone())),
+            Event::Key {
+                key,
+                pressed: true,
+                modifiers,
+                ..
+            } => {
+                if let Some(command) = commands::for_key(*modifiers, *key) {
+                    if !self.run(history, command) {
+                        self.requests.push(command);
+                    }
+                } else {
+                    self.on_key(*key, *modifiers, history, outcomes, pixels_per_point);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_ime(&mut self, event: &ImeEvent, history: &mut History) {
+        match event {
+            ImeEvent::Preedit {
+                text,
+                active_range_chars,
+            } => {
+                // An empty preedit means that composing ended or was cancelled.
+                self.preedit = (!text.is_empty()).then(|| Preedit {
+                    text: text.clone(),
+                    active: active_range_chars.clone(),
+                });
+                self.reveal = REVEAL_FRAMES;
+            }
+            ImeEvent::Commit(text) => {
+                self.preedit = None;
+                // Some systems send an empty commit, which must not delete the
+                // selection.
+                if !text.is_empty() {
+                    self.act(history, Action::Type(text.clone()));
+                }
+            }
+            // The rest are deprecated, or are not sent on the desktop.
+            _ => {}
+        }
+    }
+
+    fn on_key(
+        &mut self,
+        key: Key,
+        modifiers: Modifiers,
+        history: &mut History,
+        outcomes: &Outcomes,
+        pixels_per_point: f32,
+    ) {
+        let extend = modifiers.shift;
+        // Macs use Option for words.
+        let word = modifiers.command || (cfg!(target_os = "macos") && modifiers.alt);
+        if modifiers.alt && !word {
+            return;
+        }
+        let action = match key {
+            Key::Enter => Action::Enter,
+            Key::Tab => {
+                let is_list = matches!(
+                    TextKind::of(history.state().focus_kind()),
+                    Some(TextKind::List { .. })
+                );
+                if !is_list {
+                    return;
+                }
+                Action::Indent { deeper: !extend }
+            }
+            Key::Backspace | Key::Delete => {
+                let forward = key == Key::Delete;
+                Action::Delete { forward, word }
+            }
+            Key::ArrowLeft | Key::ArrowRight => {
+                let forward = key == Key::ArrowRight;
+                Action::Move {
+                    forward,
+                    word,
+                    extend,
+                }
+            }
+            Key::Home | Key::End if modifiers.command => {
+                let forward = key == Key::End;
+                Action::MoveToEnd { forward, extend }
+            }
+            Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
+                let state = history.state().clone();
+                let view = View {
+                    numbers: state.doc.list_numbers(),
+                    state: &state,
+                    outcomes,
+                    pixels_per_point,
+                };
+                return self.on_line_key(key, extend, history, &view);
+            }
+            _ => return,
+        };
+        self.act(history, action);
+    }
+
+    /// The keys whose effect depends on the layout.
+    fn on_line_key(&mut self, key: Key, extend: bool, history: &mut History, view: &View) {
+        let Caret { block, place } = view.state.selection.focus.clone();
+        let goal_x = self.goal_x;
+        let Some(positions) = self.layout(view, block).positions() else {
+            return;
+        };
+        if let Key::Home | Key::End = key {
+            let place = positions.line_edge(&place, key == Key::End);
+            return self.go_to(history, Caret { block, place }, extend);
+        }
+        let Some(rect) = positions.caret_rect(&place) else {
+            return;
+        };
+        let x = goal_x.unwrap_or(rect.x);
+        let direction = match key {
+            Key::ArrowUp | Key::PageUp => Direction::Up,
+            _ => Direction::Down,
+        };
+        let target = if let Key::PageUp | Key::PageDown = key {
+            self.update_tops(view.state);
+            let distance = 0.9 * self.window_height;
+            let y = self.tops[block] + rect.top as f32 * ZOOM;
+            let y = match direction {
+                Direction::Up => y - distance,
+                Direction::Down => y + distance,
+            };
+            Some(self.hit(view, x, y))
+        } else {
+            let within = positions.vertical(&place, x, direction);
+            within
+                .map(|place| Caret { block, place })
+                .or_else(|| self.next_block(view, block, x, direction))
+        };
+        if let Some(target) = target {
+            self.go_to(history, target, extend);
+            self.goal_x = Some(x);
+        }
+    }
+
+    /// The nearest caret on the first line below a block or the last line above it.
+    fn next_block(
+        &mut self,
+        view: &View,
+        block: usize,
+        x: f64,
+        direction: Direction,
+    ) -> Option<Caret> {
+        let next = match direction {
+            Direction::Up => block.checked_sub(1)?,
+            Direction::Down => block + 1,
+        };
+        if next >= view.state.doc.blocks.len() {
+            return None;
+        }
+        let cached = self.layout(view, next);
+        let y = match direction {
+            Direction::Up => f64::from(cached.height() / ZOOM),
+            Direction::Down => 0.0,
+        };
+        let Some(positions) = cached.positions() else {
+            return Some(view.state.start_of(next));
+        };
+        let place = positions.hit(Point { x, y });
+        Some(Caret { block: next, place })
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, history: &mut History, outcomes: &Outcomes) {
+        ui.painter().rect_filled(ui.max_rect(), 0.0, DESK_COLOR);
+        self.window_height = ui.available_height();
+        let mut area = ScrollArea::vertical().auto_shrink(false).animated(false);
+        if let Some(offset) = self.scroll_to.take() {
+            area = area.vertical_scroll_offset(offset);
+        }
+        let output = area.show_viewport(ui, |ui, window| {
+            self.show_page(ui, window, history, outcomes)
+        });
+        // Blocks above the window turned out taller or shorter than expected. Scroll
+        // by the difference, so that what is visible stays in place.
+        let shift = output.inner;
+        if shift != 0.0 {
+            self.scroll_to = Some(output.state.unclamped_offset().y + shift);
+            ui.ctx().request_repaint();
+        }
+    }
+
+    /// Draws the visible part. Returns how far the first visible block has moved.
+    fn show_page(
+        &mut self,
+        ui: &mut egui::Ui,
+        window: Rect,
+        history: &mut History,
+        outcomes: &Outcomes,
+    ) -> f32 {
+        let (shown, preedit, caret) = self.displayed(history.state());
+        let view = View {
+            state: &shown,
+            numbers: shown.doc.list_numbers(),
+            outcomes,
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        };
+        self.update_tops(&shown);
+        let first = self.block_at(window.top());
+        let old_top = self.tops[first];
+        self.measure_some(ui, &view);
+        let visible = self.lay_out_visible(&view, window, first);
+        let shift = self.tops[first] - old_top;
+
+        let bottom = self.tops.last().copied().unwrap_or_default() + BOTTOM_SPACE;
+        let content = ui.max_rect();
+        // If the page became shorter, egui would scroll up to its new end, and
+        // `shift` would then be counted twice.
+        let end = if shift == 0.0 { 0.0 } else { window.bottom() };
+        let page_height = bottom.max(window.height()).max(end);
+        ui.set_min_height(page_height);
+        let left = content.left() + ((content.width() - TEXT_WIDTH) / 2.0).max(GUTTER);
+        // Whole pixels, so that the pictures of the blocks are sharp.
+        let snap = |x: f32| (x * view.pixels_per_point).round() / view.pixels_per_point;
+        let origin = pos2(snap(left), content.top() - shift);
+
+        let paper = Rect::from_min_size(
+            pos2(origin.x - GUTTER, content.top()),
+            vec2(TEXT_WIDTH + 2.0 * GUTTER, page_height),
+        );
+        ui.painter().rect_filled(paper, 0.0, PAPER_COLOR);
+        let whole = Rect::from_min_size(content.min, vec2(content.width(), page_height));
+        let response = ui.interact(whole, Self::id(), Sense::click_and_drag());
+
+        let top_of = |tops: &[f32], block: usize| snap(origin.y + tops[block]);
+        for &block in &visible {
+            let corner = pos2(origin.x, top_of(&self.tops, block));
+            self.show_block(ui, &view, block, corner);
+        }
+        if visible.contains(&caret.block) {
+            let corner = pos2(origin.x, top_of(&self.tops, caret.block));
+            self.show_caret(ui, &view, &caret, preedit, corner);
+        }
+        self.on_pointer(ui, &response, &view, history, origin);
+        for block in visible {
+            self.show_handle(ui, &shown, block, history, origin);
+        }
+        self.finish_drag(ui, history, origin);
+        shift
+    }
+
+    /// Lays out some of the blocks that have never been laid out, so that the
+    /// scroll bar soon knows the length of the document.
+    fn measure_some(&mut self, ui: &egui::Ui, view: &View) {
+        let start = Instant::now();
+        for (index, block) in view.state.doc.blocks.iter().enumerate() {
+            if self.heights.contains_key(&block.id) {
+                continue;
+            }
+            if start.elapsed() > MEASURING_TIME {
+                ui.ctx().request_repaint();
+                break;
+            }
+            let height = Cached::new(view.source(index)).height();
+            self.heights.insert(block.id, height);
+        }
+        self.update_tops(view.state);
+    }
+
+    /// Lays out the blocks near the window, and the one with the caret. Forgets
+    /// the others.
+    fn lay_out_visible(&mut self, view: &View, window: Rect, first: usize) -> Vec<usize> {
+        let mut visible = Vec::new();
+        // Real heights can bring other blocks into view, so look again until
+        // nothing changes. Usually that is the second time.
+        for _ in 0..5 {
+            // The first visible block stays in place, so measure from it.
+            let shift = self.tops[first] - window.top();
+            let above = self.block_at(self.tops[first] - shift.max(0.0) - NEAR);
+            let below = self.block_at(window.bottom() + shift.max(0.0) + NEAR);
+            let mut blocks: Vec<usize> = (above..=below).collect();
+            let focus = view.state.selection.focus.block;
+            if !blocks.contains(&focus) {
+                blocks.push(focus);
+            }
+            if blocks == visible {
+                break;
+            }
+            for &block in &blocks {
+                self.layout(view, block);
+            }
+            self.update_tops(view.state);
+            visible = blocks;
+        }
+        let ids: Vec<BlockId> = visible
+            .iter()
+            .map(|block| view.state.doc.blocks[*block].id)
+            .collect();
+        self.layouts.retain(|id, _| ids.contains(id));
+        visible
+    }
+
+    /// Draws a block with its selected part. `corner` is its top left on screen.
+    fn show_block(&mut self, ui: &egui::Ui, view: &View, block: usize, corner: Pos2) {
+        let covered = view.state.selection.within(block);
+        let is_math = view.state.doc.blocks[block].kind.math().is_some();
+        let has_caret = view.state.selection.focus.block == block;
+        let cached = self.layout(view, block);
+        let pixels_per_point = view.pixels_per_point;
+        let result = match &cached.layout {
+            Ok(layout) => {
+                let picture = &layout.picture;
+                let size = vec2(picture.width() as f32, picture.height() as f32);
+                let area = Rect::from_min_size(corner, size / pixels_per_point);
+                cached.strip.paint(ui, picture, area)
+            }
+            Err(message) => Err(message.clone()),
+        };
+        if let Err(message) = result {
+            let message = format!("This block cannot be shown: {message}. It can still be edited.");
+            let at = corner + vec2(10.0, 10.0);
+            let font = FontId::proportional(14.0);
+            let align = egui::Align2::LEFT_TOP;
+            ui.painter().text(at, align, message, font, ERROR_COLOR);
+        }
+        let painter = ui.painter();
+        let whole = Rect::from_min_size(corner, vec2(TEXT_WIDTH, cached.height()));
+        if covered == Covered::Whole {
+            painter.rect_filled(whole, 0.0, SELECTION_COLOR);
+        }
+        let areas = cached.positions().map(|p| p.areas(&covered));
+        for area in areas.unwrap_or_default() {
+            let rect = Rect::from_min_max(
+                corner + vec2(area.left as f32, area.top as f32) * ZOOM,
+                corner + vec2(area.right as f32, area.bottom as f32) * ZOOM,
+            );
+            painter.rect_filled(rect, 0.0, SELECTION_COLOR);
+        }
+        if is_math && has_caret {
+            let stroke = Stroke::new(1.0, MATH_FRAME_COLOR);
+            painter.rect_stroke(whole, 3.0, stroke, StrokeKind::Inside);
+        }
+    }
+
+    fn show_caret(
+        &mut self,
+        ui: &egui::Ui,
+        view: &View,
+        caret: &Caret,
+        preedit: Range<usize>,
+        corner: Pos2,
+    ) {
+        let focus = view.state.selection.focus.place.clone();
+        let cached = self.layout(view, caret.block);
+        let place = |x: f64, y: f64| corner + vec2(x as f32, y as f32) * ZOOM;
+        let height = cached.height();
+        let bar = match cached.positions() {
+            Some(positions) => {
+                let areas = positions.areas(&Covered::Text(preedit));
+                for area in areas {
+                    let ends = [
+                        place(area.left, area.bottom),
+                        place(area.right, area.bottom),
+                    ];
+                    ui.painter()
+                        .line_segment(ends, Stroke::new(1.0, Color32::BLACK));
+                }
+                // An input method may put its caret inside a character. Then use
+                // the end of the preedit.
+                let rect = positions
+                    .caret_rect(&caret.place)
+                    .or_else(|| positions.caret_rect(&focus));
+                let Some(rect) = rect else { return };
+                let height = (rect.bottom - rect.top) as f32 * ZOOM;
+                Rect::from_min_size(place(rect.x, rect.top), vec2(1.5, height))
+            }
+            None => Rect::from_min_size(corner, vec2(1.5, height)),
+        };
+        if self.reveal > 0 {
+            let wanted = bar.expand2(vec2(0.0, 12.0));
+            let window = ui.clip_rect();
+            if window.top() <= wanted.top() && wanted.bottom() <= window.bottom() {
+                self.reveal = 0;
+            } else {
+                self.reveal -= 1;
+                ui.scroll_to_rect(wanted, None);
+                ui.ctx().request_repaint();
+            }
+        }
+        if !ui.memory(|memory| memory.has_focus(Self::id())) {
+            return;
+        }
+        ui.painter().rect_filled(bar, 0.0, CARET_COLOR);
+        // Turns the input method on, and puts its suggestions by the caret.
+        ui.output_mut(|output| {
+            output.ime = Some(IMEOutput {
+                purpose: IMEPurpose::Normal,
+                rect: bar,
+                cursor_rect: bar,
+                should_interrupt_composition: false,
+            });
+        });
+    }
+
+    fn on_pointer(
+        &mut self,
+        ui: &egui::Ui,
+        response: &Response,
+        view: &View,
+        history: &mut History,
+        origin: Pos2,
+    ) {
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::Text);
+        }
+        if response.double_clicked() || response.triple_clicked() {
+            let action = if response.triple_clicked() {
+                Action::SelectBlock
+            } else {
+                Action::SelectWord
+            };
+            return self.act(history, action);
+        }
+        let Some(position) = response.interact_pointer_pos() else {
+            return;
+        };
+        if !response.is_pointer_button_down_on() || !ui.input(|input| input.pointer.primary_down())
+        {
+            return;
+        }
+        let (pressed, shift) =
+            ui.input(|input| (input.pointer.primary_pressed(), input.modifiers.shift));
+        if pressed {
+            response.request_focus();
+            if self.preedit.take().is_some() {
+                // The layout on screen still has the preedit in it, so wait for
+                // the next click.
+                ui.memory_mut(|memory| memory.interrupt_ime());
+                return;
+            }
+        }
+        let x = f64::from((position.x - origin.x) / ZOOM);
+        let target = self.hit(view, x, position.y - origin.y);
+        // A press places the caret. Holding the button and moving selects.
+        if pressed || target != history.state().selection.focus {
+            self.go_to(history, target, shift || !pressed);
+        }
+    }
+
+    /// The handle beside the block under the pointer. Dragging it moves the block,
+    /// or all selected blocks if it is one of them.
+    fn show_handle(
+        &mut self,
+        ui: &egui::Ui,
+        state: &State,
+        block: usize,
+        history: &mut History,
+        origin: Pos2,
+    ) {
+        let (top, bottom) = (self.tops[block], self.tops[block + 1]);
+        let band = Rect::from_min_max(
+            pos2(origin.x - GUTTER, origin.y + top),
+            pos2(origin.x + TEXT_WIDTH, origin.y + bottom),
+        );
+        let handle = state.doc.blocks[block].id;
+        let id = Id::unique(("handle", handle));
+        let is_shown = match &self.drag {
+            Some(drag) => drag.handle == handle,
+            // A quick drag leaves the block before it counts as one.
+            None => ui.rect_contains_pointer(band) || ui.ctx().is_being_dragged(id),
+        };
+        if !is_shown {
+            return;
+        }
+        let middle = band.top() + (bottom - top).min(40.0) / 2.0;
+        let center = pos2(origin.x - GUTTER / 2.0, middle);
+        let rect = Rect::from_center_size(center, vec2(HANDLE_WIDTH, 24.0));
+        let response = ui.interact(rect, id, Sense::click_and_drag());
+        for dot in 0..6 {
+            let (column, row) = ((dot % 2) as f32, (dot / 2) as f32);
+            let at = center + vec2(6.0 * column - 3.0, 6.0 * row - 6.0);
+            ui.painter().circle_filled(at, 1.5, HANDLE_COLOR);
+        }
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(CursorIcon::Grab);
+        }
+        let (first, last) = history.state().selection.blocks();
+        if response.clicked() || (response.drag_started() && !(first..=last).contains(&block)) {
+            self.go_to(history, state.start_of(block), false);
+            self.act(history, Action::SelectBlock);
+            self.take_focus();
+        }
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let y = pointer.y - origin.y;
+            let middles = self
+                .tops
+                .windows(2)
+                .map(|edges| (edges[0] + edges[1]) / 2.0);
+            let to = middles.take_while(|middle| *middle < y).count();
+            self.drag = Some(Drag { handle, to });
+        }
+    }
+
+    /// Shows where dragged blocks would go, and moves them there when the button is
+    /// released.
+    fn finish_drag(&mut self, ui: &egui::Ui, history: &mut History, origin: Pos2) {
+        let Some(to) = self.drag.as_ref().map(|drag| drag.to) else {
+            return;
+        };
+        if !ui.input(|input| input.pointer.primary_down()) {
+            self.drag = None;
+            self.act(history, Action::MoveBlocksTo { to });
+            return self.take_focus();
+        }
+        if let Some(top) = self.tops.get(to) {
+            let y = origin.y + top;
+            let ends = [pos2(origin.x, y), pos2(origin.x + TEXT_WIDTH, y)];
+            ui.painter()
+                .line_segment(ends, Stroke::new(2.0, CARET_COLOR));
+        }
+    }
+}
+
+/// The height of a block that has not been laid out yet.
+fn guess_height(kind: &BlockKind) -> f32 {
+    match kind {
+        BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+            let bytes = kind.text().map_or(0, Text::len);
+            32.0 + bytes as f32 * 0.25
+        }
+        BlockKind::Math(_) => 60.0,
+    }
+}

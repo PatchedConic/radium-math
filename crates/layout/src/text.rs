@@ -1,0 +1,279 @@
+//! Lays out one block of text with Typst.
+//!
+//! The text goes to Typst as literal strings, never as markup (SEC-01). Each
+//! piece of text gets its own span, a number that Typst copies onto every glyph
+//! it draws. The span and the glyph's byte offset lead back to the document.
+
+use radium_core::doc::{BlockKind, Format, Text, TextScript};
+use typst::foundations::{Content, NativeElement, Smart};
+use typst::layout::{Abs, BoxElem, HAlignment, HElem, PadElem, Sizing};
+use typst::model::ParElem;
+use typst::syntax::Span;
+use typst::text::{FontFamily, FontList, SubElem, SuperElem, TextElem, UnderlineElem};
+use typst_layout::Page;
+
+use crate::page::{Rgb, colored, part_index, span, text_size, typeset};
+use crate::positions::TextPositions;
+use crate::world::CODE_FONT;
+
+/// Typst stores the offset within a span in 16 bits, and reports 0 beyond that.
+/// Longer runs are split into pieces of at most this many bytes.
+const MAX_PIECE_BYTES: usize = 60_000;
+
+/// The size of each heading level, in points. M5-T2 makes them part of a theme.
+const HEADING_SIZES: [f64; 4] = [18.0, 14.0, 12.0, 11.0];
+
+/// The code font looks larger than the text font at the same size.
+const CODE_SIZE: f64 = 9.0;
+
+/// How far each list level is indented, in points.
+const LIST_INDENT: f64 = 20.0;
+
+/// The space between a list marker and the text, in points.
+const MARKER_GAP: f64 = 6.0;
+
+const LINK_COLOR: Rgb = (0x1a, 0x4f, 0xa0);
+
+/// The start of each piece of text, as a byte offset into the whole block. Piece
+/// `i` has the span `span(i)`.
+pub(crate) struct Pieces {
+    starts: Vec<usize>,
+    /// The span of the character that keeps the line of an empty block open.
+    placeholder: Option<usize>,
+}
+
+impl Pieces {
+    /// The byte of the block's text that a glyph came from. `None` for glyphs
+    /// that are not document text.
+    pub(crate) fn byte(&self, (span, offset): (Span, u16)) -> Option<usize> {
+        Some(self.starts.get(part_index(span)?)? + usize::from(offset))
+    }
+
+    /// True for a glyph on whose line the caret can stand.
+    pub(crate) fn holds_caret(&self, glyph: (Span, u16)) -> bool {
+        self.byte(glyph).is_some()
+            || (self.placeholder.is_some() && part_index(glyph.0) == self.placeholder)
+    }
+}
+
+/// Builds the runs of a text.
+fn runs(text: &Text) -> (Content, Pieces) {
+    let mut starts = Vec::new();
+    let mut parts = Vec::new();
+    let mut byte = 0;
+    for run in text.runs() {
+        let mut rest = run.text.as_str();
+        while !rest.is_empty() {
+            let (piece, tail) = rest.split_at(rest.floor_char_boundary(MAX_PIECE_BYTES));
+            let text = TextElem::packed(piece).spanned(span(starts.len()));
+            parts.push(formatted(text, &run.format));
+            starts.push(byte);
+            byte += piece.len();
+            rest = tail;
+        }
+    }
+    let placeholder = parts.is_empty().then(|| {
+        // Typst makes no line for an empty paragraph. A no-break space draws
+        // nothing but does make one. (A zero-width space gets no glyph, and so
+        // no line.)
+        parts.push(TextElem::packed("\u{A0}").spanned(span(0)));
+        0
+    });
+    let pieces = Pieces {
+        starts,
+        placeholder,
+    };
+    (Content::sequence(parts), pieces)
+}
+
+fn formatted(mut content: Content, format: &Format) -> Content {
+    if format.bold {
+        content = content.strong();
+    }
+    if format.italic {
+        content = content.emph();
+    }
+    if format.code {
+        let font = FontList(vec![FontFamily::new(CODE_FONT)]);
+        content = content
+            .set(TextElem::font, font)
+            .set(TextElem::size, text_size(CODE_SIZE));
+    }
+    match format.script {
+        // Typst raises and shrinks the letters itself, so that every letter works
+        // and not only those that the font has a raised form of.
+        Some(TextScript::Super) => {
+            let raised = SuperElem::new(content).with_typographic(false);
+            content = raised.pack();
+        }
+        Some(TextScript::Sub) => {
+            let lowered = SubElem::new(content).with_typographic(false);
+            content = lowered.pack();
+        }
+        None => {}
+    }
+    if format.link.is_some() {
+        content = colored(content, LINK_COLOR);
+    }
+    if format.underline || format.link.is_some() {
+        content = UnderlineElem::new(content).pack();
+    }
+    content
+}
+
+/// The text of a list item, with its marker hanging in front.
+fn list_item(content: Content, marker: &str, depth: u8) -> Content {
+    let marker = Content::sequence([
+        TextElem::packed(marker),
+        HElem::new(Abs::pt(MARKER_GAP).into()).pack(),
+    ]);
+    let marker = BoxElem::new()
+        .with_width(Sizing::Rel(Abs::pt(LIST_INDENT).into()))
+        .with_body(Some(marker.aligned(HAlignment::Right.into())));
+    let line = ParElem::new(Content::sequence([marker.pack(), content]))
+        .with_hanging_indent(Abs::pt(LIST_INDENT).into());
+    let left = Abs::pt(f64::from(depth) * LIST_INDENT);
+    PadElem::new(line.pack()).with_left(left.into()).pack()
+}
+
+fn content(kind: &BlockKind, number: Option<u32>) -> (Content, Pieces) {
+    let empty = Text::default();
+    let (content, pieces) = runs(kind.text().unwrap_or(&empty));
+    let content = match kind {
+        BlockKind::Heading { level, .. } => {
+            let index = usize::from(*level).saturating_sub(1);
+            let size = HEADING_SIZES[index.min(HEADING_SIZES.len() - 1)];
+            let heading = content.strong().set(TextElem::size, text_size(size));
+            ParElem::new(heading).pack()
+        }
+        BlockKind::ListItem { depth, .. } => {
+            let marker = match number {
+                Some(number) => format!("{number}."),
+                None if depth.is_multiple_of(2) => "•".to_owned(),
+                None => "–".to_owned(),
+            };
+            list_item(content, &marker, *depth)
+        }
+        BlockKind::Paragraph(_) | BlockKind::Math(_) => ParElem::new(content).pack(),
+    };
+    (content, pieces)
+}
+
+/// Lays out a block of text. `width` is in Typst points and includes the margins.
+pub(crate) fn layout(
+    kind: &BlockKind,
+    number: Option<u32>,
+    width: f64,
+) -> Result<(Page, TextPositions), String> {
+    let (body, pieces) = content(kind, number);
+    let body = body.set(TextElem::hyphenate, Smart::Custom(false));
+    let page = typeset(body, Some(width))?;
+    let text = kind.text().map(Text::to_string).unwrap_or_default();
+    let positions = TextPositions::new(&page.frame, &pieces, &text, width)?;
+    Ok((page, positions))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::TEXT_FONT;
+    use radium_core::doc::Run;
+    use radium_core::edit::Mark;
+    use typst::layout::{Frame, FrameItem};
+
+    pub(crate) fn text(parts: &[(&str, &[Mark])]) -> Text {
+        Text::new(parts.iter().map(|(text, marks)| {
+            let mut format = Format::default();
+            marks.iter().for_each(|mark| mark.set(&mut format, true));
+            let text = (*text).to_owned();
+            Run { text, format }
+        }))
+    }
+
+    /// Checks every glyph against the source text, and marks the bytes covered.
+    fn check(frame: &Frame, pieces: &Pieces, text: &str, covered: &mut [bool]) {
+        for (_, item) in frame.items() {
+            match item {
+                FrameItem::Group(group) => check(&group.frame, pieces, text, covered),
+                FrameItem::Text(item) => {
+                    let family = &item.font.info().family;
+                    assert!(
+                        [TEXT_FONT, CODE_FONT].contains(&family.as_str()),
+                        "{family}"
+                    );
+                    for glyph in &item.glyphs {
+                        // A list marker has no place in the text.
+                        let Some(start) = pieces.byte(glyph.span) else {
+                            continue;
+                        };
+                        let drawn = &item.text[glyph.range()];
+                        assert_eq!(&text[start..start + drawn.len()], drawn);
+                        covered[start..start + drawn.len()].fill(true);
+                    }
+                }
+                FrameItem::Shape(..)
+                | FrameItem::Image(..)
+                | FrameItem::Link(..)
+                | FrameItem::Tag(_) => {}
+            }
+        }
+    }
+
+    fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
+        let text = kind.text().unwrap().to_string();
+        let (body, pieces) = content(kind, Some(12));
+        let page = typeset(body, Some(width)).unwrap();
+        let mut covered = vec![false; text.len()];
+        check(&page.frame, &pieces, &text, &mut covered);
+        let missing = covered.iter().position(|c| !c);
+        assert_eq!(missing, None, "byte with no glyph");
+    }
+
+    #[test]
+    fn txt_01_every_glyph_leads_back_to_its_text() {
+        let text = text(&[
+            ("Every glyph must lead back to its text, ", &[]),
+            ("including bold words that wrap ", &[Mark::Bold]),
+            (
+                "onto new lines, the office ligatures and é, e\u{301}.  ",
+                &[],
+            ),
+            ("Italic, ", &[Mark::Italic]),
+            ("both ", &[Mark::Italic, Mark::Bold]),
+            ("underlined ", &[Mark::Underline]),
+            ("code() ", &[Mark::Code]),
+            ("x", &[]),
+            ("low and ", &[Mark::Subscript]),
+            ("high (100%)", &[Mark::Superscript, Mark::Bold]),
+        ]);
+        let kinds = [
+            BlockKind::Paragraph(text.clone()),
+            BlockKind::Heading {
+                level: 1,
+                text: text.clone(),
+            },
+            BlockKind::ListItem {
+                ordered: true,
+                depth: 1,
+                text,
+            },
+        ];
+        for kind in &kinds {
+            for width in [90.0, 200.0, 1000.0] {
+                assert_every_letter_is_drawn(kind, width);
+            }
+        }
+    }
+
+    #[test]
+    fn txt_01_runs_longer_than_16_bit_offsets_trace_back() {
+        let long = Text::plain(&"word é ".repeat(10_000));
+        assert_every_letter_is_drawn(&BlockKind::Paragraph(long), 400.0);
+    }
+
+    #[test]
+    fn sec_01_typst_markup_in_text_stays_literal() {
+        let markup = "#panic() *a* $x$ = \\ _b_ #read(\"/etc/passwd\") -- ... 'q' https://a";
+        assert_every_letter_is_drawn(&BlockKind::Paragraph(Text::plain(markup)), 1000.0);
+    }
+}

@@ -190,6 +190,10 @@ pub enum Action {
     /// Sets the selection, from a click or a move that depends on line breaks.
     Select(Selection),
     SelectAll,
+    /// Selects the word at the caret, or in math everything in its row.
+    SelectWord,
+    /// Selects the content of the block with the caret.
+    SelectBlock,
     ToggleMark(Mark),
     /// Links the selection to an address, or removes the link.
     SetLink(Option<String>),
@@ -254,6 +258,14 @@ pub fn apply(state: &State, action: Action) -> State {
                 focus: state.end_of(state.doc.blocks.len() - 1),
             };
         }
+        Action::SelectWord => state.select_word(),
+        Action::SelectBlock => {
+            let block = state.selection.focus.block;
+            state.selection = Selection {
+                anchor: state.start_of(block),
+                focus: state.end_of(block),
+            };
+        }
         Action::ToggleMark(mark) => state.toggle_mark(mark),
         Action::SetLink(address) => state.set_link(address),
         Action::SetTextKind(kind) => state.set_text_kind(kind),
@@ -264,6 +276,26 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::MoveBlocksTo { to } => state.move_blocks_to(to),
     }
     state
+}
+
+/// The state as it should look while an input method is composing `preedit`, and
+/// the bytes the preedit covers. The real state does not change until the input
+/// method commits, so cancelling needs no undo. Math shows no preedit.
+pub fn with_preedit(state: &State, preedit: &str) -> (State, Range<usize>) {
+    let mut shown = state.clone();
+    if !shown.selection.is_empty() {
+        shown.delete_selection();
+    }
+    let Place::Text(start) = shown.selection.focus.place else {
+        return (state.clone(), 0..0);
+    };
+    shown.typing = Some(state.format_for_typing());
+    shown.type_text(preedit);
+    let end = match shown.selection.focus.place {
+        Place::Text(end) => end.byte,
+        Place::Math(_) => start.byte,
+    };
+    (shown, start.byte..end)
 }
 
 impl State {
@@ -358,6 +390,30 @@ impl State {
         }
         if let Some(target) = self.next_caret(forward, word) {
             self.go_to(target, extend);
+        }
+    }
+
+    fn select_word(&mut self) {
+        let block = self.selection.focus.block;
+        let range = match (&self.doc.blocks[block].kind, &self.selection.focus.place) {
+            (BlockKind::Math(row), Place::Math(at)) => {
+                let path = at.path.clone();
+                let end = row.at(&path).map_or(0, |row| row.0.len());
+                let caret = |index| {
+                    let path = path.clone();
+                    Caret::math(block, MathCaret { path, index })
+                };
+                Some((caret(0), caret(end)))
+            }
+            (kind, Place::Text(at)) => {
+                let text = kind.text().map(Text::to_string).unwrap_or_default();
+                let word = text::word_at(&text, at.byte);
+                Some((Caret::text(block, word.start), Caret::text(block, word.end)))
+            }
+            (_, Place::Math(_)) => None,
+        };
+        if let Some((anchor, focus)) = range {
+            self.selection = Selection { anchor, focus };
         }
     }
 

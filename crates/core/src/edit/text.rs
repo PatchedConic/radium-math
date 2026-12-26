@@ -1,5 +1,7 @@
 //! Steps through text by characters and words.
 
+use std::ops::Range;
+
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::{Covered, Place, State};
@@ -15,6 +17,14 @@ pub fn boundaries(text: &str) -> impl DoubleEndedIterator<Item = usize> {
 
 pub fn boundary_at_or_after(text: &str, byte: usize) -> usize {
     boundaries(text).find(|&b| b >= byte).unwrap_or(text.len())
+}
+
+/// The word, space or punctuation at or just before a byte.
+pub fn word_at(text: &str, byte: usize) -> Range<usize> {
+    let mut words = text.split_word_bound_indices();
+    let word =
+        words.find(|(start, word)| byte < start + word.len() || start + word.len() == text.len());
+    word.map_or(byte..byte, |(start, word)| start..start + word.len())
 }
 
 /// The next place in a direction, by character or by word. `None` at the end.

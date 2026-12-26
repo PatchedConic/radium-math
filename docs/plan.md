@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T3
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T4
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -429,12 +429,18 @@ radium-math/
       numfmt.rs
       format/             JSON schema, migrations, zip
     layout/src/
-      content.rs          Block to Typst content
-      block.rs            block layout and position map
+      block.rs            one block: layout_block and Positions
+      text.rs, math.rs    text and math to Typst content
+      positions.rs        caret places in text
+      picture.rs          a typeset block and its pixels
       paged.rs            pages, page breaks, PDF
       world.rs            Typst's environment: bundled fonts, no files
+    layout/fonts/         bundled fonts and their licenses
     app/src/
-      main.rs, canvas.rs, panels/, files.rs, calc_thread.rs
+      main.rs, app.rs     start, window and menus
+      canvas.rs, strip.rs the document on screen
+      commands.rs         names and shortcuts of all commands
+      files.rs, calc_thread.rs
   tests/
     golden/               reference documents and expected results, run by core/tests/golden.rs
     malicious/            hostile files
@@ -572,25 +578,33 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 
 ### 13.3 Layout side
 
-For each block, `layout_block(block, result, theme, width)` returns an image and a position map.
+For each block, `layout_block(content, pixels_per_pt)` returns a picture and the caret positions in it.
 
 ```rust
-struct BlockLayout { image: Image, height: f32, positions: PositionMap }
+struct BlockContent<'a> { kind: &'a BlockKind, number: Option<u32>, outcome: &'a Outcome }
+struct BlockLayout { picture: Picture, positions: Positions }
 
-impl PositionMap {
-    fn caret_rect(&self, at: &Caret) -> Rect;      // where to draw the caret
-    fn hit(&self, point: Point) -> Caret;          // where a click lands
-    fn selection(&self, sel: &Selection) -> Vec<Rect>;
+impl Positions {
+    fn caret_rect(&self, at: &Place) -> Option<CaretRect>;   // where to draw the caret
+    fn hit(&self, point: Point) -> Place;                    // where a click lands
+    fn vertical(&self, from: &Place, x: f64, direction: Direction) -> Option<Place>;
+    fn line_edge(&self, from: &Place, end: bool) -> Place;   // Home and End
+    fn areas(&self, covered: &Covered) -> Vec<Area>;         // the selected part
 }
 ```
 
+`number` is the number of a list item, and `outcome` is what the calculation says about a math block: a result, a check, an error, or that it is still pending. `Picture` holds the typeset block and draws any range of its pixel rows.
+
+- **Containment** (REL-02, a failure stays in its block): `layout_block` catches a Typst error or panic and returns it as a message. The canvas shows the message in place of the block, and the block can still be edited.
 - **Gaps to fill.** Some places need explicit handling. An empty paragraph gets a no-break space, which draws nothing but gives the caret a line. Spaces at a line end keep their glyphs but have zero width, so their width comes from the font. Empty math slots are drawn as small boxes.
-- **Line wraps.** The position at a wrap has two places on screen, so `Caret` also records a side: line end or line start.
-- **Vertical movement** (Up, Down, Home, End) depends on line breaks, so `app` asks the position map for the target and sends core a "set caret" action.
+- **Neighboring math positions** can fall on the same spot, for example after the last symbol under a root and after the root itself. A gap of 1.5 pt after roots, units and integrals keeps them apart, so that a click can reach both.
+- **Line wraps.** The position at a wrap has two places on screen, so `TextCaret` also records a side: line end or line start.
+- **Vertical movement** (Up, Down, Home, End) depends on line breaks, so `app` asks the positions for the target and sends core a `Select` action.
 
 ### 13.4 Canvas and page breaks
 
-- **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. Layouts are cached by block content, result, theme, width and zoom. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
+- **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. A layout is reused until the block, its number, its outcome or the screen scale changes. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
+- **Heights.** A block that has not been laid out yet gets a guessed height. The app measures these blocks a few milliseconds per frame, and scrolls by the difference when a block above the window changes height, so what is visible stays in place.
 - **Keystroke budget** (PRF-03, ≤ 50 ms per keystroke). A keystroke lays out only the block being edited, on the UI thread. Calculation, page breaks and other blocks follow from background threads.
 - **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks agree. M1-T4 confirmed this for paragraphs.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
@@ -600,6 +614,7 @@ impl PositionMap {
 An equation wider than the text breaks onto further lines, because Typst alone would let it run off both sides of the page.
 
 - **Decision, 2026-12-25 (was Q16):** break automatically before an operator that is outside fractions, roots and parentheses: `+`, `−`, `=`, a comparison or a multiplication sign. Later lines are indented.
+- **Which operator:** the last one that fits, but not a multiplication sign if a break at another operator fills at least half the line. A product then stays together.
 - **Rationale:** it needs no action from the author and keeps the text size. The breaks are chosen from the expression, its result and the text width only, so the canvas and the page break alike (EXP-02, PDF matches screen).
 - **Accepted gap:** a single fraction, root or pair of parentheses wider than the text still runs past the right edge.
 - **Revisit if** that happens often in M4, when show-work lines (MTH-10) make equations longer.
@@ -739,8 +754,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 
 | Purpose | Crate | License | Used in |
 | --- | --- | --- | --- |
-| Typesetting, images, PDF | typst 0.15.1 family: typst, typst-library, typst-layout, typst-syntax, typst-render, typst-pdf (pinned exactly) | Apache-2.0 | layout |
-| Bundled fonts for the spike only | typst-assets 0.15.1 with its `fonts` feature (pinned exactly), and Noto Sans JP as a file for testing Asian text. M3 bundles the font files listed under "Fonts" below instead | Apache-2.0; fonts under their own licenses | layout |
+| Typesetting, images, PDF | typst 0.15.1 family (pinned exactly): typst, typst-layout, typst-render; typst-pdf from M5 | Apache-2.0 | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image clipboard | arboard | MIT or Apache-2.0 | app |
@@ -749,9 +763,9 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Zip | zip | MIT | core |
 | Asset names | sha2 | MIT or Apache-2.0 | core |
 | Exact fractions | num-rational 0.4.2, without its default features. It uses num-integer and num-traits | MIT or Apache-2.0 | core |
-| Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core, layout |
+| Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core |
 | Pasted Markdown | pulldown-cmark | MIT | core |
-| Property tests (dev) | proptest | MIT or Apache-2.0 | core, layout |
+| Property tests (dev) | proptest | MIT or Apache-2.0 | core |
 
 - **Versions** are the latest on crates.io on 2026-12-24 where shown. egui 0.38.1 needs Rust 1.95 or later; `rust-toolchain.toml` pins 1.101.0.
 - **egui drawing:** `wgpu`, egui's default, which uses DirectX 12, Metal or Vulkan. Revisit if graphics defects or slow startup appear; the alternative is `glow` (OpenGL).
@@ -761,7 +775,7 @@ The crates below are the approved list; anything else needs your approval. `carg
   - **Math:** New Computer Modern Math, Book weight. GUST Font License.
   - **Code:** DejaVu Sans Mono. Bitstream Vera license.
   - **Rationale:** in a rendered comparison, the user preferred New Computer Modern to Libertinus Serif and STIX Two. Its text and math match.
-  - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so M3 must not enable the feature.
+  - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so the feature stays off and the files are in `crates/layout/fonts/`.
   - **No Asian font:** Noto Sans JP was only for testing. Revisit if a user needs Asian text.
 - **Not covered yet:** finding the app's data folder (M3-T9), reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
 
@@ -769,7 +783,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 
 1. **Core** (`cargo test`): editing, parser, units, evaluator, files, golden documents. Most tests live here.
 2. **Layout:** position map round trips (caret to rectangle to click gives the same caret), line breaks equal on canvas and page, text extracted from the PDF.
-3. **App:** kept thin, and checked by the release checklist on each OS.
+3. **App:** kept thin. Its tests run the whole window code without a screen, with made-up key and mouse events. The release checklist covers the rest on each OS.
 
 **Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. Advisories that cannot be fixed yet are ignored by ID in `.cargo/audit.toml`, each with a reason and a "revisit if" condition. The ≥ 90% core line coverage gate also runs on Linux only.
 
@@ -903,7 +917,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 - [x] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [x] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
-- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
+- [x] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).

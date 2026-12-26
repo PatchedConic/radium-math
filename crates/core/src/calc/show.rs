@@ -27,6 +27,21 @@ pub struct Shown {
     pub unit: UnitExpr,
 }
 
+/// What to show with a math region.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    /// A definition, which needs no result.
+    Nothing,
+    Value(Shown),
+    Check(bool),
+    /// Something is still missing, as while typing.
+    Incomplete(String),
+    Error(String),
+    /// The calculation is not finished. An older result is never shown instead
+    /// (MTH-12).
+    Pending,
+}
+
 /// Writes the result as math text, as in `12.35{kN}`.
 impl fmt::Display for Shown {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
