@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T9 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress, waiting for 10 past problems · Next: M2-T9 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -438,7 +438,7 @@ radium-math/
     app/src/
       main.rs, canvas.rs, panels/, files.rs, calc_thread.rs
   tests/
-    golden/               reference documents and expected results
+    golden/               reference documents and expected results, run by core/tests/golden.rs
     malicious/            hostile files
   fuzz/                   cargo-fuzz targets
   docs/plan.md
@@ -861,6 +861,9 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
 - [x] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
 - [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
+  - **Done:** the runner (`crates/core/tests/golden.rs`), its file format (`tests/golden/README.md`), and one made-up document that checks the runner itself.
+  - **Left:** the 10 past problems. They need inputs with units, formulas and reported answers from the user.
+  - **Speed:** a 200-region document takes 3.6 ms to calculate in full, in a release build in WSL (PRF-02 full recalculation ≤ 500 ms). It has no integrals, which come in M4.
 
 ### M3 Editor and files
 

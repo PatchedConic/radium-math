@@ -251,7 +251,8 @@ fn take_numerator(row: &mut Vec<MathNode>) -> Result<MathRow, MathError> {
     let word = row.iter().rev().take_while(|n| n.word_char().is_some());
     let start = row.len() - word.count();
     if start == row.len() {
-        let message = "Before / there must be a name, a number or parentheses.";
+        let message = "Before / there must be a name, a number or parentheses. Put a numerator \
+                       with a power, subscript or unit in parentheses, as in (x^2)/4.";
         return Err(syntax(message.into()));
     }
     Ok(MathRow(row.split_off(start)))

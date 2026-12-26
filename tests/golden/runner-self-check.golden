@@ -1,0 +1,31 @@
+# Source: made up to test the runner. It is not one of the 10 past problems of M2-T9.
+# Expected values were calculated with exact fractions in Python.
+
+# Thermal expansion of a bar
+α:=12e-6{1/K}
+L:=2{m}
+T_1:=20{°C}
+T_2:=120{°C}
+δ:=α*L*(T_2-T_1) => 2.4{mm}
+
+# Bolt torque from the nut factor
+K:=0.2
+F:=1000{lbf}
+d:=0.25{in}
+T:=K*F*d
+T= => 50{lbf*in}
+T= => 5.649241451380835{N*m}
+
+# Stress and margin of safety
+σ:=F/(π*(d^2)/4)
+σ= => 20371.83271576260298{psi}
+MS:=(36{ksi})/σ-1
+MS= => 0.767145867644258697
+MS≥0 => pass
+MS>1 => fail
+
+# Density of air
+p:=1{atm}
+R:=287.05{J/(kg*K)}
+ρ:=p/(R*kelvin(T_1))
+ρ= => 1.204118316374615736{kg/(m^3)}
