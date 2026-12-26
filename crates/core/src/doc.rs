@@ -1,5 +1,457 @@
-//! Document model (plan Section 12). M3-T1 adds the rest of it.
+//! Document model (plan Section 12): plain data, and only what the user typed
+//! (FIL-03).
+
+use std::fmt;
+use std::ops::Range;
+use std::sync::Arc;
+
+use crate::calc::UnitSystem;
+use crate::math::MathRow;
+use crate::numfmt::NumberFormat;
 
 /// A block's permanent number (FIL-04).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BlockId(pub u64);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    pub settings: Settings,
+    /// Never empty, so that the caret always has a place. Blocks are shared, so
+    /// a copy of the document for undo copies only pointers.
+    pub blocks: Vec<Arc<Block>>,
+    /// Every ID so far is below this, including those of deleted blocks.
+    next_id: u64,
+}
+
+/// Defaults for the whole document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Settings {
+    /// For results with no unit of their own (UNT-04).
+    pub units: UnitSystem,
+    pub numbers: NumberFormat,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub id: BlockId,
+    pub kind: BlockKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlockKind {
+    Heading {
+        /// 1 to `MAX_HEADING_LEVEL`.
+        level: u8,
+        text: Text,
+    },
+    Paragraph(Text),
+    /// Lists are flat: each item is a block that knows how deep it is.
+    ListItem {
+        ordered: bool,
+        /// 0 for the outermost list, up to `MAX_LIST_DEPTH`.
+        depth: u8,
+        text: Text,
+    },
+    Math(MathRow),
+}
+
+pub const MAX_HEADING_LEVEL: u8 = 4;
+pub const MAX_LIST_DEPTH: u8 = 8;
+
+impl BlockKind {
+    pub fn text(&self) -> Option<&Text> {
+        match self {
+            BlockKind::Heading { text, .. }
+            | BlockKind::Paragraph(text)
+            | BlockKind::ListItem { text, .. } => Some(text),
+            BlockKind::Math(_) => None,
+        }
+    }
+
+    pub fn text_mut(&mut self) -> Option<&mut Text> {
+        match self {
+            BlockKind::Heading { text, .. }
+            | BlockKind::Paragraph(text)
+            | BlockKind::ListItem { text, .. } => Some(text),
+            BlockKind::Math(_) => None,
+        }
+    }
+
+    pub fn math(&self) -> Option<&MathRow> {
+        match self {
+            BlockKind::Math(row) => Some(row),
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+                None
+            }
+        }
+    }
+
+    pub fn math_mut(&mut self) -> Option<&mut MathRow> {
+        match self {
+            BlockKind::Math(row) => Some(row),
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+                None
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match self {
+            BlockKind::Heading { text, .. }
+            | BlockKind::Paragraph(text)
+            | BlockKind::ListItem { text, .. } => text.is_empty(),
+            BlockKind::Math(row) => row.0.is_empty(),
+        }
+    }
+}
+
+impl Default for BlockKind {
+    fn default() -> BlockKind {
+        BlockKind::Paragraph(Text::default())
+    }
+}
+
+impl Default for Document {
+    /// One empty paragraph.
+    fn default() -> Document {
+        Document::new(Settings::default(), [BlockKind::default()])
+    }
+}
+
+impl Document {
+    pub fn new(settings: Settings, kinds: impl IntoIterator<Item = BlockKind>) -> Document {
+        let mut doc = Document {
+            settings,
+            blocks: Vec::new(),
+            next_id: 1,
+        };
+        for kind in kinds {
+            let block = doc.new_block(kind);
+            doc.blocks.push(block);
+        }
+        doc.fill_if_empty();
+        doc
+    }
+
+    /// Rebuilds a saved document. `None` if it breaks a rule of the model: no
+    /// blocks, or an ID that is repeated or not below `next_id`.
+    pub fn from_saved(settings: Settings, blocks: Vec<Block>, next_id: u64) -> Option<Document> {
+        let mut seen = std::collections::HashSet::new();
+        let valid = blocks
+            .iter()
+            .all(|block| block.id.0 < next_id && seen.insert(block.id));
+        (valid && !blocks.is_empty()).then(|| Document {
+            settings,
+            blocks: blocks.into_iter().map(Arc::new).collect(),
+            next_id,
+        })
+    }
+
+    pub fn next_id(&self) -> u64 {
+        self.next_id
+    }
+
+    /// A block with a new ID, not yet in the document.
+    pub fn new_block(&mut self, kind: BlockKind) -> Arc<Block> {
+        let id = BlockId(self.next_id);
+        self.next_id += 1;
+        Arc::new(Block { id, kind })
+    }
+
+    /// Keeps the rule that a document has at least one block.
+    pub fn fill_if_empty(&mut self) {
+        if self.blocks.is_empty() {
+            let block = self.new_block(BlockKind::default());
+            self.blocks.push(block);
+        }
+    }
+
+    pub fn index_of(&self, id: BlockId) -> Option<usize> {
+        self.blocks.iter().position(|block| block.id == id)
+    }
+
+    /// The number of each numbered list item, and `None` for other blocks. A
+    /// list ends at the first block that is not an item. Deeper items do not end
+    /// it, but shallower ones do, and so does a bullet at the same depth.
+    pub fn list_numbers(&self) -> Vec<Option<u32>> {
+        let mut counts: Vec<u32> = Vec::new();
+        let numbers = self.blocks.iter().map(|block| match &block.kind {
+            BlockKind::ListItem { ordered, depth, .. } => {
+                counts.resize(usize::from(*depth) + 1, 0);
+                let count = counts.last_mut()?;
+                *count = if *ordered { *count + 1 } else { 0 };
+                ordered.then_some(*count)
+            }
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math(_) => {
+                counts.clear();
+                None
+            }
+        });
+        numbers.collect()
+    }
+}
+
+/// How a run of text looks.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Format {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub code: bool,
+    pub script: Option<TextScript>,
+    /// The address of a link. Always one that `is_link_address` accepts.
+    pub link: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextScript {
+    Sub,
+    Super,
+}
+
+/// Longer addresses are refused.
+const MAX_ADDRESS: usize = 2000;
+
+/// True for an address that a link may hold: http, https or mailto, and only
+/// characters allowed in addresses. Nothing else ever reaches the browser
+/// (SEC-09).
+pub fn is_link_address(address: &str) -> bool {
+    let lower = address.to_ascii_lowercase();
+    let rest = ["http://", "https://", "mailto:"]
+        .iter()
+        .find_map(|scheme| lower.strip_prefix(scheme));
+    // The characters of RFC 3986, the standard for addresses.
+    let allowed = |c: char| c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c);
+    address.len() <= MAX_ADDRESS
+        && rest.is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        && address.chars().all(allowed)
+}
+
+/// Text with one format.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub format: Format,
+}
+
+/// Formatted text on one line: no run is empty, neighbors differ in format, and
+/// there are no control characters such as line breaks.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Text(Vec<Run>);
+
+impl Text {
+    pub fn new(runs: impl IntoIterator<Item = Run>) -> Text {
+        let mut result: Vec<Run> = Vec::new();
+        for mut run in runs {
+            run.text.retain(|c| !c.is_control());
+            match result.last_mut() {
+                Some(last) if last.format == run.format => last.text.push_str(&run.text),
+                Some(_) | None if run.text.is_empty() => {}
+                Some(_) | None => result.push(run),
+            }
+        }
+        Text(result)
+    }
+
+    pub fn with_format(text: &str, format: Format) -> Text {
+        let text = text.to_owned();
+        Text::new([Run { text, format }])
+    }
+
+    pub fn plain(text: &str) -> Text {
+        Text::with_format(text, Format::default())
+    }
+
+    pub fn runs(&self) -> &[Run] {
+        &self.0
+    }
+
+    /// In bytes, like every position in a text.
+    pub fn len(&self) -> usize {
+        self.0.iter().map(|run| run.text.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The part of the text inside a range of bytes.
+    pub fn slice(&self, range: Range<usize>) -> Text {
+        let mut start = 0;
+        let mut result = Vec::new();
+        for run in &self.0 {
+            let end = start + run.text.len();
+            let from = range.start.clamp(start, end) - start;
+            let to = range.end.clamp(start, end) - start;
+            if from < to {
+                result.push(Run {
+                    text: run.text[from..to].to_owned(),
+                    format: run.format.clone(),
+                });
+            }
+            start = end;
+        }
+        Text(result)
+    }
+
+    /// This text with `range` replaced by `inserted`.
+    pub fn replace(&self, range: Range<usize>, inserted: Text) -> Text {
+        let before = self.slice(0..range.start);
+        let after = self.slice(range.end..usize::MAX);
+        Text::new(
+            [before, inserted, after]
+                .into_iter()
+                .flat_map(|text| text.0),
+        )
+    }
+
+    /// The format of the character that starts at or covers this byte.
+    pub fn format_at(&self, byte: usize) -> Option<&Format> {
+        let mut end = 0;
+        let run = self.0.iter().find(|run| {
+            end += run.text.len();
+            byte < end
+        })?;
+        Some(&run.format)
+    }
+
+    /// Changes the format of every run inside `range`.
+    pub fn reformat(&self, range: Range<usize>, change: impl Fn(&mut Format)) -> Text {
+        let mut inside = self.slice(range.clone());
+        for run in &mut inside.0 {
+            change(&mut run.format);
+        }
+        self.replace(range, inside)
+    }
+}
+
+/// The text without its format.
+impl fmt::Display for Text {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|run| f.write_str(&run.text))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bold() -> Format {
+        Format {
+            bold: true,
+            ..Format::default()
+        }
+    }
+
+    fn mixed() -> Text {
+        Text::plain("ab").replace(2..2, Text::with_format("cd", bold()))
+    }
+
+    #[test]
+    fn txt_01_text_joins_equal_runs_and_drops_empty_ones() {
+        let run = |text: &str, format| Run {
+            text: text.into(),
+            format,
+        };
+        let text = Text::new([
+            run("a", bold()),
+            run("", Format::default()),
+            run("b\n\u{7}", bold()),
+            run("\r", Format::default()),
+        ]);
+        assert_eq!(text, Text::with_format("ab", bold()));
+        assert_eq!(text.len(), 2);
+        assert!(Text::plain("\n").is_empty());
+    }
+
+    #[test]
+    fn txt_01_replace_keeps_the_format_around_it() {
+        assert_eq!(mixed().runs().len(), 2);
+        let text = mixed().replace(1..3, Text::plain("x"));
+        assert_eq!(text.to_string(), "axd");
+        assert_eq!(text.format_at(1), Some(&Format::default()));
+        assert_eq!(text.format_at(2), Some(&bold()));
+        assert_eq!(text.format_at(3), None);
+        assert_eq!(mixed().slice(1..3).to_string(), "bc");
+        let all_bold = mixed().reformat(0..2, |format| format.bold = true);
+        assert_eq!(all_bold, Text::with_format("abcd", bold()));
+    }
+
+    #[test]
+    fn sec_09_only_web_and_mail_addresses_are_links() {
+        for good in [
+            "https://example.com/a?b=c#d",
+            "HTTP://example.com",
+            "mailto:a@example.com",
+        ] {
+            assert!(is_link_address(good), "{good}");
+        }
+        let long = format!("https://a/{}", "a".repeat(MAX_ADDRESS));
+        for bad in [
+            "",
+            "example.com",
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "https://",
+            "https://-flag",
+            "https://a b",
+            "https://a\"b",
+            "https://a\nb",
+            "https://a|b",
+            " https://a",
+            &long,
+        ] {
+            assert!(!is_link_address(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn txt_02_numbered_items_count_within_their_list() {
+        let item = |ordered, depth| BlockKind::ListItem {
+            ordered,
+            depth,
+            text: Text::default(),
+        };
+        let kinds = [
+            item(true, 0),
+            item(true, 1),
+            item(true, 1),
+            item(true, 0),
+            item(true, 1),
+            item(false, 1),
+            item(true, 1),
+            item(true, 0),
+            BlockKind::default(),
+            item(true, 0),
+            item(false, 0),
+            item(true, 0),
+        ];
+        let numbers = Document::new(Settings::default(), kinds).list_numbers();
+        let expected = [1, 1, 2, 2, 1, 0, 1, 3, 0, 1, 0, 1];
+        let expected: Vec<_> = expected.map(|n| (n > 0).then_some(n)).into();
+        assert_eq!(numbers, expected);
+    }
+
+    #[test]
+    fn fil_04_ids_are_unique_and_never_reused() {
+        let mut doc = Document::new(Settings::default(), []);
+        assert_eq!(doc.blocks.len(), 1);
+        let first = doc.blocks[0].id;
+        doc.blocks.clear();
+        doc.fill_if_empty();
+        assert_ne!(doc.blocks[0].id, first);
+
+        let block = |id| Block {
+            id: BlockId(id),
+            kind: BlockKind::default(),
+        };
+        let saved = |ids: &[u64], next| {
+            let blocks = ids.iter().copied().map(block).collect();
+            Document::from_saved(Settings::default(), blocks, next)
+        };
+        assert_eq!(saved(&[2, 1], 3).unwrap().next_id(), 3);
+        assert_eq!(saved(&[], 3), None);
+        assert_eq!(saved(&[1, 1], 3), None);
+        assert_eq!(saved(&[3], 3), None);
+    }
+}

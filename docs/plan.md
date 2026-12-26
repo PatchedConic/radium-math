@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T1
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T2
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -337,7 +337,7 @@ These questions are still open; none blocks M3. The change log (Section 23) reco
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
 | Q6 | Show-work convention | Which values are substituted (inputs only, or intermediates too), and whether units show at each step | Decide from your own reports | M4-T5 |
-| Q9 | Reference machine for speed targets | Which computer the PRF numbers are judged on | Your own Windows PC | M6-T2 |
+| Q9 | Reference machine for speed targets | Which computer the PRF numbers are judged on | To be chosen | M6-T2 |
 | Q10 | macOS coverage | Which versions | Apple Silicon, current plus previous two | M6-T5 |
 | Q13 | Convergence tolerance for integrals and root finding (MTH-16, numeric methods that never fail silently) | One fixed tolerance, or adjustable per region | Fixed at 1e-12 relative, to match ACC-02 (verification suite). Scale integrals by ∫\|f\| dx, where f is the integrand, and roots by the search interval, so that answers near zero still converge | M4-T4 |
 
@@ -444,35 +444,34 @@ radium-math/
 
 ## 12. Core types
 
-These types are the contract between crates. They are first drafts, to be refined in M2 and M3.
+These types are the contract between crates.
 
 **Document.** Plain data, and the only source of truth.
 
 ```rust
-struct Document { meta: Meta, settings: Settings, theme: Theme, page: PageSetup, blocks: Vec<Arc<Block>> }
+struct Document { settings: Settings, blocks: Vec<Arc<Block>>, next_id: u64 }   // never without blocks
 
 struct Block { id: BlockId, kind: BlockKind }
-struct BlockId(u64);        // counter kept in the document, never reused
+struct BlockId(u64);                     // from next_id, never reused
 
 enum BlockKind {
     Heading { level: u8, text: Text },
     Paragraph(Text),
     ListItem { ordered: bool, depth: u8, text: Text },
-    Math(MathRegion),
-    Image { asset: AssetId, caption: Text, width: Length, align: Align },
-    PageBreak,
+    Math(MathRow),
 }
 
-struct Text { spans: Vec<Inline> }       // formatted runs, inline math, value references
-
-struct MathRegion { row: MathRow, display: Display }
+struct Text(Vec<Run>);                   // no empty run, and neighbors differ in format
+struct Run { text: String, format: Format }
+struct Format { bold: bool, italic: bool, underline: bool, code: bool,
+                script: Option<TextScript>, link: Option<String> }
 ```
 
 - **A math region is one row.** Its text decides its kind: `A:=…` defines, `…=` evaluates, and a comparison such as `MS≥0` checks. The parser reports the kind, so it cannot disagree with the text.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet:** collapse and exclude flags (STY-05, collapse and exclude from export) and user-defined units (UNT-09). M5-T6 and M4-T1 add them.
+- **Not represented yet,** each added by the task that first uses it: display unit and number format per region (M4-T2), user-defined units (M4-T1), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -564,6 +563,9 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 ### 13.2 Core side
 
 `edit::apply(&State, Action) -> State` is a pure function. `State` is the document plus a selection, and an `Action` is something like insert text, delete, move or toggle bold. All editing behavior is tested here with no window (PLT-02, logic tested without a window).
+
+- **Caret.** A block's position in the document, plus a place in it: a byte in text, or a path down the math tree. A selection is two carets. One that spans several blocks always covers a math block whole.
+- **Undo.** `History` keeps up to 1,000 earlier states. Typing is undone word by word, and moving the caret is not a step.
 
 - **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret.
 - **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo.
@@ -899,7 +901,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and revisit D1 (egui).
 - **Typing speed:** on the same machine, run `cargo run --release -p radium-app -- --measure` on `spike/editor`, and record the results beside those in M1-T4 (PRF-03 typing latency ≤ 50 ms). WSL may not represent a real Linux desktop.
 
-- [ ] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
+- [x] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
 - [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).

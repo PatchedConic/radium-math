@@ -1,0 +1,415 @@
+//! Editing (plan Section 13.2). [`apply`] takes a state and an action and returns
+//! the new state. It knows nothing about the window or line breaks: moves that
+//! depend on line breaks, such as Up and End, are worked out from the layout and
+//! arrive as [`Action::Select`].
+
+mod blocks;
+mod history;
+mod text;
+
+use std::ops::Range;
+use std::sync::Arc;
+
+pub use history::History;
+pub use text::boundaries;
+
+use crate::doc::{BlockId, BlockKind, Document, Text};
+use crate::math::caret::between;
+use crate::math::{MathCaret, MathRow, Step};
+
+/// Where a line wraps, one text position has two places on screen: the end of
+/// one line and the start of the next. The side says which one is meant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    LineEnd,
+    LineStart,
+}
+
+/// A position between two characters of a text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextCaret {
+    /// Byte offset into the text of the block.
+    pub byte: usize,
+    /// Matters only where a line wraps. Elsewhere it is `LineStart`.
+    pub side: Side,
+}
+
+impl TextCaret {
+    pub fn at(byte: usize) -> TextCaret {
+        TextCaret {
+            byte,
+            side: Side::LineStart,
+        }
+    }
+}
+
+/// A place inside a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    Text(TextCaret),
+    Math(MathCaret),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caret {
+    /// The block's position in the document.
+    pub block: usize,
+    pub place: Place,
+}
+
+impl Caret {
+    pub fn text(block: usize, byte: usize) -> Caret {
+        Caret {
+            block,
+            place: Place::Text(TextCaret::at(byte)),
+        }
+    }
+
+    pub fn math(block: usize, caret: MathCaret) -> Caret {
+        Caret {
+            block,
+            place: Place::Math(caret),
+        }
+    }
+}
+
+/// What lies between two carets. Empty when they are at the same position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selection {
+    /// Where the selection began. It stays put while the selection grows.
+    pub anchor: Caret,
+    /// The end that moves, where the caret is drawn.
+    pub focus: Caret,
+}
+
+impl Selection {
+    pub fn caret(at: Caret) -> Selection {
+        Selection {
+            anchor: at.clone(),
+            focus: at,
+        }
+    }
+
+    /// The blocks it touches, first to last.
+    pub fn blocks(&self) -> (usize, usize) {
+        let (a, b) = (self.anchor.block, self.focus.block);
+        (a.min(b), a.max(b))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.anchor.block == self.focus.block
+            && match (&self.anchor.place, &self.focus.place) {
+                (Place::Text(a), Place::Text(b)) => a.byte == b.byte,
+                (a, b) => a == b,
+            }
+    }
+
+    /// The part of one block that is selected.
+    pub fn within(&self, block: usize) -> Covered {
+        let (first, last) = self.blocks();
+        if self.is_empty() || !(first..=last).contains(&block) {
+            return Covered::Nothing;
+        }
+        if first == last {
+            return match (&self.anchor.place, &self.focus.place) {
+                (Place::Text(a), Place::Text(b)) => {
+                    Covered::Text(a.byte.min(b.byte)..a.byte.max(b.byte))
+                }
+                (Place::Math(a), Place::Math(b)) => {
+                    let (path, nodes) = between(a, b);
+                    Covered::Math(path, nodes)
+                }
+                (Place::Text(_), Place::Math(_)) | (Place::Math(_), Place::Text(_)) => {
+                    Covered::Nothing
+                }
+            };
+        }
+        // Of several blocks, a math block is always covered whole.
+        let upper = if self.anchor.block == first {
+            &self.anchor
+        } else {
+            &self.focus
+        };
+        let lower = if self.anchor.block == first {
+            &self.focus
+        } else {
+            &self.anchor
+        };
+        match (&upper.place, &lower.place) {
+            (Place::Text(from), _) if block == first => Covered::Text(from.byte..usize::MAX),
+            (_, Place::Text(to)) if block == last => Covered::Text(0..to.byte),
+            _ => Covered::Whole,
+        }
+    }
+}
+
+/// The selected part of a block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Covered {
+    Nothing,
+    /// Bytes of its text. The end can lie beyond the text.
+    Text(Range<usize>),
+    /// Nodes of the math row that the path leads to.
+    Math(Vec<Step>, Range<usize>),
+    Whole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct State {
+    pub doc: Document,
+    pub selection: Selection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Typed text, which replaces the selection.
+    Type(String),
+    /// The Enter key: ends the block and starts the next.
+    Enter,
+    /// Backspace, or the Delete key if `forward`.
+    Delete {
+        forward: bool,
+        word: bool,
+    },
+    /// The Left and Right keys. `extend` is true while Shift is held.
+    Move {
+        forward: bool,
+        word: bool,
+        extend: bool,
+    },
+    /// To the start or end of the document.
+    MoveToEnd {
+        forward: bool,
+        extend: bool,
+    },
+    /// Sets the selection, from a click or a move that depends on line breaks.
+    Select(Selection),
+    SelectAll,
+    /// Puts a new block after the current one, or in place of an empty paragraph.
+    InsertBlock(BlockKind),
+    /// Deletes every block that the selection touches.
+    DeleteBlocks,
+    /// Moves those blocks past the next or previous one.
+    MoveBlocks {
+        down: bool,
+    },
+    /// Moves them to lie before the block now at `to`, or to the end.
+    MoveBlocksTo {
+        to: usize,
+    },
+}
+
+/// Carries out one action. An action that does not apply changes nothing.
+pub fn apply(state: &State, action: Action) -> State {
+    let mut state = state.clone();
+    match action {
+        Action::Type(text) => state.type_text(&text),
+        Action::Enter => state.enter(),
+        Action::Delete { forward, word } => {
+            if state.selection.is_empty() {
+                state.delete_next(forward, word);
+            } else {
+                state.delete_selection();
+            }
+        }
+        Action::Move {
+            forward,
+            word,
+            extend,
+        } => state.move_caret(forward, word, extend),
+        Action::MoveToEnd { forward, extend } => {
+            let target = if forward {
+                state.end_of(state.doc.blocks.len() - 1)
+            } else {
+                state.start_of(0)
+            };
+            state.go_to(target, extend);
+        }
+        Action::Select(selection) => {
+            state.selection = Selection {
+                anchor: state.valid(selection.anchor),
+                focus: state.valid(selection.focus),
+            };
+        }
+        Action::SelectAll => {
+            state.selection = Selection {
+                anchor: state.start_of(0),
+                focus: state.end_of(state.doc.blocks.len() - 1),
+            };
+        }
+        Action::InsertBlock(kind) => state.insert_block(kind),
+        Action::DeleteBlocks => state.delete_blocks(),
+        Action::MoveBlocks { down } => state.move_blocks(down),
+        Action::MoveBlocksTo { to } => state.move_blocks_to(to),
+    }
+    state
+}
+
+impl State {
+    /// Starts with the caret at the top.
+    pub fn new(doc: Document) -> State {
+        let mut state = State {
+            doc,
+            selection: Selection::caret(Caret::text(0, 0)),
+        };
+        state.selection = Selection::caret(state.start_of(0));
+        state
+    }
+
+    /// The block with the caret.
+    pub fn focus_kind(&self) -> &BlockKind {
+        &self.doc.blocks[self.selection.focus.block].kind
+    }
+
+    pub fn start_of(&self, block: usize) -> Caret {
+        match &self.doc.blocks[block].kind {
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+                Caret::text(block, 0)
+            }
+            BlockKind::Math(_) => Caret::math(block, MathCaret::default()),
+        }
+    }
+
+    pub fn end_of(&self, block: usize) -> Caret {
+        match &self.doc.blocks[block].kind {
+            BlockKind::Heading { text, .. }
+            | BlockKind::Paragraph(text)
+            | BlockKind::ListItem { text, .. } => Caret::text(block, text.len()),
+            BlockKind::Math(row) => Caret::math(block, row.end()),
+        }
+    }
+
+    /// The nearest caret that exists.
+    fn valid(&self, caret: Caret) -> Caret {
+        let block = caret.block.min(self.doc.blocks.len() - 1);
+        let place = match (&self.doc.blocks[block].kind, caret.place) {
+            (
+                BlockKind::Heading { text, .. }
+                | BlockKind::Paragraph(text)
+                | BlockKind::ListItem { text, .. },
+                Place::Text(at),
+            ) => Place::Text(TextCaret {
+                byte: text::boundary_at_or_after(&text.to_string(), at.byte),
+                side: at.side,
+            }),
+            (BlockKind::Math(row), Place::Math(at)) if row.holds(&at) => Place::Math(at),
+            _ => return self.start_of(block),
+        };
+        Caret { block, place }
+    }
+
+    fn kind_mut(&mut self, block: usize) -> &mut BlockKind {
+        &mut Arc::make_mut(&mut self.doc.blocks[block]).kind
+    }
+
+    /// Changes the text of a block that has one.
+    fn edit_text(&mut self, block: usize, change: impl FnOnce(&Text) -> Text) {
+        if let Some(text) = self.kind_mut(block).text_mut() {
+            *text = change(text);
+        }
+    }
+
+    fn edit_math(&mut self, block: usize, change: impl FnOnce(&mut MathRow)) {
+        if let Some(row) = self.kind_mut(block).math_mut() {
+            change(row);
+        }
+    }
+
+    fn place_caret(&mut self, caret: Caret) {
+        self.selection = Selection::caret(caret);
+    }
+
+    /// Moves the caret. With `extend`, the selection grows to it instead.
+    fn go_to(&mut self, focus: Caret, extend: bool) {
+        if extend {
+            self.selection.focus = focus;
+        } else {
+            self.place_caret(focus);
+        }
+    }
+
+    fn move_caret(&mut self, forward: bool, word: bool, extend: bool) {
+        // Without Shift, an arrow key first collapses the selection to its edge.
+        if !extend && !self.selection.is_empty() {
+            let edge = self.edge(forward);
+            return self.place_caret(edge);
+        }
+        if let Some(target) = self.next_caret(forward, word) {
+            self.go_to(target, extend);
+        }
+    }
+
+    /// The end or start of the selection.
+    fn edge(&self, forward: bool) -> Caret {
+        let (first, last) = self.selection.blocks();
+        let block = if forward { last } else { first };
+        match self.selection.within(block) {
+            Covered::Text(range) => {
+                let end = range.end.min(self.end_byte(block));
+                Caret::text(block, if forward { end } else { range.start })
+            }
+            Covered::Math(path, nodes) => {
+                let index = if forward { nodes.end } else { nodes.start };
+                Caret::math(block, MathCaret { path, index })
+            }
+            Covered::Whole if forward => self.end_of(block),
+            Covered::Whole => self.start_of(block),
+            Covered::Nothing => self.selection.focus.clone(),
+        }
+    }
+
+    fn end_byte(&self, block: usize) -> usize {
+        self.doc.blocks[block].kind.text().map_or(0, Text::len)
+    }
+
+    /// The caret position after or before the caret, in this block or the next.
+    fn next_caret(&self, forward: bool, word: bool) -> Option<Caret> {
+        let Caret { block, place } = &self.selection.focus;
+        let block = *block;
+        let inside = match (&self.doc.blocks[block].kind, place) {
+            (BlockKind::Math(row), Place::Math(at)) => {
+                let next = row.neighbor(at, forward);
+                next.map(|at| Caret::math(block, at))
+            }
+            (kind, Place::Text(at)) => {
+                let text = kind.text()?.to_string();
+                let next = text::step(&text, at.byte, forward, word);
+                next.map(|byte| Caret::text(block, byte))
+            }
+            (_, Place::Math(_)) => None,
+        };
+        inside.or_else(|| {
+            if forward {
+                (block + 1 < self.doc.blocks.len()).then(|| self.start_of(block + 1))
+            } else {
+                Some(self.end_of(block.checked_sub(1)?))
+            }
+        })
+    }
+
+    /// Replaces the selection with typed text.
+    fn type_text(&mut self, typed: &str) {
+        let format = self.format_for_typing();
+        if !self.selection.is_empty() {
+            self.delete_selection();
+        }
+        if let Place::Text(at) = self.selection.focus.place {
+            let block = self.selection.focus.block;
+            let inserted = Text::with_format(typed, format);
+            let end = at.byte + inserted.len();
+            self.edit_text(block, |text| text.replace(at.byte..at.byte, inserted));
+            // Joining text can merge characters: an accent typed after a letter
+            // becomes part of it. The caret then moves past the whole character.
+            let caret = self.valid(Caret::text(block, end));
+            self.place_caret(caret);
+        }
+    }
+
+    /// Finds blocks again after they have moved.
+    fn find_blocks(&self, ids: [BlockId; 2]) -> [usize; 2] {
+        ids.map(|id| self.doc.index_of(id).unwrap_or(0))
+    }
+}
+
+#[cfg(test)]
+mod tests;

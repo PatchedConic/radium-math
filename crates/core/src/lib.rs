@@ -5,6 +5,7 @@
 
 pub mod calc;
 pub mod doc;
+pub mod edit;
 pub mod error;
 pub mod math;
 pub mod numfmt;

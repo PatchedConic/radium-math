@@ -45,6 +45,24 @@ pub enum MathNode {
     },
 }
 
+/// The name of a row inside a structure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Num,
+    Den,
+    /// Of a root.
+    Index,
+    /// Of a root, sum or integral.
+    Body,
+    Sub,
+    Sup,
+    Paren,
+    Unit,
+    Var,
+    From,
+    To,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BigOp {
     Sum,
@@ -71,21 +89,61 @@ pub fn is_symbol_char(c: char) -> bool {
 }
 
 impl MathNode {
-    /// The rows inside this node.
-    pub fn parts(&self) -> Vec<&MathRow> {
+    /// The rows inside this node, in the order the caret visits them.
+    pub fn parts(&self) -> Vec<(Part, &MathRow)> {
         match self {
             MathNode::Char(_) => Vec::new(),
-            MathNode::Frac { num, den } => vec![num, den],
-            MathNode::Root { index, body } => index.iter().chain([body]).collect(),
-            MathNode::Script { sup, sub } => sub.iter().chain(sup).collect(),
-            MathNode::Paren(row) | MathNode::Unit(row) => vec![row],
+            MathNode::Frac { num, den } => vec![(Part::Num, num), (Part::Den, den)],
+            MathNode::Root { index, body } => {
+                let index = index.iter().map(|row| (Part::Index, row));
+                index.chain([(Part::Body, body)]).collect()
+            }
+            MathNode::Script { sup, sub } => {
+                let sub = sub.iter().map(|row| (Part::Sub, row));
+                let sup = sup.iter().map(|row| (Part::Sup, row));
+                sub.chain(sup).collect()
+            }
+            MathNode::Paren(row) => vec![(Part::Paren, row)],
+            MathNode::Unit(row) => vec![(Part::Unit, row)],
             MathNode::Big {
-                op: _,
+                op,
                 var,
                 from,
                 to,
                 body,
-            } => vec![var, from, to, body],
+            } => {
+                let limits = [(Part::From, from), (Part::To, to), (Part::Body, body)];
+                match op {
+                    BigOp::Sum => [(Part::Var, var)].into_iter().chain(limits).collect(),
+                    // The variable of an integral is written last: ∫ f dx.
+                    BigOp::Integral => limits.into_iter().chain([(Part::Var, var)]).collect(),
+                }
+            }
+        }
+    }
+
+    pub fn part_mut(&mut self, part: Part) -> Option<&mut MathRow> {
+        match (self, part) {
+            (MathNode::Frac { num, .. }, Part::Num) => Some(num),
+            (MathNode::Frac { den, .. }, Part::Den) => Some(den),
+            (MathNode::Root { index, .. }, Part::Index) => index.as_mut(),
+            (MathNode::Script { sub, .. }, Part::Sub) => sub.as_mut(),
+            (MathNode::Script { sup, .. }, Part::Sup) => sup.as_mut(),
+            (MathNode::Paren(row), Part::Paren) | (MathNode::Unit(row), Part::Unit) => Some(row),
+            (MathNode::Big { var, .. }, Part::Var) => Some(var),
+            (MathNode::Big { from, .. }, Part::From) => Some(from),
+            (MathNode::Big { to, .. }, Part::To) => Some(to),
+            (MathNode::Root { body, .. } | MathNode::Big { body, .. }, Part::Body) => Some(body),
+            (
+                MathNode::Char(_)
+                | MathNode::Frac { .. }
+                | MathNode::Root { .. }
+                | MathNode::Script { .. }
+                | MathNode::Paren(_)
+                | MathNode::Unit(_)
+                | MathNode::Big { .. },
+                _,
+            ) => None,
         }
     }
 
@@ -135,7 +193,7 @@ impl MathRow {
         if count > MAX_NODES {
             return Err(too_long());
         }
-        for part in self.0.iter().flat_map(MathNode::parts) {
+        for (_, part) in self.0.iter().flat_map(MathNode::parts) {
             let depth_left = depth_left.checked_sub(1).ok_or_else(too_deep)?;
             count = part.count(count, depth_left)?;
         }

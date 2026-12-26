@@ -1,0 +1,254 @@
+//! Edits that join, split, insert, delete and move blocks (EDT-02).
+
+use super::{Caret, Covered, Place, State, text};
+use crate::doc::{BlockKind, Text};
+use crate::math::{MathCaret, MathRow};
+
+impl State {
+    pub(super) fn delete_selection(&mut self) {
+        let (first, last) = self.selection.blocks();
+        if first == last {
+            match self.selection.within(first) {
+                Covered::Text(range) => {
+                    let start = range.start;
+                    self.edit_text(first, |text| text.replace(range, Text::default()));
+                    let caret = self.valid(Caret::text(first, start));
+                    self.place_caret(caret);
+                }
+                Covered::Math(path, nodes) => {
+                    let index = nodes.start;
+                    self.edit_math(first, |row| {
+                        if let Some(row) = row.at_mut(&path) {
+                            row.0.drain(nodes);
+                        }
+                    });
+                    self.place_caret(Caret::math(first, MathCaret { path, index }));
+                }
+                Covered::Whole | Covered::Nothing => {}
+            }
+            return;
+        }
+        // What is left of the first and last block. Nothing is left of math.
+        let left = |block: usize| {
+            let text = self.doc.blocks[block].kind.text()?;
+            match self.selection.within(block) {
+                Covered::Text(range) => Some(text.replace(range, Text::default())),
+                Covered::Nothing | Covered::Math(..) | Covered::Whole => None,
+            }
+        };
+        match (left(first), left(last)) {
+            (Some(head), tail) => {
+                let caret = Caret::text(first, head.len());
+                let joined = head.replace(head.len()..head.len(), tail.unwrap_or_default());
+                self.edit_text(first, |_| joined);
+                self.doc.blocks.drain(first + 1..=last);
+                let caret = self.valid(caret);
+                self.place_caret(caret);
+            }
+            (None, Some(tail)) => {
+                self.edit_text(last, |_| tail);
+                self.doc.blocks.drain(first..last);
+                self.place_caret(Caret::text(first, 0));
+            }
+            (None, None) => {
+                let empty = self.doc.new_block(BlockKind::default());
+                self.doc.blocks.splice(first..=last, [empty]);
+                self.place_caret(Caret::text(first, 0));
+            }
+        }
+    }
+
+    /// Deletes the character or word beside the caret, or joins two blocks.
+    pub(super) fn delete_next(&mut self, forward: bool, word: bool) {
+        let block = self.selection.focus.block;
+        match &self.selection.focus.place {
+            Place::Text(at) => {
+                let byte = at.byte;
+                let text = self.doc.blocks[block].kind.text();
+                let text = text.map(Text::to_string).unwrap_or_default();
+                match text::step(&text, byte, forward, word) {
+                    Some(to) => {
+                        let range = byte.min(to)..byte.max(to);
+                        let start = range.start;
+                        self.edit_text(block, |text| text.replace(range, Text::default()));
+                        // What is left can join into one character.
+                        let caret = self.valid(Caret::text(block, start));
+                        self.place_caret(caret);
+                    }
+                    None if !forward && self.make_plainer(block) => {}
+                    None if forward => self.join(block, block + 1, forward),
+                    None if block > 0 => self.join(block - 1, block, forward),
+                    None => {}
+                }
+            }
+            Place::Math(_) => self.leave_math(block, forward),
+        }
+    }
+
+    /// Backspace at the start of a heading or list item first makes it a
+    /// paragraph. False if it was one already.
+    fn make_plainer(&mut self, block: usize) -> bool {
+        let kind = self.kind_mut(block);
+        match kind {
+            BlockKind::Heading { text, .. } | BlockKind::ListItem { text, .. } => {
+                *kind = BlockKind::Paragraph(std::mem::take(text));
+                true
+            }
+            BlockKind::Paragraph(_) | BlockKind::Math(_) => false,
+        }
+    }
+
+    /// Backspace or Delete at the edge of a math block. An empty one is replaced
+    /// by a paragraph. Otherwise only the caret moves on.
+    fn leave_math(&mut self, block: usize, forward: bool) {
+        if self.doc.blocks[block].kind.is_empty() {
+            *self.kind_mut(block) = BlockKind::default();
+            self.place_caret(Caret::text(block, 0));
+        } else if let Some(caret) = self.next_caret(forward, false) {
+            self.place_caret(caret);
+        }
+    }
+
+    /// Joins two neighboring blocks. Text joins text. Beside a math block, an
+    /// empty text block is removed, and otherwise only the caret crosses over.
+    fn join(&mut self, upper: usize, lower: usize, forward: bool) {
+        if lower >= self.doc.blocks.len() {
+            return;
+        }
+        let kind = |block: usize| &self.doc.blocks[block].kind;
+        match (kind(upper).text().cloned(), kind(lower).text().cloned()) {
+            (Some(text), Some(_)) if text.is_empty() => {
+                self.doc.blocks.remove(upper);
+                self.place_caret(Caret::text(upper, 0));
+            }
+            (Some(text), Some(added)) => {
+                let end = text.len();
+                self.edit_text(upper, |text| text.replace(end..end, added));
+                self.doc.blocks.remove(lower);
+                let caret = self.valid(Caret::text(upper, end));
+                self.place_caret(caret);
+            }
+            (upper_text, lower_text) => {
+                let is_empty = |text: Option<Text>| text.is_some_and(|text| text.is_empty());
+                let (math, text) = if forward {
+                    (lower, upper)
+                } else {
+                    (upper, lower)
+                };
+                let text_is_empty = is_empty(if forward { upper_text } else { lower_text });
+                if text_is_empty {
+                    self.doc.blocks.remove(text);
+                }
+                let math = if text_is_empty && text < math {
+                    math - 1
+                } else {
+                    math
+                };
+                let caret = if forward {
+                    self.start_of(math)
+                } else {
+                    self.end_of(math)
+                };
+                self.place_caret(caret);
+            }
+        }
+    }
+
+    pub(super) fn enter(&mut self) {
+        if !self.selection.is_empty() {
+            self.delete_selection();
+        }
+        let block = self.selection.focus.block;
+        let kind = self.doc.blocks[block].kind.clone();
+        let at_start = self.selection.focus == self.start_of(block);
+        let new = match (&kind, &self.selection.focus.place) {
+            // A second Enter ends a list or a series of equations.
+            (BlockKind::ListItem { .. } | BlockKind::Math(_), _) if kind.is_empty() => {
+                *self.kind_mut(block) = BlockKind::default();
+                return self.place_caret(Caret::text(block, 0));
+            }
+            // At the very start, it makes room above.
+            (BlockKind::Heading { .. } | BlockKind::Math(_), _) if at_start && !kind.is_empty() => {
+                let above = self.doc.new_block(BlockKind::default());
+                self.doc.blocks.insert(block, above);
+                self.selection.focus.block += 1;
+                return self.place_caret(self.selection.focus.clone());
+            }
+            (BlockKind::Math(_), _) => BlockKind::Math(MathRow::default()),
+            (_, Place::Text(at)) => {
+                let byte = at.byte;
+                let tail = kind.text().map(|text| text.slice(byte..usize::MAX));
+                let tail = tail.unwrap_or_default();
+                self.edit_text(block, |text| text.slice(0..byte));
+                match kind {
+                    BlockKind::ListItem { ordered, depth, .. } => BlockKind::ListItem {
+                        ordered,
+                        depth,
+                        text: tail,
+                    },
+                    BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math(_) => {
+                        BlockKind::Paragraph(tail)
+                    }
+                }
+            }
+            (_, Place::Math(_)) => return,
+        };
+        let new = self.doc.new_block(new);
+        self.doc.blocks.insert(block + 1, new);
+        self.place_caret(self.start_of(block + 1));
+    }
+
+    pub(super) fn insert_block(&mut self, kind: BlockKind) {
+        let block = self.selection.focus.block;
+        let is_empty_paragraph = matches!(
+            self.focus_kind(), BlockKind::Paragraph(text) if text.is_empty()
+        );
+        let at = if is_empty_paragraph {
+            *self.kind_mut(block) = kind;
+            block
+        } else {
+            let new = self.doc.new_block(kind);
+            self.doc.blocks.insert(block + 1, new);
+            block + 1
+        };
+        self.place_caret(self.end_of(at));
+    }
+
+    pub(super) fn delete_blocks(&mut self) {
+        let (first, last) = self.selection.blocks();
+        self.doc.blocks.drain(first..=last);
+        self.doc.fill_if_empty();
+        let caret = if first < self.doc.blocks.len() {
+            self.start_of(first)
+        } else {
+            self.end_of(first - 1)
+        };
+        self.place_caret(caret);
+    }
+
+    pub(super) fn move_blocks(&mut self, down: bool) {
+        let (first, last) = self.selection.blocks();
+        if down {
+            // Before the block after the next one.
+            self.move_blocks_to(last + 2);
+        } else if first > 0 {
+            self.move_blocks_to(first - 1);
+        }
+    }
+
+    pub(super) fn move_blocks_to(&mut self, to: usize) {
+        let (first, last) = self.selection.blocks();
+        let to = to.min(self.doc.blocks.len());
+        if (first..=last + 1).contains(&to) {
+            return;
+        }
+        let id = |caret: &Caret| self.doc.blocks[caret.block].id;
+        let ids = [id(&self.selection.anchor), id(&self.selection.focus)];
+        let moved: Vec<_> = self.doc.blocks.drain(first..=last).collect();
+        let to = if to > last { to - moved.len() } else { to };
+        self.doc.blocks.splice(to..to, moved);
+        let [anchor, focus] = self.find_blocks(ids);
+        self.selection.anchor.block = anchor;
+        self.selection.focus.block = focus;
+    }
+}
