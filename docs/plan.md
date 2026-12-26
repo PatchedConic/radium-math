@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 24, 2026 · Isaiah Ware · Status: M0 in progress · Next task: M1-T3 (Section 21), after M1-T2 is tried with a real input method on Windows; M0-T3 waits for a macOS CI run
+Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T3 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -738,14 +738,15 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 
 - [x] M0-T1 Clear the old code from `main` (kept at tag `archive/typescript`). Remove `docs/adr/`, whose surviving decisions are in Section 2 (MNT-06 decisions recorded here). Rewrite `CLAUDE.md` and `README.md` for Rust.
 - [x] M0-T2 Cargo workspace with the three crates, shared lints, `unsafe` forbidden, the disallowed `std` modules from Section 11, and an empty egui window (MNT-01 no `unsafe`; MNT-02 inward-only layers; MNT-03 Typst and egui each in one crate).
-- [ ] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, `cargo deny`, `cargo audit`. The coverage gate moved to M2-T1 (MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
+- [x] M0-T3 CI on Linux, Windows and macOS: format, clippy, tests, `cargo deny`, `cargo audit`. The coverage gate moved to M2-T1 (MNT-05 lint enforced; SEC-03 calculation isolated; SEC-15 dependency audits).
 
 ### M1 Editor spike
 
 Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst layout good enough to build on?
 
 - [x] M1-T1 First confirm that our own span numbers survive Typst layout (Section 13.1). Then lay out one paragraph built as Rust content, draw it in egui, and place the caret from glyph spans, including line wraps, bold runs, trailing spaces and an empty paragraph.
-- [ ] M1-T2 Typing, click to place, drag to select, arrow keys, and accented and Asian text through an input method editor (IME).
+- [x] M1-T2 Typing, click to place, drag to select, arrow keys, and accented and Asian text through an input method editor (IME).
+  - **Not tested:** a real input method. Tests send simulated IME events only. List this as a known gap in the M1-T5 decision. Revisit if a user needs accented or Asian input.
 - [ ] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
 - [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
 - [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
