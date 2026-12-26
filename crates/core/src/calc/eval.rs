@@ -1,0 +1,482 @@
+//! Evaluates a parsed expression. This is the only code that computes math from
+//! a document, and it knows only the functions listed here (SEC-02).
+
+use std::cmp::Ordering;
+use std::f64::consts::{E, PI};
+
+use super::quantity::{Quantity, not_lost};
+use crate::error::{ErrorCode, MathError};
+use crate::math::Expr;
+use crate::math::expr::{Comparison, Term};
+use crate::units::{Dimension, Exponent};
+
+type Evaluated = Result<Quantity, MathError>;
+
+/// What the document says about a name at the place where it is used.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Lookup {
+    Value(Quantity),
+    /// Defined only further down, which does not count (MTH-04).
+    DefinedBelow,
+    Unknown,
+}
+
+pub struct Evaluator<'a> {
+    /// Finds a name that the document defines. An error stops the evaluation.
+    pub lookup: &'a mut dyn FnMut(&str) -> Result<Lookup, MathError>,
+}
+
+/// Built-in constants (MTH-13). A definition in the document replaces them.
+fn constant(name: &str) -> Option<Quantity> {
+    let (si, dim) = match name {
+        "π" | "pi" => (PI, Dimension::NONE),
+        "e" => (E, Dimension::NONE),
+        "g_0" => (9.806_65, Dimension::new([1, 0, -2, 0, 0, 0, 0])),
+        _ => return None,
+    };
+    Some(Quantity { si, dim })
+}
+
+impl Evaluator<'_> {
+    pub fn value(&mut self, expr: &Expr) -> Evaluated {
+        match expr {
+            Expr::Number { value, exact: _ } => Quantity::number(*value),
+            Expr::WithUnit { value, unit } => self.value(value)?.with_unit(unit),
+            Expr::Name(name) => self.name(name),
+            Expr::Call { function, args } => {
+                let args = args
+                    .iter()
+                    .map(|arg| self.value(arg))
+                    .collect::<Result<Vec<_>, _>>()?;
+                call(function, &args)
+            }
+            Expr::Negate(inner) => self.value(inner)?.negated(),
+            Expr::Sum(terms) => self.sum(terms),
+            Expr::Product(factors) => {
+                let mut total = Quantity::number(1.0)?;
+                for (i, factor) in factors.iter().enumerate() {
+                    let factor = self.value(factor)?;
+                    total = if i == 0 {
+                        factor
+                    } else {
+                        total.times(&factor)?
+                    };
+                }
+                Ok(total)
+            }
+            Expr::Quotient(num, den) => {
+                let num = self.value(num)?;
+                num.over(&self.value(den)?)
+            }
+            Expr::Power { base, exponent } => {
+                let base = self.value(base)?;
+                self.power(&base, exponent)
+            }
+            Expr::Root { index, body } => {
+                let index = match index {
+                    None => Exponent::from_integer(2),
+                    Some(index) => root_index(index)?,
+                };
+                self.value(body)?.to_exact_power(index.recip())
+            }
+            Expr::Big { .. } => Err(MathError::new(
+                ErrorCode::NotSupported,
+                "Sums and integrals are not supported yet.",
+            )),
+        }
+    }
+
+    /// The outcome of a check, such as MS ≥ 0.
+    pub fn check(
+        &mut self,
+        left: &Expr,
+        comparison: Comparison,
+        right: &Expr,
+    ) -> Result<bool, MathError> {
+        let left = self.value(left)?;
+        let order = left.compare(&self.value(right)?)?;
+        Ok(match comparison {
+            Comparison::Less => order == Ordering::Less,
+            Comparison::LessOrEqual => order != Ordering::Greater,
+            Comparison::Greater => order == Ordering::Greater,
+            Comparison::GreaterOrEqual => order != Ordering::Less,
+        })
+    }
+
+    fn name(&mut self, name: &str) -> Evaluated {
+        let found = (self.lookup)(name)?;
+        if let Lookup::Value(value) = found {
+            return Ok(value);
+        }
+        if let Some(value) = constant(name) {
+            return Ok(value);
+        }
+        let message = if found == Lookup::DefinedBelow {
+            format!("{name} is defined only further down. Move its definition above this.")
+        } else {
+            format!("{name} is not defined.")
+        };
+        Err(MathError::new(ErrorCode::UnknownName, message))
+    }
+
+    fn sum(&mut self, terms: &[Term]) -> Evaluated {
+        let mut total: Option<Quantity> = None;
+        for Term { subtract, expr } in terms {
+            let value = self.value(expr)?;
+            total = Some(match (total, subtract) {
+                (None, false) => value,
+                (None, true) => value.negated()?,
+                (Some(total), false) => total.plus(&value)?,
+                (Some(total), true) => total.minus(&value)?,
+            });
+        }
+        total.map_or_else(|| Quantity::number(0.0), Ok)
+    }
+
+    fn power(&mut self, base: &Quantity, exponent: &Expr) -> Evaluated {
+        if let Some(exact) = exponent.exact_fraction() {
+            return base.to_exact_power(exact?);
+        }
+        let exponent = self
+            .value(exponent)?
+            .plain("A power must be a plain number")?;
+        let base = base.plain(
+            "The power of a quantity with units must be written as a number, as in L^2 or L^(1/3)",
+        )?;
+        if base == 0.0 && exponent < 0.0 {
+            return Err(undefined("This divides by zero."));
+        }
+        if base < 0.0 && exponent.fract() != 0.0 {
+            let message = "A negative number to a power that is not whole has no real value.";
+            return Err(undefined(message));
+        }
+        let result = base.powf(exponent);
+        not_lost(result, base != 0.0)?;
+        Quantity::number(result)
+    }
+}
+
+fn undefined(message: impl Into<String>) -> MathError {
+    MathError::new(ErrorCode::Undefined, message)
+}
+
+fn root_index(index: &Expr) -> Result<Exponent, MathError> {
+    match index.exact_fraction() {
+        Some(Ok(index)) if index.is_integer() && *index.numer() > 0 => Ok(index),
+        _ => Err(undefined(
+            "The index of a root must be a whole number above zero.",
+        )),
+    }
+}
+
+/// Built-in functions (MTH-13).
+fn call(function: &str, args: &[Quantity]) -> Evaluated {
+    let one = |f: fn(&str, &Quantity) -> Evaluated| match args {
+        [x] => f(function, x),
+        _ => Err(MathError::new(
+            ErrorCode::Syntax,
+            format!("{function} takes one argument."),
+        )),
+    };
+    // Functions whose argument and result are plain numbers.
+    let plain = |f: fn(f64) -> f64| match args {
+        [x] => {
+            let x = x.plain(&format!(
+                "The argument of {function} must be a plain number"
+            ))?;
+            let y = f(x);
+            if y.is_nan() || (y.is_infinite() && x == 0.0) {
+                return Err(undefined(format!("{function} is not defined for {x}.")));
+            }
+            Quantity::number(y)
+        }
+        _ => one(|_, x| Ok(*x)),
+    };
+    match function {
+        "sin" => plain(f64::sin),
+        "cos" => plain(f64::cos),
+        "tan" => plain(tan),
+        "asin" | "arcsin" => plain(f64::asin),
+        "acos" | "arccos" => plain(f64::acos),
+        "atan" | "arctan" => plain(f64::atan),
+        "sinh" => plain(f64::sinh),
+        "cosh" => plain(f64::cosh),
+        "tanh" => plain(f64::tanh),
+        "asinh" => plain(f64::asinh),
+        "acosh" => plain(f64::acosh),
+        "atanh" => plain(atanh),
+        "exp" => plain(f64::exp),
+        "ln" => plain(f64::ln),
+        "log" => plain(f64::log10),
+        "floor" => plain(f64::floor),
+        "ceil" => plain(f64::ceil),
+        "round" => plain(f64::round),
+        "sqrt" => one(|_, x| x.to_exact_power(Exponent::new(1, 2))),
+        "abs" => one(|_, x| Quantity::new(x.si.abs(), x.dim)),
+        "min" => extreme(function, args, Ordering::Less),
+        "max" => extreme(function, args, Ordering::Greater),
+        _ => Err(MathError::new(
+            ErrorCode::UnknownName,
+            format!(
+                "There is no function named {function}. To multiply, type * before the parentheses."
+            ),
+        )),
+    }
+}
+
+/// 90° has no exact `f64`, so the plain tangent there is a huge number, not an
+/// error.
+fn tan(x: f64) -> f64 {
+    let half_turns = x / PI - 0.5;
+    if (half_turns - half_turns.round()).abs() <= 1e-15 * half_turns.abs().max(1.0) {
+        f64::NAN
+    } else {
+        x.tan()
+    }
+}
+
+/// atanh(±1) is infinite, which is undefined and not merely large.
+fn atanh(x: f64) -> f64 {
+    if x.abs() == 1.0 { f64::NAN } else { x.atanh() }
+}
+
+/// The smallest or largest argument.
+fn extreme(function: &str, args: &[Quantity], wanted: Ordering) -> Evaluated {
+    let Some((first, rest)) = args.split_first() else {
+        let message = format!("{function} needs at least one argument.");
+        return Err(MathError::new(ErrorCode::Syntax, message));
+    };
+    rest.iter().try_fold(*first, |best, arg| {
+        Ok(if arg.compare(&best)? == wanted {
+            *arg
+        } else {
+            best
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::{Region, parse_region};
+    use proptest::prelude::*;
+
+    /// Evaluates `text`, where the only names are L = 2 m, n = 2 and z = 0.
+    fn eval(text: &str) -> Evaluated {
+        let mut lookup = |name: &str| {
+            Ok(match name {
+                "L" => Lookup::Value(Quantity {
+                    si: 2.0,
+                    dim: Dimension::new([1, 0, 0, 0, 0, 0, 0]),
+                }),
+                "n" => Lookup::Value(Quantity::number(2.0)?),
+                "z" => Lookup::Value(Quantity::number(0.0)?),
+                "later" => Lookup::DefinedBelow,
+                _ => Lookup::Unknown,
+            })
+        };
+        let mut evaluator = Evaluator {
+            lookup: &mut lookup,
+        };
+        match parse_region(&format!("{text}=").parse()?).region? {
+            Region::Evaluation(expr) => evaluator.value(&expr),
+            other => panic!("not an evaluation: {other:?}"),
+        }
+    }
+
+    fn check(text: &str) -> Result<bool, MathError> {
+        let mut lookup = |_: &str| Ok(Lookup::Unknown);
+        let mut evaluator = Evaluator {
+            lookup: &mut lookup,
+        };
+        match parse_region(&text.parse()?).region? {
+            Region::Check {
+                left,
+                comparison,
+                right,
+            } => evaluator.check(&left, comparison, &right),
+            other => panic!("not a check: {other:?}"),
+        }
+    }
+
+    #[track_caller]
+    fn assert_value(text: &str, si: f64, dim: &str) {
+        let value = eval(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+        assert_eq!(value.dim.to_string(), dim, "{text}");
+        let close = (value.si - si).abs() <= 4.0 * f64::EPSILON * si.abs().max(1e-3);
+        assert!(close, "{text}: {} is not {si}", value.si);
+    }
+
+    #[track_caller]
+    fn assert_error(text: &str, code: ErrorCode, part: &str) {
+        let error = eval(text).unwrap_err();
+        assert_eq!(error.code, code, "{text}: {error}");
+        assert!(error.message.contains(part), "{text}: {error}");
+    }
+
+    /// The two examples in the requirement.
+    #[test]
+    fn unt_10_mixed_lengths_multiply_and_add() {
+        assert_value("2{m}*3.4{in}", 0.17272, "m^2");
+        assert_value("2{m}+3.4{in}", 2.08636, "m");
+    }
+
+    #[test]
+    fn unt_01_quantities_carry_their_dimension() {
+        for (text, si, dim) in [
+            ("(12{kN})/(3{cm^2})", 4e7, "kg*m^-1*s^-2"),
+            ("L^2*5", 20.0, "m^2"),
+            ("L^(1/2)", 2f64.sqrt(), "m^(1/2)"),
+            ("√(9{m^2})", 3.0, "m"),
+            ("round(L/(1{in}))*1{in}", 79.0 * 0.0254, "m"),
+            ("√[3](-8{m^3})", -2.0, "m"),
+            ("(2+3){kg}", 5.0, "kg"),
+            ("5{mm}-L", -1.995, "m"),
+            ("L/(4{m})", 0.5, "1"),
+            ("-L", -2.0, "m"),
+            ("50{%}", 0.5, "1"),
+            ("g_0*2{kg}", 19.6133, "kg*m*s^-2"),
+        ] {
+            assert_value(text, si, dim);
+        }
+    }
+
+    #[test]
+    fn mth_13_functions_and_constants() {
+        for (text, value) in [
+            ("sin(30{°})", 0.5),
+            ("cos(60{deg})", 0.5),
+            ("tan(45{deg})", 1.0),
+            ("asin(1)", PI / 2.0),
+            ("arccos(0)", PI / 2.0),
+            ("atan(1)", PI / 4.0),
+            ("sinh(1)", (E - 1.0 / E) / 2.0),
+            ("cosh(0)", 1.0),
+            ("tanh(0)", 0.0),
+            ("asinh(sinh(2))", 2.0),
+            ("acosh(1)", 0.0),
+            ("atanh(0.5)", 3f64.ln() / 2.0),
+            ("exp(1)", E),
+            ("ln(e)", 1.0),
+            ("log(1000)", 3.0),
+            ("abs(-3)", 3.0),
+            ("min(3,1,2)", 1.0),
+            ("max(3,1,2)", 3.0),
+            ("sqrt(16)", 4.0),
+            ("floor(2.7)+ceil(2.1)+round(2.5)", 8.0),
+            ("2*π-2*pi", 0.0),
+            ("2^0.5", 2f64.sqrt()),
+            ("2^(1/3)", 2f64.cbrt()),
+            ("4^(3/2)", 8.0),
+            ("2^(n+1)", 8.0),
+            ("(-8)^(1/3)", -2.0),
+            ("(-8)^(2/5)", 8f64.powf(0.4)),
+            ("(-8)^(3/5)", -(8f64.powf(0.6))),
+            ("(-2)^n", 4.0),
+        ] {
+            assert_value(text, value, "1");
+        }
+        assert_value("abs(-3{m})+max(1{m},2{ft})", 4.0, "m");
+    }
+
+    #[test]
+    fn unt_02_mismatched_units_are_errors() {
+        for (text, part) in [
+            ("L+1", "cannot add a quantity in m and a plain number"),
+            (
+                "L-1{s}",
+                "cannot subtract a quantity in m and a quantity in s",
+            ),
+            ("max(L,1{kg})", "cannot compare"),
+            ("sin(L)", "argument of sin must be a plain number"),
+            ("exp(L)", "argument of exp"),
+            ("ln(L)", "argument of ln"),
+            ("floor(L)", "argument of floor"),
+            ("2^L", "A power must be a plain number"),
+            ("L^n", "written as a number"),
+            ("(L){m}", "cannot be given another"),
+        ] {
+            assert_error(text, ErrorCode::Dimension, part);
+        }
+        assert_eq!(check("1{m}<2{s}").unwrap_err().code, ErrorCode::Dimension);
+    }
+
+    #[test]
+    fn mth_12_results_without_a_value_are_errors() {
+        for (text, part) in [
+            ("1/z", "divides by zero"),
+            ("z^(-1)", "divides by zero"),
+            ("z^(-n)", "divides by zero"),
+            ("√(-1)", "even root of a negative"),
+            ("sqrt(-1)", "even root of a negative"),
+            ("(-2)^(n/3)", "not whole"),
+            ("asin(2)", "asin is not defined for 2"),
+            ("ln(0)", "ln is not defined for 0"),
+            ("log(-1)", "log is not defined"),
+            ("atanh(1)", "atanh is not defined"),
+            ("tan(90{deg})", "tan is not defined"),
+            ("tan(270{deg})", "tan is not defined"),
+            ("exp(1000)", "too large"),
+            ("1e200*1e200", "too large"),
+            ("1e-200*1e-200", "too small"),
+            ("(1e-200)/1e200", "too small"),
+            ("1e-200^2", "too small"),
+            ("0.5^(1000*n)", "too small"),
+            ("√[0](2)", "whole number above zero"),
+            ("√[n](2)", "whole number above zero"),
+        ] {
+            assert_error(text, ErrorCode::Undefined, part);
+        }
+    }
+
+    #[test]
+    fn sec_02_only_known_names_and_functions_are_evaluated() {
+        assert_error("x", ErrorCode::UnknownName, "x is not defined");
+        assert_error("later", ErrorCode::UnknownName, "only further down");
+        assert_error(
+            "system(1)",
+            ErrorCode::UnknownName,
+            "no function named system",
+        );
+        assert_error("sin(1,2)", ErrorCode::Syntax, "takes one argument");
+        assert_error("sqrt(1,2)", ErrorCode::Syntax, "takes one argument");
+        assert_error("∑(i;1;3;i)", ErrorCode::NotSupported, "not supported yet");
+        assert_eq!(
+            extreme("min", &[], Ordering::Less).unwrap_err().code,
+            ErrorCode::Syntax
+        );
+    }
+
+    #[test]
+    fn unt_02_checks_compare_across_units() {
+        for (text, pass) in [
+            ("1{in}<3{cm}", true),
+            ("1{ft}≥12{in}", true),
+            ("2>2", false),
+            ("2≤2", true),
+            ("3<2", false),
+            ("3>2", true),
+            ("1≥2", false),
+        ] {
+            assert_eq!(check(text), Ok(pass), "{text}");
+        }
+    }
+
+    #[test]
+    fn sec_05_deepest_allowed_expression_evaluates() {
+        // Each level holds a sum, a product, a sign, a power and a call.
+        let deepest = (0..60).fold("1".to_owned(), |inner, _| format!("1+2*-abs({inner})^1"));
+        assert!(eval(&deepest).is_ok());
+        let longest = format!("1{}", "+1".repeat(4900));
+        assert_value(&longest, 4901.0, "1");
+    }
+
+    proptest! {
+        #[test]
+        fn unt_10_sums_do_not_depend_on_the_units_used(a in -1e3f64..1e3, b in -1e3f64..1e3) {
+            let metres = eval(&format!("({a:.6}){{ft}}+({b:.6}){{ft}}")).unwrap().si;
+            let inches = eval(&format!("({a:.6}*12){{in}}+({b:.6}/3){{yd}}")).unwrap().si;
+            prop_assert!((metres - inches).abs() <= 1e-12 * (a.abs() + b.abs()));
+        }
+    }
+}

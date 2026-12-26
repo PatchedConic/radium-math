@@ -13,6 +13,14 @@ pub enum ErrorCode {
     /// Beyond a size or nesting limit (SEC-05).
     TooComplex,
     UnknownUnit,
+    /// A name or function that does not exist here.
+    UnknownName,
+    /// Units that do not fit together (UNT-02).
+    Dimension,
+    /// No finite real value, such as 1/0.
+    Undefined,
+    /// Planned for a later version of the app.
+    NotSupported,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

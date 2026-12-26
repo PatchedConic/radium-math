@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T4 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T5 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -634,8 +634,8 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 | a × b, a ÷ b | Exponents add or subtract |
 | aⁿ | If a has a dimension, n must be a constant rational |
 | √a, ⁿ√a | Exponents divide by the root index |
-| trig, exp, ln, log, hyperbolics | Argument must be dimensionless |
-| abs, floor, ceil, round | Keep the argument's dimension |
+| trig, exp, ln, log, hyperbolics, floor, ceil, round | Argument must be dimensionless |
+| abs | Keeps the argument's dimension |
 | ∫ f dx | Dimension of f times dimension of x; limits must match x |
 | sum | Every term has the same dimension |
 | root(f, x, a, b) | Dimension of x; a and b must match x |
@@ -645,6 +645,12 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 - **Decision, 2026-12-25 (was Q15):** if a has a dimension, n must be written as numbers, as in `L^2` or `L^(1/3)`. A defined name is an error there, even if its value is a whole number.
 - **Rationale:** it is simple, and named exponents can be added later without breaking documents.
 - **Revisit if** a real analysis needs a named exponent on a quantity with units.
+
+**Rounding functions.** floor, ceil and round refuse a value with units, because the answer would depend on the unit: 3.5 in rounds to 4 in, but as 0.0889 m it rounds to 0. Write `round(L/(1{in}))*1{in}` instead.
+
+**No silent infinities or zeros.** A result that is infinite, undefined, or rounded to zero because it is too small for an `f64` is an error. tan(90°) is an error too, although its `f64` value is a large number.
+
+**Checks** compare values exactly as calculated, with no tolerance.
 
 **Angles** (UNT-07, radian dimensionless). Degree is a unit with factor π/180, so sin(30°) needs no special case.
 
@@ -847,7 +853,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
 - [x] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
 - [x] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
-- [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
+- [x] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
 - [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [ ] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
 - [ ] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
