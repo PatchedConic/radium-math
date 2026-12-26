@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T4 (Section 21), which waits for a run on Windows
+Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T5 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -570,7 +570,7 @@ impl PositionMap {
 
 ### 13.4 Canvas and page breaks
 
-- **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. Layouts are cached by block content, result, theme, width and zoom.
+- **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. Layouts are cached by block content, result, theme, width and zoom. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
 - **Keystroke budget** (PRF-03, ≤ 50 ms per keystroke). A keystroke lays out only the block being edited, on the UI thread. Calculation, page breaks and other blocks follow from background threads.
 - **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks should agree; M1 tests this.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
@@ -754,22 +754,24 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
   - **Not tested:** a real input method. Tests send simulated IME events only. List this as a known gap in the M1-T5 decision. Revisit if a user needs accented or Asian input.
 - [x] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
   - **Result:** pass criterion 4 (entry feels natural) is met, judged by the user on 2026-12-25.
-- [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
+- [x] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
   - **To measure:** start a release build with `--measure`, or click "Run measurements" in the "50 pages" tab. Real input is ignored during the run.
-  - **WSL, 2026-12-25, two runs.** Times are per frame and leave out the wait for the screen, estimated at 17 to 33 ms at 60 Hz.
+  - **Results, 2026-12-25.** Times are per frame at 250% display scaling, as median / 95% within / slowest, in ms. They leave out the wait for the screen, estimated at 17 to 33 ms at 60 Hz. "Before" drew whole blocks; "after" draws only the visible strip of a block.
 
-    | Measurement | Median | 95% within | Slowest |
+    | Measurement | Windows, before | WSL, before | WSL, after |
     | --- | --- | --- | --- |
-    | Typing, normal paragraph (600 characters) | 11–14 ms | 23–27 ms | 30 ms |
-    | Typing, math block | 9–16 ms | 28–36 ms | 46 ms |
-    | Typing, very long paragraph (12,000 characters, about 3 pages) | 30 ms | 48 ms | 63 ms |
-    | Scrolling | 9–10 ms | 15 ms | 95 ms |
-    | Page layout after an edit, on its own thread | 38–43 ms | 112 ms | 142 ms |
+    | Typing, normal paragraph (600 characters) | 5.6 / 7.8 / 10 | 15 / 28 / 29 | 13 / 27 / 31 |
+    | Typing, math block | 3.5 / 5.6 / 6.5 | 18 / 28 / 34 | 10 / 27 / 35 |
+    | Typing, very long paragraph (12,000 characters, about 3 pages) | 69 / 94 / 113 | 64 / 97 / 125 | 22 / 37 / 39 |
+    | Scrolling | 8.5 / 10 / 120 | 12 / 18 / 228 | 9.4 / 15 / 30 |
+    | Page layout after an edit, on its own thread | 22 / 56 / 109 | 41 / 109 / 123 | 39 / 111 / 136 |
 
-  - **Also:** the first layout of all 53 pages took about 180 ms, and memory was about 540 MB after a run.
+    WSL figures are the worse of two runs.
+  - **Also on Windows:** the first layout of all 53 pages took 144 ms, and memory was about 200 MB.
   - **Pass criterion 3 (line breaks agree) is met** for all 230 paragraphs, checked by a test.
-  - **Pass criterion 2 (keystroke ≤ 50 ms) is open.** The very long paragraph is the risk. A run on Windows decides it.
+  - **Pass criterion 2 (keystroke ≤ 50 ms)** is met for normal paragraphs and math. The very long paragraph failed on Windows before the strip fix, and has not been measured there since. M1-T5 does that.
 - [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
+  - **Moved from M1-T4:** repeat the measurements on Windows at 250% scaling, to see whether the strip fix brings the very long paragraph within pass criterion 2 (keystroke ≤ 50 ms). With the wait for the screen added, it is safely within if 95% of its keystrokes take 17 ms or less. If it falls short, decide whether a three-page paragraph should count.
   - **Known issue to check on Fedora (Wayland):** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
   - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and treat it as a blocking defect under pass criterion 5.
 

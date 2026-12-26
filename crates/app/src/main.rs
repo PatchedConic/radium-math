@@ -11,6 +11,7 @@
 mod document;
 mod editor;
 mod math_editor;
+mod strip;
 
 use eframe::egui;
 

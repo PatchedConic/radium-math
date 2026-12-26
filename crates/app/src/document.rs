@@ -480,4 +480,23 @@ mod tests {
         // Every block was laid out on the way down, but few are kept.
         assert!(demo.heights.iter().filter(|h| h.known).count() > 450);
     }
+
+    #[test]
+    fn prf_03_only_the_visible_part_of_a_long_block_is_drawn() {
+        let context = Context::default();
+        let mut demo = DocumentDemo::new();
+        let inside = |demo: &DocumentDemo| demo.top_of(LONG_BLOCK) + 900.0;
+        // Again until the height is known instead of guessed.
+        for _ in 0..3 {
+            demo.scroll_to = Some(inside(&demo));
+            frame(&context, &mut demo);
+        }
+        let BlockEditor::Text(editor) = &demo.editors[LONG_BLOCK] else {
+            panic!("the long block is not a paragraph");
+        };
+        let rows = editor.drawn_rows();
+        assert!(rows.start > 500 && rows.contains(&1_000), "{rows:?}");
+        assert!(rows.len() < 1_200, "{rows:?}");
+        assert!(demo.heights[LONG_BLOCK].value > 2_000.0);
+    }
 }

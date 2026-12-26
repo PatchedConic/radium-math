@@ -9,11 +9,13 @@
 use std::ops::Range;
 
 use eframe::egui::{
-    self, Color32, ColorImage, Event, EventFilter, IMEPurpose, Id, ImeEvent, Key, Modifiers, Rect,
-    Sense, Stroke, TextureHandle, TextureOptions, output::IMEOutput, pos2, vec2,
+    self, Color32, Event, EventFilter, IMEPurpose, Id, ImeEvent, Key, Modifiers, Rect, Sense,
+    Stroke, output::IMEOutput, vec2,
 };
 use radium_core::edit::{Action, Caret, Run, Selection, State, apply, with_preedit};
 use radium_layout::{Direction, ParagraphLayout, Point, PositionMap, layout_paragraph};
+
+use crate::strip::Strip;
 
 /// Screen units per Typst point, so that 11 pt text is easy to read.
 pub const ZOOM: f32 = 1.6;
@@ -37,8 +39,7 @@ struct LayoutKey {
 struct Cached {
     key: LayoutKey,
     layout: ParagraphLayout,
-    /// Made when the layout is first drawn.
-    texture: Option<TextureHandle>,
+    strip: Strip,
 }
 
 pub struct Editor {
@@ -90,6 +91,11 @@ impl Editor {
         self.cached = None;
     }
 
+    #[cfg(test)]
+    pub fn drawn_rows(&self) -> Range<usize> {
+        self.cached.as_ref().map_or(0..0, |c| c.strip.rows())
+    }
+
     /// What to draw: the state with any preedit in place, the bytes the preedit
     /// covers, and the caret.
     fn displayed(&self) -> (State, Range<usize>, Caret) {
@@ -126,7 +132,7 @@ impl Editor {
                     f64::from(ZOOM * key.pixels_per_point),
                 )?,
                 key,
-                texture: None,
+                strip: Strip::default(),
             },
         };
         Ok(self.cached.insert(cached))
@@ -253,8 +259,8 @@ impl Editor {
         }
 
         let pixels_per_point = self.pixels_per_point;
-        let image = &self.layout()?.layout.image;
-        let size = vec2(image.width as f32, image.height as f32) / pixels_per_point;
+        let picture = &self.layout()?.layout.picture;
+        let size = vec2(picture.width() as f32, picture.height() as f32) / pixels_per_point;
         let (_, area) = ui.allocate_space(size);
         self.on_pointer(ui, id, area)?;
         self.draw(ui, id, area)
@@ -295,23 +301,11 @@ impl Editor {
         let (shown, preedit, caret) = self.displayed();
         let reveal = std::mem::take(&mut self.reveal);
         let cached = self.layout()?;
-        let limit = ui.input(|input| input.max_texture_side);
-        if cached.layout.image.height.max(cached.layout.image.width) > limit {
-            return Err("this block is too large to draw".into());
-        }
-        let texture = cached.texture.get_or_insert_with(|| {
-            let image = &cached.layout.image;
-            let size = [image.width, image.height];
-            let image = ColorImage::from_rgba_premultiplied(size, &image.rgba);
-            ui.ctx()
-                .load_texture("paragraph", image, TextureOptions::LINEAR)
-        });
+        cached.strip.paint(ui, &cached.layout.picture, area)?;
         let positions = &cached.layout.positions;
         let on_screen = |x: f64, y: f64| area.min + vec2(x as f32, y as f32) * ZOOM;
 
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
         let painter = ui.painter();
-        painter.image(texture.id(), area, whole, Color32::WHITE);
         for part in positions.areas(shown.selection.range()) {
             let rect = Rect::from_min_max(
                 on_screen(part.left, part.top),
@@ -429,7 +423,7 @@ impl Demo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Context, FullOutput, PointerButton, Pos2, RawInput};
+    use eframe::egui::{Context, FullOutput, PointerButton, Pos2, RawInput, pos2};
 
     /// Runs the editor inside egui, but with no window.
     struct Harness {

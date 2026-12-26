@@ -178,7 +178,9 @@ mod tests {
     #[test]
     #[ignore = "a measurement, not a check"]
     fn measure() {
-        const SCALE: f64 = 1.6;
+        // Display scaling of 250%, and a strip about as tall as a window.
+        const SCALE: f64 = 4.0;
+        const STRIP: usize = 2_000;
         let ms = |start: Instant| start.elapsed().as_secs_f64() * 1000.0;
         // Each round changes the text, as typing does, so nothing is reused.
         let report = |name: &str, times: &mut Vec<f64>| {
@@ -195,10 +197,10 @@ mod tests {
                 let middle = runs.len() / 2;
                 runs[middle].text.push('e');
                 let start = Instant::now();
-                height = crate::layout_paragraph(&runs, TEXT_WIDTH, SCALE)
-                    .unwrap()
-                    .image
-                    .height;
+                let laid_out = crate::layout_paragraph(&runs, TEXT_WIDTH, SCALE).unwrap();
+                height = laid_out.picture.height();
+                let first = height.saturating_sub(STRIP) / 2;
+                laid_out.picture.draw(first..height.min(first + STRIP));
                 all.push(ms(start));
                 runs[middle].text.push('e');
                 let start = Instant::now();
@@ -207,7 +209,7 @@ mod tests {
             }
             println!("{chars} characters, {height} pixels tall");
             report("  layout only", &mut layout);
-            report("  layout, positions and drawing", &mut all);
+            report("  layout, positions and drawing a strip", &mut all);
         }
 
         let mut blocks = document();

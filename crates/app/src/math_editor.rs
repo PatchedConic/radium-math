@@ -1,11 +1,10 @@
 //! Edits one math expression with the keyboard and mouse (spike, M1-T3).
 
-use eframe::egui::{
-    self, Color32, ColorImage, Event, EventFilter, Id, Key, Modifiers, Rect, Sense, TextureHandle,
-    TextureOptions, pos2, vec2,
-};
+use eframe::egui::{self, Color32, Event, EventFilter, Id, Key, Modifiers, Rect, Sense, vec2};
 use radium_core::math::{MathAction, MathCaret, MathRow, MathState, apply};
 use radium_layout::{Direction, MathLayout, Point, layout_math};
+
+use crate::strip::Strip;
 
 /// Screen units per Typst point in the demo. Larger than for text, to show the caret well.
 const ZOOM: f32 = 2.5;
@@ -14,8 +13,7 @@ struct Cached {
     row: MathRow,
     pixels_per_point: f32,
     layout: MathLayout,
-    /// Made when the layout is first drawn.
-    texture: Option<TextureHandle>,
+    strip: Strip,
 }
 
 pub struct MathEditor {
@@ -64,7 +62,7 @@ impl MathEditor {
                     &self.state.row,
                     f64::from(self.zoom * self.pixels_per_point),
                 )?,
-                texture: None,
+                strip: Strip::default(),
             },
         };
         Ok(self.cached.insert(cached))
@@ -136,8 +134,8 @@ impl MathEditor {
         }
 
         let pixels_per_point = self.pixels_per_point;
-        let image = &self.layout()?.layout.image;
-        let size = vec2(image.width as f32, image.height as f32) / pixels_per_point;
+        let picture = &self.layout()?.layout.picture;
+        let size = vec2(picture.width() as f32, picture.height() as f32) / pixels_per_point;
         let (_, area) = ui.allocate_space(size);
         self.on_click(ui, id, area)?;
         self.draw(ui, id, area)
@@ -170,20 +168,7 @@ impl MathEditor {
         let reveal = std::mem::take(&mut self.reveal);
         let zoom = self.zoom;
         let cached = self.layout()?;
-        let limit = ui.input(|input| input.max_texture_side);
-        if cached.layout.image.height.max(cached.layout.image.width) > limit {
-            return Err("this block is too large to draw".into());
-        }
-        let texture = cached.texture.get_or_insert_with(|| {
-            let image = &cached.layout.image;
-            let size = [image.width, image.height];
-            let image = ColorImage::from_rgba_premultiplied(size, &image.rgba);
-            ui.ctx().load_texture("math", image, TextureOptions::LINEAR)
-        });
-        let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-        ui.painter()
-            .image(texture.id(), area, whole, Color32::WHITE);
-
+        cached.strip.paint(ui, &cached.layout.picture, area)?;
         let rect = cached.layout.positions.caret_rect(&caret);
         if let Some(rect) = rect.filter(|_| ui.memory(|memory| memory.has_focus(id))) {
             let top_left = area.min + vec2(rect.x as f32, rect.top as f32) * zoom;
@@ -235,7 +220,7 @@ impl MathDemo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eframe::egui::{Context, PointerButton, Pos2, RawInput};
+    use eframe::egui::{Context, PointerButton, Pos2, RawInput, pos2};
 
     /// Runs the editor inside egui, but with no window.
     struct Harness {
