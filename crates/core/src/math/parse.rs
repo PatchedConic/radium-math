@@ -374,7 +374,12 @@ impl<'a> Parser<'a> {
             ));
         }
         // Rust reads any number of this form, giving the nearest f64.
+        let before_exponent = text.split('e').next().unwrap_or(&text);
+        let is_zero = before_exponent.chars().all(|c| "0.".contains(c));
         match text.parse::<f64>() {
+            Ok(value) if value == 0.0 && !is_zero => {
+                syntax(format!("The number {text} is too small."))
+            }
             Ok(value) if value.is_finite() => Ok(Expr::Number {
                 value,
                 exact: exact.filter(|_| !has_exponent),
@@ -633,6 +638,8 @@ mod tests {
             assert_eq!(shape(text), expected);
         }
         assert!(message("1e999=").contains("too large"));
+        assert!(message("0.1e-400=").contains("too small"));
+        assert_eq!(shape("0.0e-400"), "0");
         assert!(message(".=").contains("decimal point"));
         assert!(message("1.2.3=").contains("type *"));
     }

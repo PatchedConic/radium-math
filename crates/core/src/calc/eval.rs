@@ -209,7 +209,8 @@ fn call(function: &str, args: &[Quantity]) -> Evaluated {
         "asinh" => plain(f64::asinh),
         "acosh" => plain(f64::acosh),
         "atanh" => plain(atanh),
-        "exp" => plain(f64::exp),
+        // e^x is never zero, so a zero has been rounded.
+        "exp" => plain(f64::exp).and_then(|y| not_lost(y.si, true).map(|()| y)),
         "ln" => plain(f64::ln),
         "log" => plain(f64::log10),
         "floor" => plain(f64::floor),
@@ -438,6 +439,8 @@ mod tests {
             ("1e-200*1e-200", "too small"),
             ("(1e-200)/1e200", "too small"),
             ("1e-200^2", "too small"),
+            ("exp(-1000)", "too small"),
+            ("1e-300{qm}", "too small"),
             ("0.5^(1000*n)", "too small"),
             ("√[0](2)", "whole number above zero"),
             ("√[n](2)", "whole number above zero"),

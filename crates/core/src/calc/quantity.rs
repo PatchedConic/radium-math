@@ -108,7 +108,9 @@ impl Quantity {
         if let Some(offset) = unit.offset() {
             return Quantity::new(scale.to_si(value + offset), dim)?.meaning(TempKind::Absolute);
         }
-        let quantity = Quantity::new(scale.to_si(value), dim)?;
+        let si = scale.to_si(value);
+        not_lost(si, value != 0.0)?;
+        let quantity = Quantity::new(si, dim)?;
         if unit.is_difference() {
             quantity.meaning(TempKind::Difference)
         } else {

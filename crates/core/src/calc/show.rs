@@ -175,6 +175,10 @@ impl Quantity {
             return wrong(ErrorCode::Dimension, message);
         }
         let number = unit.scale()?.from_si(self.si);
+        if number == 0.0 && self.si != 0.0 {
+            let message = format!("This result is too small to show in {unit}.");
+            return wrong(ErrorCode::Undefined, message);
+        }
         let number = match (unit.offset(), self.temp) {
             (Some(_), TempKind::Difference) => {
                 let message = format!("This is a temperature difference. Show it in Δ{unit} or K.");
@@ -307,6 +311,7 @@ mod tests {
             ("5{Δ°C}", "°C", ErrorCode::Temperature, "Show it in Δ°C"),
             ("20{°C}", "Δ°C", ErrorCode::Temperature, "not a difference"),
             ("1e300{m}", "qm", ErrorCode::Undefined, "too large"),
+            ("1e-300{m}", "Qm", ErrorCode::Undefined, "too small"),
         ] {
             let error = in_unit(text, to).unwrap_err();
             assert_eq!(error.code, code);
