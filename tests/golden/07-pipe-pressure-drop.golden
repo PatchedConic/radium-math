@@ -1,0 +1,17 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Water in 100 ft of 2 inch schedule 40 steel pipe. Friction factor from the
+# Swamee-Jain equation. The inputs mix US and SI units on purpose.
+Q:=50{gal/min}
+D:=2.067{in}
+L:=100{ft}
+ε:=0.0018{in}
+ρ:=998.2{kg/(m^3)}
+μ:=1.002e-3{Pa*s}
+A:=(π*D^2)/4
+V:=Q/A => 4.7805586774968646{ft/s}
+Re:=(ρ*V*D)/μ => 76210.998744555107
+Re>4000 => pass
+f:=0.25/(log(ε/(3.7*D)+5.74/(Re^0.9))^2) => 0.022537700859245587
+Δp:=f*L/D*(ρ*V^2)/2 => 2.0109728086054737{psi}

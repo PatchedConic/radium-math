@@ -1,0 +1,13 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Tightening torque of a 3/8-16 grade 5 bolt at 75% of its proof load.
+d:=0.375{in}
+A_t:=0.0775{in^2}
+S_p:=85{ksi}
+K:=0.2
+F:=0.75*S_p*A_t => 4940.625000{lbf}
+T:=K*F*d
+T= => 370.5468750000{lbf*in}
+T= => 30.8789062500{ft*lbf}
+T= => 41.866175318592657{N*m}

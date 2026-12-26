@@ -1,0 +1,17 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Heat flow through plasterboard, insulation and brick in series, and the
+# temperature between the plasterboard and the insulation.
+T_i:=21{°C}
+T_o:=-5{°C}
+L_1:=13{mm}
+L_2:=90{mm}
+L_3:=100{mm}
+k_1:=0.2{W/(m*K)}
+k_2:=0.04{W/(m*K)}
+k_3:=0.8{W/(m*K)}
+R_t:=(L_1)/(k_1)+(L_2)/(k_2)+(L_3)/(k_3) => 2.440{m^2*K/W}
+q:=(T_i-T_o)/(R_t) => 10.655737704918033{W/(m^2)}
+Q:=q*12{m^2} => 127.86885245901639{W}
+T_12:=kelvin(T_i)-q*(L_1)/(k_1) => 20.307377049180328{°C}

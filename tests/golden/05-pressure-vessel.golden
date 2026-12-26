@@ -1,0 +1,14 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Membrane stresses in a thin-walled cylinder with closed ends.
+p:=20{bar}
+r:=0.5{m}
+t:=10{mm}
+S_y:=250{MPa}
+r/t≥10 => pass
+σ_h:=(p*r)/t => 100{MPa}
+σ_a:=(p*r)/(2*t) => 50{MPa}
+σ_v:=√(σ_h^2-σ_h*σ_a+σ_a^2) => 86.602540378443865{MPa}
+FS:=(S_y)/(σ_v) => 2.8867513459481288
+FS≥1.5 => pass

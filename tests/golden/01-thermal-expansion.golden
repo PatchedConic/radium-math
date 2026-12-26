@@ -1,0 +1,15 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# An aluminum bar is heated. Free growth, then the stress if both ends are held.
+α:=23.6e-6{1/K}
+E:=68.9{GPa}
+L:=1.5{m}
+σ_y:=276{MPa}
+T_1:=20{°C}
+T_2:=85{°C}
+ΔT:=T_2-T_1 => 65{Δ°C}
+δ:=α*L*ΔT => 2.30100000{mm}
+σ:=E*α*ΔT => 105.6926{MPa}
+MS:=(σ_y)/σ-1 => 1.6113464897258654
+MS≥0 => pass

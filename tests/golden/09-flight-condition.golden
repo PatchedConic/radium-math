@@ -1,0 +1,15 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Air data for Mach 0.8 at a pressure of 473 lbf/ft² and -67 °F.
+M:=0.8
+p:=473{lbf/(ft^2)}
+T:=-67{°F}
+γ:=1.4
+R:=1716.49{ft*lbf/(slug*°R)}
+a:=√(γ*R*kelvin(T)) => 971.40093659621309{ft/s}
+V:=M*a => 777.12074927697047{ft/s}
+ρ:=p/(R*kelvin(T)) => 0.00070176570510918176{slug/(ft^3)}
+q:=(ρ*V^2)/2 => 211.904{lbf/(ft^2)}
+T_0:=kelvin(T)*(1+(γ-1)/2*M^2) => -16.738240000000000{°F}
+p_0:=p*(1+(γ-1)/2*M^2)^(γ/(γ-1)) => 5.0070335036197258{psi}

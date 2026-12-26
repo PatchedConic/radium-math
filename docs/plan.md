@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress, waiting for 10 past problems · Next: M2-T9 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 tasks done · Next: review M2 in a fresh session (Section 19)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -66,7 +66,7 @@ flowchart TB
 | --- | --- | --- |
 | M0 Restart | A clean Rust project that opens an empty window | None |
 | M1 Editor spike | A go or fall-back decision on the editor | None |
-| M2 Calculation | Correct answers with units, checked against your past problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
+| M2 Calculation | Correct answers with units, checked against 10 worked problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
 | M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | Q9 (autosave interval), Q14 (Linux file dialogs), Q16 (wide equations) |
 | M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention), Q13 (convergence tolerance) |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
@@ -357,9 +357,9 @@ Every requirement is verified by Test (T), Demonstration (D), Inspection (I) or 
 | PRF | T | Targets judged on the reference machine (Q9); CI benchmarks on a large reference document catch regressions only |
 | MNT | I, T | Lint and license checks in CI; crate boundaries; coverage report |
 
-The verification suite (ACC-02) should begin with 20 problems from your own past analyses with known answers, covering both SI and US customary units.
+The verification suite (ACC-02) begins with 10 worked problems in SI and US customary units (M2-T9). Problems from your own past analyses with known answers should join it, up to at least 20 in total.
 
-**Expected values.** A relative error of 1e-12 cannot be checked against a report rounded to four figures. Each problem's inputs come from the past analysis, its expected value is calculated independently to at least 15 significant digits, and that value is then compared with the original report.
+**Expected values.** A relative error of 1e-12 cannot be checked against a report rounded to four figures. For a problem from a past analysis, the inputs come from that analysis, the expected value is calculated independently to at least 15 significant digits, and the result is then compared with the original report.
 
 # Part B: Architecture
 
@@ -779,7 +779,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 | --- | --- | --- |
 | M0 Restart | Clean repo, Rust toolchain, CI | An empty window opens; CI passes on all three OSes |
 | M1 Editor spike | Throwaway editor prototype | It passes, or the fallback is chosen |
-| M2 Calculation | Math and units, no UI | 10 of your past problems give the right answers |
+| M2 Calculation | Math and units, no UI | 10 worked problems, approved by the user, give the right answers |
 | M3 Editor and files | The real editor, with live math and saving | Write, save and reopen a document; recover one after a forced crash |
 | M4 Engineering completeness | All units, functions, integrals, show-work, checks | One of your past analyses is rewritten in Radium Math |
 | M5 Report quality | Images, themes, page layout, PDF export | That analysis exports to a PDF fit to hand to a checker |
@@ -860,9 +860,10 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
 - [x] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
 - [x] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
-- [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
-  - **Done:** the runner (`crates/core/tests/golden.rs`), its file format (`tests/golden/README.md`), and one made-up document that checks the runner itself.
-  - **Left:** the 10 past problems. They need inputs with units, formulas and reported answers from the user.
+- [x] M2-T9 Golden test runner and the first 10 worked problems, needing nothing from M4 (ACC-02 verification suite; MNT-07 golden files). They include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
+  - **Runner:** `crates/core/tests/golden.rs`; the file format is in `tests/golden/README.md`.
+  - **Problems:** Claude wrote them, and the user approved their use for now on 2026-12-25. Expected values come from a separate 40-digit calculation, and all agree to 1e-12.
+  - **Limit:** the formulas and inputs of both calculations have the same author, so a wrong formula would not be noticed. Material and fluid properties are typical values that were not looked up.
   - **Speed:** a 200-region document takes 3.6 ms to calculate in full, in a release build in WSL (PRF-02 full recalculation ≤ 500 ms). It has no integrals, which come in M4.
 
 ### M3 Editor and files
@@ -929,3 +930,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: M1 chose the WYSIWYG editor (D3), with gaps accepted by the user and listed under M1-T5. Updated the "revisit if" conditions of D1, D3 and D4; their choices are unchanged. Chose New Computer Modern in Book weight for text and math. Moved the Fedora Wayland test to the start of M3.
 - 2026-12-25: Reviewed M1 and closed it. Added Q16 (equations wider than the text), a typing speed measurement to the Fedora test, and the empty-box click fix to M3-T4. No decision changed.
 - 2026-12-25: Planned M2. Settled Q11 (neutral display defaults), Q12 (°C in products is an error, with `kelvin(T)` to convert), Q15 (only written numbers as exponents on units) and the 5 s time limit in Q9. The reasons are in Sections 14 and 15. Left out num-bigint: 128-bit integers hold every planned unit factor. Test-only crates are no longer checked against the core allow-list.
+- 2026-12-25: Changed the M2 exit criterion from 10 of the user's past problems to 10 worked problems written by Claude and approved by the user for now. The first check against real work is now M4, which rewrites a past analysis. Revisit if a past problem with a known answer is at hand sooner.

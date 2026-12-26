@@ -1,0 +1,18 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Euler buckling of a pinned aluminum tube.
+D_o:=50{mm}
+D_i:=44{mm}
+L:=1.2{m}
+K:=1
+E:=71.7{GPa}
+S_y:=503{MPa}
+P:=40{kN}
+A:=π/4*(D_o^2-D_i^2) => 442.96456415616085{mm^2}
+I:=π/64*(D_o^4-D_i^4) => 122811.92541229559{mm^4}
+P_cr:=(π^2*E*I)/((K*L)^2) => 60.352734077865147{kN}
+λ:=(K*L)/(√(I/A)) => 72.068497624584509
+(P_cr)/A<S_y => pass
+MS:=(P_cr)/P-1 => 0.50881835194662867
+MS≥0 => pass

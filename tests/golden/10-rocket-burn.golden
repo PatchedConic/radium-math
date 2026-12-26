@@ -1,0 +1,15 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# Velocity gain and burn time of a rocket stage.
+m_0:=12000{lbm}
+m_p:=8000{lbm}
+I_sp:=320{s}
+F:=100{kN}
+m_f:=m_0-m_p
+Δv:=I_sp*g_0*ln((m_0)/(m_f))
+Δv= => 3447.5859842134777{m/s}
+Δv= => 11310.977638495662{ft/s}
+w:=F/(I_sp*g_0) => 31.866131655560258{kg/s}
+t_b:=(m_p)/w => 113.87447335066880{s}
+n:=F/(m_f*g_0) => 5.6202235774927621

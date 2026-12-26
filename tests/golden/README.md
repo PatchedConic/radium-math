@@ -16,4 +16,4 @@ F≥1{kN} => pass
 - A result must agree to a relative error of 1e-12, or be exactly zero where zero is expected.
 - Every file starts with a `# Source:` line. Other lines that start with `#` are comments.
 
-**Expected values** come from an independent calculation to at least 15 significant digits, never from Radium Math itself (plan Section 9). Compare them with the original report as well.
+**Expected values** come from an independent calculation to at least 15 significant digits, never from Radium Math itself (plan Section 9). For a problem from a past analysis, compare them with the original report as well.

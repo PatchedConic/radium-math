@@ -1,0 +1,17 @@
+# Source: written by Claude for Radium Math, 2026-12-25; not from a past analysis.
+# Expected values: 40-digit decimal arithmetic in Python, separate from the app.
+
+# A steel cantilever with a rectangular section and a load at its tip.
+P:=500{lbf}
+L:=2{ft}
+b:=2{in}
+h:=3{in}
+E:=29e6{psi}
+S_y:=36{ksi}
+I:=(b*h^3)/12 => 4.5{in^4}
+M:=P*L => 12000{lbf*in}
+σ:=(M*h/2)/I => 4000{psi}
+δ:=(P*L^3)/(3*E*I) => 0.017655172413793103{in}
+MS:=(S_y)/(1.5*σ)-1 => 5
+MS≥0 => pass
+δ<L/360 => pass
