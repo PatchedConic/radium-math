@@ -1,8 +1,10 @@
 //! Calculates every math region of a document, once each, top to bottom
-//! (MTH-04).
+//! (MTH-04), skipping those that cannot have changed (MTH-07).
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::time::Duration;
 
 use super::eval::{Evaluator, Lookup};
 use super::quantity::Quantity;
@@ -45,26 +47,127 @@ enum Binding {
 /// when it fails, so that an old value is never used by mistake (MTH-05).
 type Scope = HashMap<Name, Binding>;
 
-/// The result of each block, in the same order.
-pub fn calculate(blocks: &[MathBlock]) -> Vec<RegionResult> {
-    let parsed: Vec<_> = blocks.iter().map(|block| parse(block.row)).collect();
+/// How long one region may take (SEC-04).
+pub const REGION_TIME_LIMIT: Duration = Duration::from_secs(5);
+
+/// How a calculation is stopped. The caller supplies the clock, so core needs
+/// none and tests need not wait.
+#[derive(Clone, Copy)]
+pub struct Control<'a> {
+    /// The time since any fixed moment.
+    pub time: &'a dyn Fn() -> Duration,
+    /// For each region.
+    pub limit: Duration,
+    /// True once the results are no longer wanted, because of a newer edit.
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+/// The calculation stopped early, because `Control::cancelled` became true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cancelled;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Calculation {
+    /// The result of each block, in the same order.
+    pub results: Vec<RegionResult>,
+    /// The blocks that had to be evaluated again.
+    pub evaluated: Vec<BlockId>,
+}
+
+/// Calculates documents, and remembers each region's result to use again while
+/// nothing it depends on has changed (MTH-07).
+#[derive(Debug, Default)]
+pub struct Calculator {
+    memory: HashMap<BlockId, Entry>,
+}
+
+/// What is remembered of one region. An evaluation depends only on the region's
+/// own input and on what it found for each name, so if these are the same, so is
+/// the result.
+#[derive(Debug)]
+struct Entry {
+    row: MathRow,
+    parsed: ParsedRegion,
+    reads: Vec<(Name, Read)>,
+    /// `None` if not evaluated yet, or stopped by the time limit.
+    result: Option<RegionResult>,
+}
+
+impl Calculator {
+    /// Calculates all blocks. If cancelled, the regions that were finished are
+    /// still remembered.
+    pub fn calculate(
+        &mut self,
+        blocks: &[MathBlock],
+        control: Control,
+    ) -> Result<Calculation, Cancelled> {
+        let mut old = std::mem::take(&mut self.memory);
+        let mut entries: Vec<Entry> = blocks
+            .iter()
+            .map(|block| match old.remove(&block.id) {
+                Some(entry) if entry.row == *block.row => entry,
+                _ => Entry {
+                    row: block.row.clone(),
+                    parsed: parse(block.row),
+                    reads: Vec::new(),
+                    result: None,
+                },
+            })
+            .collect();
+        let calculation = walk(blocks, &mut entries, control);
+        let ids = blocks.iter().map(|block| block.id);
+        self.memory = ids.zip(entries).collect();
+        calculation
+    }
+}
+
+fn walk(
+    blocks: &[MathBlock],
+    entries: &mut [Entry],
+    control: Control,
+) -> Result<Calculation, Cancelled> {
     // Where each name is defined last, to tell "defined below" from "unknown".
-    let mut last_defined = HashMap::new();
-    for (i, region) in parsed.iter().enumerate() {
-        if let Some(name) = &region.defines {
-            last_defined.insert(name.as_str(), i);
+    let mut last_defined: HashMap<Name, usize> = HashMap::new();
+    for (i, entry) in entries.iter().enumerate() {
+        if let Some(name) = &entry.parsed.defines {
+            last_defined.insert(name.clone(), i);
         }
     }
     let mut scope = Scope::new();
     let mut results = Vec::new();
-    for (i, (block, parsed)) in blocks.iter().zip(&parsed).enumerate() {
-        let mut lookup = |name: &str| match scope.get(name) {
+    let mut evaluated = Vec::new();
+    for (i, (block, entry)) in blocks.iter().zip(entries).enumerate() {
+        if (control.cancelled)() {
+            return Err(Cancelled);
+        }
+        let look_up = |name: &str| match scope.get(name) {
             Some(binding) => Read::Bound(binding.clone()),
             None if last_defined.get(name).is_some_and(|last| *last > i) => Read::DefinedBelow,
             None => Read::Unknown,
         };
-        let result = evaluate(parsed, &mut lookup);
-        if let Some(name) = &parsed.defines {
+        let unchanged = entry.reads.iter().all(|(name, was)| look_up(name) == *was);
+        let result = match &entry.result {
+            Some(result) if unchanged => result.clone(),
+            _ => {
+                let mut reads = Vec::new();
+                let mut read = |name: &str| {
+                    let found = look_up(name);
+                    reads.push((name.to_owned(), found.clone()));
+                    found
+                };
+                evaluated.push(block.id);
+                let result = evaluate(&entry.parsed, &mut read, control)?;
+                let timed_out = matches!(
+                    &result,
+                    RegionResult::Error(error) if error.code == ErrorCode::TimedOut
+                );
+                entry.reads = reads;
+                // A slow moment of the computer must not leave a lasting error.
+                entry.result = (!timed_out).then(|| result.clone());
+                result
+            }
+        };
+        if let Some(name) = &entry.parsed.defines {
             let binding = match &result {
                 RegionResult::Value(value) => Binding::Value(*value),
                 RegionResult::Blocked { by, name: _ } => Binding::Failed(*by),
@@ -74,7 +177,7 @@ pub fn calculate(blocks: &[MathBlock]) -> Vec<RegionResult> {
         }
         results.push(result);
     }
-    results
+    Ok(Calculation { results, evaluated })
 }
 
 /// What a region finds when it looks up a name.
@@ -104,10 +207,27 @@ fn parse(row: &MathRow) -> ParsedRegion {
     })
 }
 
-fn evaluate(parsed: &ParsedRegion, read: &mut dyn FnMut(&str) -> Read) -> RegionResult {
+fn evaluate(
+    parsed: &ParsedRegion,
+    read: &mut dyn FnMut(&str) -> Read,
+    control: Control,
+) -> Result<RegionResult, Cancelled> {
     let region = match &parsed.region {
         Ok(region) => region,
-        Err(error) => return RegionResult::Error(error.clone()),
+        Err(error) => return Ok(RegionResult::Error(error.clone())),
+    };
+    let start = (control.time)();
+    let cancelled = Cell::new(false);
+    let tick = || {
+        if (control.cancelled)() {
+            cancelled.set(true);
+        }
+        if cancelled.get() || (control.time)().saturating_sub(start) > control.limit {
+            let limit = control.limit.as_secs_f64();
+            let message = format!("This took longer than {limit} s and was stopped.");
+            return Err(MathError::new(ErrorCode::TimedOut, message));
+        }
+        Ok(())
     };
     let mut blocked = None;
     let mut lookup = |name: &str| match read(name) {
@@ -124,6 +244,7 @@ fn evaluate(parsed: &ParsedRegion, read: &mut dyn FnMut(&str) -> Read) -> Region
     let result = contain(|| {
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
+            tick: &tick,
         };
         match region {
             Region::Definition { params, .. } if !params.is_empty() => {
@@ -142,19 +263,40 @@ fn evaluate(parsed: &ParsedRegion, read: &mut dyn FnMut(&str) -> Read) -> Region
                 .map(RegionResult::Check),
         }
     });
-    match (blocked, result) {
+    if cancelled.get() {
+        return Err(Cancelled);
+    }
+    Ok(match (blocked, result) {
         (Some(blocked), _) => blocked,
         (None, Ok(Ok(result))) => result,
         (None, Ok(Err(error)) | Err(error)) => RegionResult::Error(error),
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
+
+    /// A clock that stands still.
+    const UNLIMITED: Control = Control {
+        time: &|| Duration::ZERO,
+        limit: REGION_TIME_LIMIT,
+        cancelled: &|| false,
+    };
+
+    /// Calculates a new document.
+    fn run(lines: &[&str]) -> Vec<RegionResult> {
+        let calculation = rerun(&mut Calculator::default(), lines, UNLIMITED);
+        calculation.unwrap().results
+    }
 
     /// Calculates a document with one region per line. Block IDs count from 0.
-    fn run(lines: &[&str]) -> Vec<RegionResult> {
+    fn rerun(
+        calculator: &mut Calculator,
+        lines: &[&str],
+        control: Control,
+    ) -> Result<Calculation, Cancelled> {
         let rows: Vec<MathRow> = lines.iter().map(|line| line.parse().unwrap()).collect();
         let blocks: Vec<_> = (0..)
             .zip(&rows)
@@ -163,7 +305,7 @@ mod tests {
                 row,
             })
             .collect();
-        calculate(&blocks)
+        calculator.calculate(&blocks, control)
     }
 
     fn number(value: f64) -> RegionResult {
@@ -248,7 +390,121 @@ mod tests {
         assert_eq!(error.code, ErrorCode::Internal);
         // The same through a whole region.
         let parsed = parse(&"a=".parse().unwrap());
-        let result = evaluate(&parsed, &mut |_| panic!("expected by this test"));
-        assert_error(&result, ErrorCode::Internal, "fault in the app");
+        let result = evaluate(&parsed, &mut |_| panic!("expected by this test"), UNLIMITED);
+        assert_error(&result.unwrap(), ErrorCode::Internal, "fault in the app");
+    }
+
+    fn ids(ids: &[u64]) -> Vec<BlockId> {
+        ids.iter().map(|id| BlockId(*id)).collect()
+    }
+
+    #[test]
+    fn mth_07_only_dependent_regions_are_evaluated_again() {
+        let mut calculator = Calculator::default();
+        let mut run = |lines: &[&str]| rerun(&mut calculator, lines, UNLIMITED).unwrap();
+        let first = run(&["a:=2", "b:=3", "a+1=", "b+1="]);
+        assert_eq!(first.evaluated, ids(&[0, 1, 2, 3]));
+        assert_eq!(run(&["a:=2", "b:=3", "a+1=", "b+1="]).evaluated, []);
+        let edited = run(&["a:=5", "b:=3", "a+1=", "b+1="]);
+        assert_eq!(edited.evaluated, ids(&[0, 2]));
+        assert_eq!(edited.results[2], number(6.0));
+        // The input changed but not its value, so nothing below is affected.
+        let same = run(&["a:=4+1", "b:=3", "a+1=", "b+1="]);
+        assert_eq!(same.evaluated, ids(&[0]));
+        // A definition that turns up below changes the message above it.
+        let unknown = run(&["a:=5", "c=", "a+1=", "b+1="]);
+        assert_error(
+            &unknown.results[1],
+            ErrorCode::UnknownName,
+            "c is not defined",
+        );
+        let below = run(&["a:=5", "c=", "a+1=", "c:=1"]);
+        assert_error(&below.results[1], ErrorCode::UnknownName, "further down");
+        assert_eq!(below.evaluated, ids(&[1, 3]));
+    }
+
+    #[test]
+    fn mth_07_removed_blocks_are_forgotten() {
+        let mut calculator = Calculator::default();
+        rerun(&mut calculator, &["a:=2", "a="], UNLIMITED).unwrap();
+        rerun(&mut calculator, &["a:=2"], UNLIMITED).unwrap();
+        assert_eq!(calculator.memory.len(), 1);
+    }
+
+    proptest! {
+        /// Reusing results must never change an answer (MTH-06, MTH-12).
+        #[test]
+        fn mth_07_edited_documents_match_a_fresh_calculation(
+            versions in prop::collection::vec(
+                prop::collection::vec(
+                    prop::sample::select(vec![
+                        "a:=1", "a:=2", "a:=b", "b:=a+1", "b:=1/0", "b:=", "c:=a*b", "a=", "c=",
+                        "a<b", "a:=a+1", "e:=a", "e=", "d:=20{°C}", "a:=d-d", "kelvin(d)=",
+                    ]),
+                    0..8,
+                ),
+                1..6,
+            ),
+        ) {
+            let mut calculator = Calculator::default();
+            for lines in versions {
+                let results = rerun(&mut calculator, &lines, UNLIMITED).unwrap().results;
+                prop_assert_eq!(results, run(&lines));
+            }
+        }
+    }
+
+    #[test]
+    fn sec_04_a_slow_region_times_out_and_the_rest_continues() {
+        // Every look at the clock costs one second.
+        let now = Cell::new(0);
+        let time = || {
+            now.set(now.get() + 1);
+            Duration::from_secs(now.get())
+        };
+        let control = Control {
+            time: &time,
+            ..UNLIMITED
+        };
+        let slow = format!("a:={}", "1+".repeat(20) + "1");
+        let lines = [slow.as_str(), "a=", "2="];
+        let mut calculator = Calculator::default();
+        let results = rerun(&mut calculator, &lines, control).unwrap().results;
+        assert_error(&results[0], ErrorCode::TimedOut, "longer than 5 s");
+        assert_eq!(results[1], blocked(0, "a"));
+        assert_eq!(results[2], number(2.0));
+        // It is tried again, also without an edit.
+        let retried = rerun(&mut calculator, &lines, UNLIMITED).unwrap();
+        assert_eq!(retried.evaluated, ids(&[0, 1]));
+        assert_eq!(retried.results[1], number(21.0));
+    }
+
+    #[test]
+    fn mth_06_a_newer_edit_cancels_the_calculation() {
+        let mut calculator = Calculator::default();
+        let lines = ["a:=1", "b:=1+1+1+1", "a+b="];
+        // Stops at every possible moment in turn, until none is left.
+        let mut stops = 0;
+        loop {
+            let left = Cell::new(stops);
+            let cancelled = || {
+                left.set(left.get() - 1);
+                left.get() < 0
+            };
+            let control = Control {
+                cancelled: &cancelled,
+                ..UNLIMITED
+            };
+            match rerun(&mut calculator, &lines, control) {
+                Err(Cancelled) => stops += 1,
+                Ok(done) => {
+                    assert_eq!(done.results[2], number(5.0));
+                    // The regions finished earlier were kept.
+                    assert!(done.evaluated.len() < lines.len());
+                    break;
+                }
+            }
+        }
+        assert!(stops > 3);
     }
 }

@@ -25,6 +25,8 @@ pub enum ErrorCode {
     NotSupported,
     /// Uses a name whose definition failed.
     Blocked,
+    /// Took longer than the time limit (SEC-04).
+    TimedOut,
     /// A panic: a fault in this program (REL-02).
     Internal,
 }

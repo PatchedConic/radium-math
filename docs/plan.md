@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T7 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T8 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -612,10 +612,10 @@ impl PositionMap {
 The engine walks regions once, top to bottom, and recomputes a region only when its own input or a result it reads has changed. One mechanism gives correct results and incremental recalculation (MTH-04, strict order; MTH-06, automatic; MTH-07, incremental).
 
 - **Scope.** An ordered map from each name to its latest definition above the current region.
-- **Change detection.** Each region's cache key is its own input plus the results it read.
+- **Change detection.** Each region remembers its own input and what it found for each name it read. If these are the same, its result is used again. If a definition is edited but its value stays the same, nothing below it is evaluated again.
 - **Errors.** A failed definition enters the scope marked failed. Regions that use it show as blocked, never with a stale value (MTH-12, errors in plain language). Each names the block with the original error, not the nearest one in the chain. A definition with a syntax error also blocks its name, so an earlier value cannot take its place.
 - **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error; tolerances are Q13.
-- **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every loop and call checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
+- **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every step of the evaluator checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. A timeout is not remembered, so the region is tried again at the next calculation. The app passes in the clock, because tests need one they control. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
 - **Size limits** (SEC-05). The parser limits expression size and depth, and the evaluator limits call depth.
 - **Panics** (REL-02, one failure never closes the app). Each region runs inside `catch_unwind`, which turns a panic into an error result.
 
@@ -858,7 +858,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
 - [x] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [x] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
-- [ ] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
+- [x] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
 - [ ] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
 - [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
 

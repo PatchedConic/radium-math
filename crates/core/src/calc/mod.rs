@@ -6,4 +6,4 @@ pub mod walk;
 
 pub use eval::{Evaluator, Lookup};
 pub use quantity::{Quantity, TempKind};
-pub use walk::{MathBlock, RegionResult, calculate};
+pub use walk::{Calculation, Calculator, Cancelled, Control, MathBlock, RegionResult};

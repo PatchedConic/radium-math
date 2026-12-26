@@ -24,6 +24,8 @@ pub enum Lookup {
 pub struct Evaluator<'a> {
     /// Finds a name that the document defines. An error stops the evaluation.
     pub lookup: &'a mut dyn FnMut(&str) -> Result<Lookup, MathError>,
+    /// Called at every step. An error stops the evaluation (SEC-04).
+    pub tick: &'a dyn Fn() -> Result<(), MathError>,
 }
 
 /// Built-in constants (MTH-13). A definition in the document replaces them.
@@ -40,6 +42,7 @@ fn constant(name: &str) -> Option<Quantity> {
 
 impl Evaluator<'_> {
     pub fn value(&mut self, expr: &Expr) -> Evaluated {
+        (self.tick)()?;
         match expr {
             Expr::Number { value, exact: _ } => Quantity::number(*value),
             Expr::WithUnit { value, unit } => self.value(value)?.with_unit(unit),
@@ -289,6 +292,7 @@ mod tests {
         };
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
+            tick: &|| Ok(()),
         };
         match parse_region(&format!("{text}=").parse()?).region? {
             Region::Evaluation(expr) => evaluator.value(&expr),
@@ -300,6 +304,7 @@ mod tests {
         let mut lookup = |_: &str| Ok(Lookup::Unknown);
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
+            tick: &|| Ok(()),
         };
         match parse_region(&text.parse()?).region? {
             Region::Check {
