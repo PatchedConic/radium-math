@@ -256,18 +256,25 @@ fn extreme(function: &str, args: &[Quantity], wanted: Ordering) -> Evaluated {
         let message = format!("{function} needs at least one argument.");
         return Err(MathError::new(ErrorCode::Syntax, message));
     };
-    rest.iter().try_fold(*first, |best, arg| {
-        let mut best = if arg.compare(&best)? == wanted {
-            *arg
-        } else {
-            best
-        };
-        // Among mixed kinds the answer is an ordinary value in K, whichever wins.
-        if arg.temp != first.temp {
-            best.temp = TempKind::Ordinary;
+    // Comparing each neighbor below would miss a temperature and a difference
+    // that have a value in K between them.
+    let find = |kind| args.iter().find(|arg| arg.temp == kind);
+    if let (Some(absolute), Some(difference)) =
+        (find(TempKind::Absolute), find(TempKind::Difference))
+    {
+        absolute.compare(difference)?;
+    }
+    let mut best = *first;
+    for arg in rest {
+        if arg.compare(&best)? == wanted {
+            best = *arg;
         }
-        Ok(best)
-    })
+    }
+    // Among mixed kinds the answer is an ordinary value in K, whichever wins.
+    if rest.iter().any(|arg| arg.temp != first.temp) {
+        best.temp = TempKind::Ordinary;
+    }
+    Ok(best)
 }
 
 #[cfg(test)]
@@ -509,6 +516,8 @@ mod tests {
             ("max(20{°C},30{°C})", 303.15, "abs"),
             ("max(20{°C},280{K})", 293.15, ""),
             ("min(20{°C},280{K},30{°C})", 280.0, ""),
+            ("max(20{°C},280{K},30{°C})", 303.15, ""),
+            ("max(20{°C},30{°C},280{K})", 303.15, ""),
         ] {
             assert_temperature(text, kelvin, kind);
         }
@@ -544,6 +553,8 @@ mod tests {
             ("abs(20{°C})", "argument of abs"),
             ("kelvin(5{Δ°C})", "is a temperature difference"),
             ("max(20{°C},5{Δ°C})", "cannot be compared"),
+            ("max(20{°C},280{K},5{Δ°C})", "cannot be compared"),
+            ("min(280{K},5{Δ°C},20{°C})", "cannot be compared"),
         ] {
             assert_error(text, ErrorCode::Temperature, part);
         }
