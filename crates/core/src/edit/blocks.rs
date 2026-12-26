@@ -162,7 +162,11 @@ impl State {
         let kind = self.doc.blocks[block].kind.clone();
         let at_start = self.selection.focus == self.start_of(block);
         let new = match (&kind, &self.selection.focus.place) {
-            // A second Enter ends a list or a series of equations.
+            // A second Enter ends a list level by level.
+            (BlockKind::ListItem { depth: 1.., .. }, _) if kind.is_empty() => {
+                return self.indent(false);
+            }
+            // It also ends a series of equations.
             (BlockKind::ListItem { .. } | BlockKind::Math(_), _) if kind.is_empty() => {
                 *self.kind_mut(block) = BlockKind::default();
                 return self.place_caret(Caret::text(block, 0));

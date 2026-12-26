@@ -45,6 +45,9 @@ impl State {
     /// otherwise of the character before the caret. A link grows only when typing
     /// inside it, not at its end.
     pub(super) fn format_for_typing(&self) -> Format {
+        if let Some(format) = &self.typing {
+            return format.clone();
+        }
         let (first, _) = self.selection.blocks();
         let Some(text) = self.doc.blocks[first].kind.text() else {
             return Format::default();

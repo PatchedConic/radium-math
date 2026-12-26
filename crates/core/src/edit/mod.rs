@@ -4,16 +4,18 @@
 //! arrive as [`Action::Select`].
 
 mod blocks;
+mod format;
 mod history;
 mod text;
 
 use std::ops::Range;
 use std::sync::Arc;
 
+pub use format::{Mark, TextKind};
 pub use history::History;
 pub use text::boundaries;
 
-use crate::doc::{BlockId, BlockKind, Document, Text};
+use crate::doc::{BlockId, BlockKind, Document, Format, Text};
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathRow, Step};
 
@@ -158,6 +160,9 @@ pub enum Covered {
 pub struct State {
     pub doc: Document,
     pub selection: Selection,
+    /// The format for the next typed text, if a mark was switched with nothing
+    /// selected. Any other action forgets it.
+    typing: Option<Format>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,6 +190,15 @@ pub enum Action {
     /// Sets the selection, from a click or a move that depends on line breaks.
     Select(Selection),
     SelectAll,
+    ToggleMark(Mark),
+    /// Links the selection to an address, or removes the link.
+    SetLink(Option<String>),
+    /// Changes the kind of the selected blocks, or back to paragraphs.
+    SetTextKind(TextKind),
+    /// Moves list items one level in or out.
+    Indent {
+        deeper: bool,
+    },
     /// Puts a new block after the current one, or in place of an empty paragraph.
     InsertBlock(BlockKind),
     /// Deletes every block that the selection touches.
@@ -202,6 +216,9 @@ pub enum Action {
 /// Carries out one action. An action that does not apply changes nothing.
 pub fn apply(state: &State, action: Action) -> State {
     let mut state = state.clone();
+    if !matches!(action, Action::Type(_) | Action::ToggleMark(_)) {
+        state.typing = None;
+    }
     match action {
         Action::Type(text) => state.type_text(&text),
         Action::Enter => state.enter(),
@@ -237,6 +254,10 @@ pub fn apply(state: &State, action: Action) -> State {
                 focus: state.end_of(state.doc.blocks.len() - 1),
             };
         }
+        Action::ToggleMark(mark) => state.toggle_mark(mark),
+        Action::SetLink(address) => state.set_link(address),
+        Action::SetTextKind(kind) => state.set_text_kind(kind),
+        Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),
         Action::DeleteBlocks => state.delete_blocks(),
         Action::MoveBlocks { down } => state.move_blocks(down),
@@ -251,6 +272,7 @@ impl State {
         let mut state = State {
             doc,
             selection: Selection::caret(Caret::text(0, 0)),
+            typing: None,
         };
         state.selection = Selection::caret(state.start_of(0));
         state
@@ -390,6 +412,7 @@ impl State {
     /// Replaces the selection with typed text.
     fn type_text(&mut self, typed: &str) {
         let format = self.format_for_typing();
+        self.typing = None;
         if !self.selection.is_empty() {
             self.delete_selection();
         }

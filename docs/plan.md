@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T2
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T3
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -567,7 +567,7 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 - **Caret.** A block's position in the document, plus a place in it: a byte in text, or a path down the math tree. A selection is two carets. One that spans several blocks always covers a math block whole.
 - **Undo.** `History` keeps up to 1,000 earlier states. Typing is undone word by word, and moving the caret is not a step.
 
-- **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret.
+- **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret. A link grows only when typing inside it. Switching a mark such as bold with nothing selected applies to the text typed next.
 - **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo.
 
 ### 13.3 Layout side
@@ -902,7 +902,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Typing speed:** on the same machine, run `cargo run --release -p radium-app -- --measure` on `spike/editor`, and record the results beside those in M1-T4 (PRF-03 typing latency ≤ 50 ms). WSL may not represent a real Linux desktop.
 
 - [x] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
-- [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
+- [x] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
 - [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).

@@ -383,6 +383,167 @@ fn edt_03_typing_is_undone_word_by_word() {
     assert_eq!(lines(history.state()), ["twox "]);
 }
 
+fn formats(state: &State, block: usize) -> Vec<(String, Format)> {
+    let runs = state.doc.blocks[block].kind.text().unwrap().runs();
+    let pairs = runs
+        .iter()
+        .map(|run| (run.text.clone(), run.format.clone()));
+    pairs.collect()
+}
+
+fn with(marks: &[Mark]) -> Format {
+    let mut format = Format::default();
+    marks.iter().for_each(|mark| mark.set(&mut format, true));
+    format
+}
+
+const ALL_MARKS: [Mark; 6] = [
+    Mark::Bold,
+    Mark::Italic,
+    Mark::Underline,
+    Mark::Code,
+    Mark::Subscript,
+    Mark::Superscript,
+];
+
+#[test]
+fn txt_01_marks_switch_on_and_off_over_blocks() {
+    for mark in ALL_MARKS {
+        let start = state(&["abcd", "$x", "ef"], t(0, 2), t(2, 1));
+        assert!(!start.has_mark(mark));
+        let on = apply(&start, Action::ToggleMark(mark));
+        assert!(on.has_mark(mark));
+        assert_eq!(on.selection, start.selection);
+        let first = [("ab".into(), with(&[])), ("cd".into(), with(&[mark]))];
+        assert_eq!(formats(&on, 0), first);
+        let last = [("e".into(), with(&[mark])), ("f".into(), with(&[]))];
+        assert_eq!(formats(&on, 2), last);
+        // Partly marked text becomes marked first.
+        let more = Selection {
+            anchor: t(0, 0),
+            focus: t(0, 4),
+        };
+        let more = apply(&on, Action::Select(more));
+        assert!(!more.has_mark(mark));
+        let all = apply(&more, Action::ToggleMark(mark));
+        assert_eq!(formats(&all, 0), [("abcd".into(), with(&[mark]))]);
+        let off = apply(&all, Action::ToggleMark(mark));
+        assert_eq!(formats(&off, 0), [("abcd".into(), with(&[]))]);
+    }
+    // Text cannot be raised and lowered at once.
+    assert_eq!(
+        with(&[Mark::Subscript, Mark::Superscript]),
+        with(&[Mark::Superscript])
+    );
+}
+
+#[test]
+fn txt_01_a_mark_without_selection_is_for_the_next_text() {
+    let start = at(&["ab"], t(0, 2));
+    let bold = apply(&start, Action::ToggleMark(Mark::Bold));
+    assert!(bold.has_mark(Mark::Bold));
+    let both = apply(&bold, Action::ToggleMark(Mark::Italic));
+    let typed_text = apply(&apply(&both, typed("c")), typed("d"));
+    let expected = [
+        ("ab".into(), with(&[])),
+        ("cd".into(), with(&[Mark::Bold, Mark::Italic])),
+    ];
+    assert_eq!(formats(&typed_text, 0), expected);
+    // Moving the caret forgets it.
+    let moved = apply(&apply(&bold, LEFT), RIGHT);
+    assert!(!moved.has_mark(Mark::Bold));
+    assert!(!at(&["$x"], m(0, 0)).has_mark(Mark::Bold));
+}
+
+#[test]
+fn txt_01_links_are_set_changed_and_removed() {
+    let set = |state: &State, address: Option<&str>| {
+        apply(state, Action::SetLink(address.map(str::to_owned)))
+    };
+    let start = state(&["see here now"], t(0, 4), t(0, 8));
+    let linked = set(&start, Some("https://a"));
+    assert_eq!(formats(&linked, 0)[1].1.link.as_deref(), Some("https://a"));
+    // Part of it in bold is still one link, found from both ends and inside.
+    let part = Selection {
+        anchor: t(0, 5),
+        focus: t(0, 6),
+    };
+    let part = apply(&linked, Action::Select(part));
+    let part = apply(&part, Action::ToggleMark(Mark::Bold));
+    let caret = |byte| apply(&part, Action::Select(Selection::caret(t(0, byte))));
+    for (byte, inside) in [(3, false), (4, true), (6, true), (8, true), (9, false)] {
+        assert_eq!(caret(byte).link().is_some(), inside, "{byte}");
+    }
+    let changed = set(&caret(6), Some("mailto:b@c"));
+    assert_eq!(formats(&changed, 0).len(), 5);
+    assert_eq!(changed.link(), Some("mailto:b@c"));
+    let removed = set(&changed, None);
+    assert!(formats(&removed, 0).iter().all(|(_, f)| f.link.is_none()));
+    // With nothing to link, the address becomes the text.
+    let inserted = set(&at(&["ab"], t(0, 1)), Some("https://a"));
+    assert_eq!(lines(&inserted), ["ahttps://ab"]);
+    assert_eq!(inserted.selection.focus, t(0, 10));
+    assert_eq!(at(&["$x"], m(0, 0)).link(), None);
+}
+
+#[test]
+fn sec_09_a_link_to_anything_else_is_refused() {
+    let start = state(&["here"], t(0, 0), t(0, 4));
+    let link = Action::SetLink(Some("file:///etc/passwd".into()));
+    assert_eq!(apply(&start, link), start);
+}
+
+#[test]
+fn txt_01_blocks_change_kind_and_back() {
+    let start = || state(&["a", "$x", "- b"], t(0, 0), t(2, 1));
+    let heading = Action::SetTextKind(TextKind::Heading(1));
+    let headings = apply(&start(), heading.clone());
+    assert_eq!(lines(&headings), ["# a", "$x", "# b"]);
+    assert_eq!(headings.selection, start().selection);
+    assert_eq!(lines(&apply(&headings, heading)), ["a", "$x", "b"]);
+    let numbered = Action::SetTextKind(TextKind::List { ordered: true });
+    assert_eq!(lines(&apply(&start(), numbered)), ["1. a", "$x", "1. b"]);
+    let paragraph = Action::SetTextKind(TextKind::Paragraph);
+    assert_eq!(lines(&apply(&headings, paragraph)), ["a", "$x", "b"]);
+    // Only levels 1 to 4 exist.
+    let deep = apply(&start(), Action::SetTextKind(TextKind::Heading(9)));
+    let kind = TextKind::of(&deep.doc.blocks[0].kind);
+    assert_eq!(kind, Some(TextKind::Heading(4)));
+}
+
+#[test]
+fn txt_02_list_items_nest_one_level_at_a_time() {
+    let depths = |state: &State| -> Vec<u8> {
+        let blocks = state.doc.blocks.iter();
+        blocks
+            .map(|block| match block.kind {
+                BlockKind::ListItem { depth, .. } => depth,
+                _ => 99,
+            })
+            .collect()
+    };
+    let deeper = Action::Indent { deeper: true };
+    let out = Action::Indent { deeper: false };
+    let list = ["- a", "- b", "- c", "text"];
+    // The first item of a list has nothing to go under.
+    let mut state = state(&list, t(0, 0), t(3, 0));
+    state = apply(&state, deeper.clone());
+    assert_eq!(depths(&state), [0, 1, 1, 99]);
+    state = apply(&state, Action::Select(Selection::caret(t(2, 1))));
+    state = apply(&apply(&state, deeper.clone()), deeper);
+    assert_eq!(depths(&state), [0, 1, 2, 99]);
+    // Another kind of list keeps the depth.
+    let numbered = Action::SetTextKind(TextKind::List { ordered: true });
+    assert_eq!(depths(&apply(&state, numbered)), [0, 1, 2, 99]);
+    // Enter on an empty item goes out level by level.
+    state = apply(&state, BACKSPACE);
+    for expected in [1, 0, 99] {
+        state = apply(&state, Action::Enter);
+        assert_eq!(depths(&state)[2], expected);
+    }
+    assert_eq!(depths(&apply(&state, out)), [0, 1, 99, 99]);
+}
+
 fn any_caret() -> impl Strategy<Value = Caret> {
     let step = (
         0..4usize,
@@ -429,6 +590,13 @@ pub(super) fn any_action() -> impl Strategy<Value = Action> {
         1 => Just(Action::DeleteBlocks),
         1 => any::<bool>().prop_map(|down| Action::MoveBlocks { down }),
         1 => (0..9usize).prop_map(|to| Action::MoveBlocksTo { to }),
+        1 => prop::sample::select(ALL_MARKS.to_vec()).prop_map(Action::ToggleMark),
+        1 => prop::sample::select(vec![None, Some("https://a".to_owned())])
+            .prop_map(Action::SetLink),
+        1 => prop::sample::select(vec![
+            TextKind::Paragraph, TextKind::Heading(2), TextKind::List { ordered: true },
+        ]).prop_map(Action::SetTextKind),
+        1 => any::<bool>().prop_map(|deeper| Action::Indent { deeper }),
     ]
 }
 
