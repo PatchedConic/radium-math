@@ -42,7 +42,7 @@ Local setup:
 - `cargo install cargo-deny --version 0.22.3 --locked`
 - `cargo install cargo-audit --version 0.23.0 --locked`
 - Running the app under X11 on Ubuntu needs `sudo apt install libxkbcommon-x11-0`. The user runs any `sudo` command; never run it yourself.
-- In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see M1-T5 in the plan).
+- In WSL (Windows Subsystem for Linux), run the app under X11: `env -u WAYLAND_DISPLAY cargo run -p radium-app`. WSL's Wayland display dropped the connection in most test runs (see the start of M3 in the plan).
 
 ## Layers (Section 11, MNT-02)
 

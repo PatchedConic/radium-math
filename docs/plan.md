@@ -1,12 +1,12 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T5 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M1 tasks done, milestone review pending · Next: M1 review in a fresh session, then M2-T1 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
 The app is written in Rust as three separate parts: the calculation and document logic, page layout using the Typst typesetting library, and a native window using the egui interface library. Documents are treated as data and never as code, so opening someone else's file is safe.
 
-The main risk is the editor. We found no Rust library that combines formatted text with 2D math entry, so we have to write one. A throwaway prototype (M1) tests that approach before anything depends on it, with a simpler block editor as the fallback. Work then moves through calculation (M2), the real editor and file saving (M3), full engineering features (M4), report layout and PDF export (M5), and release (M6). The app is first usable at the end of M3.
+The main risk is the editor. We found no Rust library that combines formatted text with 2D math entry, so we have to write one. A throwaway prototype (M1) showed that the approach works, with some gaps still to test, and a simpler block editor remains the fallback. Work then moves through calculation (M2), the real editor and file saving (M3), full engineering features (M4), report layout and PDF export (M5), and release (M6). The app is first usable at the end of M3.
 
 **Contents**
 
@@ -102,10 +102,10 @@ These decisions are fixed for v1. Changing one means updating this table and add
 
 | ID | Decision | Choice | Rationale | Revisit if |
 | --- | --- | --- | --- | --- |
-| D1 | App shell | Native window with egui; no webview | One toolchain, and nothing in the app can run JavaScript | M1 finds a blocking egui defect on Windows or Linux |
+| D1 | App shell | Native window with egui; no webview | One toolchain, and nothing in the app can run JavaScript | The Fedora Wayland test due before M3 (Section 21) finds a blocking defect, or one appears later on Windows or Linux |
 | D2 | Language | Rust throughout | Typst is available as a Rust library; no equivalent was found in Go | — |
-| D3 | Document editor | Our own WYSIWYG (what you see is what you get) editor, drawn from Typst layout | No suitable native library was found. This is the main project risk (Section 13) | M1 fails; fall back to the block editor |
-| D4 | Math input | Our own 2D math editor, saved as one line of plain text | Natural on screen, readable in the file | M1 fails its math-entry criterion |
+| D3 | Document editor | Our own WYSIWYG (what you see is what you get) editor, drawn from Typst layout | No suitable native library was found. This is the main project risk (Section 13). M1 confirmed the approach on 2026-12-25 | A Typst upgrade stops carrying our span numbers, or typing in ordinary paragraphs exceeds 50 ms; fall back to the block editor |
+| D4 | Math input | Our own 2D math editor, saved as one line of plain text | Natural on screen, readable in the file. The user judged entry natural in M1-T3 | Entry stops feeling natural once M3-T4 adds the full set of templates |
 | D5 | Calculation | Our own numeric evaluator; no symbolic math in v1 | No mature, MIT-compatible algebra library was found | A mature MIT-compatible library appears |
 | D6 | Units | Our own units layer | Units are the core engineering function | — |
 | D7 | Evaluation order | Strictly top to bottom | Reads like a report; simple to reason about | — |
@@ -525,7 +525,7 @@ Typst draws the page, and core decides what every key does.
 
 ### 13.1 The main risk
 
-No existing native Rust editor with in-place formatting and 2D math was found, so this one has to be written, and the approach is unproven until M1 passes.
+No existing native Rust editor with in-place formatting and 2D math was found, so this one has to be written. M1 showed that the approach works, with the gaps listed below.
 
 **The hook.** Every glyph Typst draws carries a span (a number identifying its source) and a character offset. If each text run and math node gets its own span, every glyph can be traced back to a position in the document.
 
@@ -541,7 +541,13 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 - **Math has no offsets.** Typst resets the offset to 0 in math, so every character needs its own span.
 - **Neighboring carets can share a place.** The end of a unit and the position after it would coincide, so a unit has a 1.5 pt gap on each side. Where caret heights overlap, as in a power beside its base, a click goes to the caret whose middle is nearest.
 
-**The fallback.** If M1 fails, use a **block editor**: the page still looks typeset, but clicking a block opens it as text with a live preview. It needs no glyph-to-position map, and everything outside the editor stays the same.
+**Decision, 2026-12-25 (M1-T5): go.** Build the WYSIWYG editor on Typst layout.
+
+- **Rationale:** carets, line breaks and math entry passed, and so did typing speed in ordinary paragraphs and math.
+- **Gaps accepted by the user:** typing speed in a three-page paragraph on Windows, Wayland outside WSL, macOS on a real machine, and real input methods. Section 21 gives the details under M1-T5.
+- **Revisit if** the Wayland test due before M3 fails, or typing in a long paragraph feels slow.
+
+**The fallback.** If the approach fails later, use a **block editor**: the page still looks typeset, but clicking a block opens it as text with a live preview. It needs no glyph-to-position map, and everything outside the editor stays the same.
 
 ### 13.2 Core side
 
@@ -673,7 +679,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Purpose | Crate | License | Used in |
 | --- | --- | --- | --- |
 | Typesetting, images, PDF | typst 0.15.1 family: typst, typst-library, typst-layout, typst-syntax, typst-render, typst-pdf (pinned exactly) | Apache-2.0 | layout |
-| Bundled fonts for the spike | typst-assets 0.15.1 with its `fonts` feature (pinned exactly), and Noto Sans JP as a file for testing Asian text; final fonts are chosen in M1-T5 | Apache-2.0; fonts under their own licenses | layout |
+| Bundled fonts for the spike only | typst-assets 0.15.1 with its `fonts` feature (pinned exactly), and Noto Sans JP as a file for testing Asian text. M3 bundles the font files listed under "Fonts" below instead | Apache-2.0; fonts under their own licenses | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image clipboard | arboard | MIT or Apache-2.0 | app |
@@ -687,9 +693,15 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Property tests (dev) | proptest | MIT or Apache-2.0 | core, layout |
 
 - **Versions** are the latest on crates.io on 2026-12-24 where shown. egui 0.38.1 needs Rust 1.95 or later; `rust-toolchain.toml` pins 1.101.0.
-- **egui drawing:** `wgpu`, egui's default, which uses DirectX 12, Metal or Vulkan. Revisit if M1 finds graphics defects or slow startup; the alternative is `glow` (OpenGL).
+- **egui drawing:** `wgpu`, egui's default, which uses DirectX 12, Metal or Vulkan. Revisit if graphics defects or slow startup appear; the alternative is `glow` (OpenGL).
 - **Tools:** rustfmt, clippy, cargo-deny, cargo-audit, cargo-llvm-cov (coverage), cargo-fuzz.
-- **Fonts** must have licenses that allow redistribution. They are chosen in M1.
+- **Fonts** (chosen in M1-T5) are bundled as files, each with its license text. Licenses must allow redistribution, and GPL fonts are excluded (D14, MIT-compatible only).
+  - **Text:** New Computer Modern 10, in Book, Book Italic, Bold and Bold Italic. Book is slightly heavier than Regular. GUST Font License.
+  - **Math:** New Computer Modern Math, Book weight. GUST Font License.
+  - **Code:** DejaVu Sans Mono. Bitstream Vera license.
+  - **Rationale:** in a rendered comparison, the user preferred New Computer Modern to Libertinus Serif and STIX Two. Its text and math match.
+  - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so M3 must not enable the feature.
+  - **No Asian font:** Noto Sans JP was only for testing. Revisit if a user needs Asian text.
 - **Not covered yet:** finding the app's data folder (M3-T9), reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
 
 **Test layers.** Test names start with the requirement they verify, for example `unt_10_mixed_lengths_multiply`.
@@ -769,11 +781,22 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
     WSL figures are the worse of two runs.
   - **Also on Windows:** the first layout of all 53 pages took 144 ms, and memory was about 200 MB.
   - **Pass criterion 3 (line breaks agree) is met** for all 230 paragraphs, checked by a test.
-  - **Pass criterion 2 (keystroke ≤ 50 ms)** is met for normal paragraphs and math. The very long paragraph failed on Windows before the strip fix, and has not been measured there since. M1-T5 does that.
-- [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
-  - **Moved from M1-T4:** repeat the measurements on Windows at 250% scaling, to see whether the strip fix brings the very long paragraph within pass criterion 2 (keystroke ≤ 50 ms). With the wait for the screen added, it is safely within if 95% of its keystrokes take 17 ms or less. If it falls short, decide whether a three-page paragraph should count.
-  - **Known issue to check on Fedora (Wayland):** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
-  - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and treat it as a blocking defect under pass criterion 5.
+  - **Pass criterion 2 (keystroke ≤ 50 ms)** is met for normal paragraphs and math. The very long paragraph failed on Windows before the strip fix, and has not been measured there since. M1-T5 records how this was settled.
+- [x] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
+  - **Decision, 2026-12-25: go,** with the gaps below accepted by the user. Fonts are in Section 18.
+
+    | Criterion | Verdict | Basis |
+    | --- | --- | --- |
+    | 1 Caret and clicks | Met | Tests in M1-T1 to M1-T3 |
+    | 2 Keystroke ≤ 50 ms | Accepted | Measured on Windows for normal paragraphs and math. Assumed for the very long paragraph |
+    | 3 Line breaks agree | Met | Test over 230 paragraphs (M1-T4) |
+    | 4 Math entry feels natural | Met | Judged by the user (M1-T3) |
+    | 5 No blocking defect | Accepted | None recorded on Windows, or on Linux under X11 in WSL. Wayland is unverified |
+
+  - **Very long paragraph:** the user chose not to repeat the Windows measurement after the strip fix. Scaling the old Windows figure by the improvement seen in WSL suggests 53 to 69 ms with the wait for the screen, slightly over the limit. This is an estimate, not a measurement. Revisit if typing in a long paragraph feels slow.
+  - **Wayland:** no Linux machine was available. The test moved to the start of M3, because M2 has no window.
+  - **macOS:** no run on a real machine is recorded. CI compiles and tests the code there.
+  - **Input methods:** real ones are untested (M1-T2).
 
 **Pass criteria.** All five must hold.
 
@@ -799,11 +822,16 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
 
 ### M3 Editor and files
 
-Written for the WYSIWYG editor. If M1 chooses the fallback, revise T2 to T6 first.
+Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
+
+**Before M3-T1: test Wayland on Fedora** (moved from M1-T5; PLT-01 supported platforms).
+
+- **Known issue:** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
+- **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and revisit D1 (egui) before any editor work.
 
 - [ ] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
-- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`), from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained).
+- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained).
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
@@ -852,3 +880,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 
 - 2026-12-24: Restarted in native Rust. Dropped multi-user editing, mobile, symbolic math, vectors and matrices, and HTML export from v1. Merged the requirements, architecture and plan into this file. The TypeScript version and its documents are at tag `archive/typescript`; task IDs in commits before that tag refer to the old plan.
 - 2026-12-24: Reorganized this file into requirements, architecture and milestones, and added a roadmap. Decisions D1 to D14 and all task IDs are unchanged. Corrected SEC-03 enforcement, the SVG control, the span risk, dimension overflow and the performance test method. Linked SEC-01, SEC-07 and REL-02 to M3-T3. Added Q11 to Q15.
+- 2026-12-25: M1 chose the WYSIWYG editor (D3), with gaps accepted by the user and listed under M1-T5. Updated the "revisit if" conditions of D1, D3 and D4; their choices are unchanged. Chose New Computer Modern in Book weight for text and math. Moved the Fedora Wayland test to the start of M3.
