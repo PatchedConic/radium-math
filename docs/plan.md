@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T8 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T9 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -669,7 +669,7 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 - **Rationale:** converting to kelvin silently is right for p = ρRT but wrong for a thermal strain α·ΔT (expansion coefficient α, temperature change ΔT), where a ΔT typed as 20 °C would become 293.15 K with no error. That breaks G2 (never a silent wrong answer).
 - **Revisit if** these errors stop correct formulas often in M4.
 
-**Default display** (UNT-04, default unit system). Each unit system has a table of preferred display units by dimension. Some dimensions are shared by different quantities: torque and energy are both force × length, and Hz, rad/s and rpm are all 1/time.
+**Default display** (UNT-04, default unit system). Each unit system has a table of preferred display units by dimension. A dimension that is not in the table is shown in base units: kg, m, s or lbm, ft, s. The default number format is 4 significant figures, fixed from 0.001 up to a million and engineering notation beyond. Some dimensions are shared by different quantities: torque and energy are both force × length, and Hz, rad/s and rpm are all 1/time.
 
 - **Decision, 2026-12-25 (was Q11):** the defaults are neutral, N·m or lbf·in and 1/s. J and Hz appear only when the author picks them.
 - **Rationale:** it is small and predictable. The alternative is to track angle as a separate tag.
@@ -859,7 +859,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [x] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
 - [x] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
-- [ ] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
+- [x] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).
 - [ ] M2-T9 Golden test runner and the first 10 hand-checked problems from your past work, chosen to need nothing from M4 (ACC-02 verification suite; MNT-07 golden files). Include a thermal expansion and a torque, to exercise the rules for °C and for shared dimensions (Section 15).
 
 ### M3 Editor and files

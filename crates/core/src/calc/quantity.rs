@@ -5,6 +5,7 @@
 
 use std::cmp::Ordering;
 
+use super::show::{UnitSystem, default_unit};
 use crate::error::{ErrorCode, MathError};
 use crate::units::{Dimension, Exponent, UnitExpr};
 
@@ -39,7 +40,8 @@ fn describe(dim: &Dimension) -> String {
     if dim.is_none() {
         "a plain number".to_owned()
     } else {
-        format!("a quantity in {dim}")
+        let unit = default_unit(dim, TempKind::Ordinary, UnitSystem::Si);
+        format!("a quantity in {unit}")
     }
 }
 
