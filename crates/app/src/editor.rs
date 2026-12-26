@@ -16,7 +16,7 @@ use radium_core::edit::{Action, Caret, Run, Selection, State, apply, with_preedi
 use radium_layout::{Direction, ParagraphLayout, Point, PositionMap, layout_paragraph};
 
 /// Screen units per Typst point, so that 11 pt text is easy to read.
-const ZOOM: f32 = 1.6;
+pub const ZOOM: f32 = 1.6;
 const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(20, 60, 110, 90);
 
 /// Unfinished text from the input method.
@@ -30,7 +30,7 @@ struct Preedit {
 #[derive(Clone, PartialEq)]
 struct LayoutKey {
     runs: Vec<Run>,
-    width: f32,
+    width: f64,
     pixels_per_point: f32,
 }
 
@@ -41,19 +41,25 @@ struct Cached {
     texture: Option<TextureHandle>,
 }
 
-struct Editor {
+pub struct Editor {
     state: State,
     preedit: Option<Preedit>,
     /// The column that Up and Down aim for, kept while crossing short lines.
     goal_x: Option<f64>,
     width: f32,
+    /// Set where the width must not follow the window. In Typst points.
+    fixed_width: Option<f64>,
     pixels_per_point: f32,
+    /// Set when the caret has moved and should be scrolled into view.
+    reveal: bool,
     cached: Option<Cached>,
 }
 
 impl Editor {
-    fn new(runs: Vec<Run>) -> Self {
+    pub fn new(runs: Vec<Run>) -> Self {
         Self {
+            fixed_width: None,
+            reveal: false,
             state: State::new(runs),
             preedit: None,
             goal_x: None,
@@ -61,6 +67,27 @@ impl Editor {
             pixels_per_point: 1.0,
             cached: None,
         }
+    }
+
+    /// An editor whose lines are `width` Typst points long, borders included.
+    pub fn with_width(runs: Vec<Run>, width: f64) -> Self {
+        Self {
+            fixed_width: Some(width),
+            ..Self::new(runs)
+        }
+    }
+
+    pub fn runs(&self) -> &[Run] {
+        &self.state.runs
+    }
+
+    pub fn place_caret(&mut self, byte: usize) {
+        self.go_to(Caret::at(byte), false);
+    }
+
+    /// Frees the layout and its image. They are made again when next shown.
+    pub fn forget_layout(&mut self) {
+        self.cached = None;
     }
 
     /// What to draw: the state with any preedit in place, the bytes the preedit
@@ -83,9 +110,11 @@ impl Editor {
 
     /// The layout of what is displayed now, made again only if it has changed.
     fn layout(&mut self) -> Result<&mut Cached, String> {
+        let width = f64::from(self.width / ZOOM);
+        let width = self.fixed_width.unwrap_or(width);
         let key = LayoutKey {
             runs: self.displayed().0.runs,
-            width: self.width,
+            width,
             pixels_per_point: self.pixels_per_point,
         };
         let cached = match self.cached.take() {
@@ -93,7 +122,7 @@ impl Editor {
             Some(_) | None => Cached {
                 layout: layout_paragraph(
                     &key.runs,
-                    f64::from(key.width / ZOOM),
+                    key.width,
                     f64::from(ZOOM * key.pixels_per_point),
                 )?,
                 key,
@@ -110,6 +139,7 @@ impl Editor {
     fn act(&mut self, action: Action) {
         self.state = apply(&self.state, action);
         self.goal_x = None;
+        self.reveal = true;
     }
 
     /// Moves the caret. With `extend`, the selection grows to it instead.
@@ -203,7 +233,7 @@ impl Editor {
         Ok(())
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, id: Id) -> Result<(), String> {
+    pub fn show(&mut self, ui: &mut egui::Ui, id: Id) -> Result<(), String> {
         self.width = ui.available_width().max(80.0);
         self.pixels_per_point = ui.ctx().pixels_per_point();
 
@@ -263,7 +293,12 @@ impl Editor {
 
     fn draw(&mut self, ui: &egui::Ui, id: Id, area: Rect) -> Result<(), String> {
         let (shown, preedit, caret) = self.displayed();
+        let reveal = std::mem::take(&mut self.reveal);
         let cached = self.layout()?;
+        let limit = ui.input(|input| input.max_texture_side);
+        if cached.layout.image.height.max(cached.layout.image.width) > limit {
+            return Err("this block is too large to draw".into());
+        }
         let texture = cached.texture.get_or_insert_with(|| {
             let image = &cached.layout.image;
             let size = [image.width, image.height];
@@ -301,6 +336,9 @@ impl Editor {
             let height = (rect.bottom - rect.top) as f32 * ZOOM;
             let bar = Rect::from_min_size(on_screen(rect.x, rect.top), vec2(1.5, height));
             painter.rect_filled(bar, 0.0, Color32::BLUE);
+            if reveal {
+                ui.scroll_to_rect(bar, None);
+            }
             // Turns the input method on, and puts its suggestions by the caret.
             ui.output_mut(|output| {
                 output.ime = Some(IMEOutput {

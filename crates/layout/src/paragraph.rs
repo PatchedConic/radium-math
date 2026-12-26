@@ -18,19 +18,28 @@ use crate::page::{part_index, span, typeset};
 const MAX_PIECE_BYTES: usize = 60_000;
 
 /// The start of each piece, as a byte offset into the whole paragraph text.
-/// Piece `i` has the span `span(i)`.
-pub(crate) struct Pieces(Vec<usize>);
+/// Piece `i` has the span `span(first + i)`.
+pub(crate) struct Pieces {
+    first: usize,
+    starts: Vec<usize>,
+}
 
 impl Pieces {
+    /// The span numbers it uses: `first..end`.
+    pub(crate) fn end(&self) -> usize {
+        self.first + self.starts.len()
+    }
+
     /// The paragraph byte offset that a glyph came from. `None` for glyphs that
     /// are not document text.
     pub(crate) fn byte(&self, (span, offset): (Span, u16)) -> Option<usize> {
-        let index = part_index(span)?;
-        Some(self.0.get(index)? + usize::from(offset))
+        let index = part_index(span)?.checked_sub(self.first)?;
+        Some(self.starts.get(index)? + usize::from(offset))
     }
 }
 
-fn content(runs: &[Run]) -> (Content, Pieces) {
+/// Builds one paragraph. `first` is the first span number it may use.
+pub(crate) fn content(runs: &[Run], first: usize) -> (Content, Pieces) {
     let mut starts = Vec::new();
     let mut parts = Vec::new();
     let mut byte = 0;
@@ -38,7 +47,7 @@ fn content(runs: &[Run]) -> (Content, Pieces) {
         let mut rest = run.text.as_str();
         while !rest.is_empty() {
             let (piece, tail) = rest.split_at(rest.floor_char_boundary(MAX_PIECE_BYTES));
-            let text = TextElem::packed(piece).spanned(span(starts.len()));
+            let text = TextElem::packed(piece).spanned(span(first + starts.len()));
             parts.push(if run.bold { text.strong() } else { text });
             starts.push(byte);
             byte += piece.len();
@@ -51,14 +60,15 @@ fn content(runs: &[Run]) -> (Content, Pieces) {
         // document text. (A zero-width space gets no glyph, and so no line.)
         parts.push(TextElem::packed("\u{A0}"));
     }
-    (Content::sequence(parts), Pieces(starts))
+    let body = ParElem::new(Content::sequence(parts)).pack();
+    (body, Pieces { first, starts })
 }
 
 /// Lays out `runs` on one page as tall as the text. `width` is in Typst points
 /// and includes the margins.
 pub(crate) fn layout(runs: &[Run], width: f64) -> Result<(Page, Pieces), String> {
-    let (body, pieces) = content(runs);
-    let page = typeset(ParElem::new(body).pack(), Some(width))?;
+    let (body, pieces) = content(runs, 0);
+    let page = typeset(body, Some(width))?;
     Ok((page, pieces))
 }
 

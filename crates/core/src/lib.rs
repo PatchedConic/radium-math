@@ -5,3 +5,4 @@
 
 pub mod edit;
 pub mod math;
+pub mod sample;

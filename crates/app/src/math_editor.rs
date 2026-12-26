@@ -7,7 +7,7 @@ use eframe::egui::{
 use radium_core::math::{MathAction, MathCaret, MathRow, MathState, apply};
 use radium_layout::{Direction, MathLayout, Point, layout_math};
 
-/// Screen units per Typst point. Larger than for text, to show the caret well.
+/// Screen units per Typst point in the demo. Larger than for text, to show the caret well.
 const ZOOM: f32 = 2.5;
 
 struct Cached {
@@ -18,19 +18,36 @@ struct Cached {
     texture: Option<TextureHandle>,
 }
 
-struct MathEditor {
+pub struct MathEditor {
     state: MathState,
+    zoom: f32,
+    /// Set when the caret has moved and should be scrolled into view.
+    reveal: bool,
     pixels_per_point: f32,
     cached: Option<Cached>,
 }
 
 impl MathEditor {
-    fn new() -> Self {
+    pub fn new(row: MathRow, zoom: f32) -> Self {
         Self {
-            state: MathState::default(),
+            state: MathState {
+                row,
+                caret: MathCaret::default(),
+            },
+            zoom,
+            reveal: false,
             pixels_per_point: 1.0,
             cached: None,
         }
+    }
+
+    pub fn row(&self) -> &MathRow {
+        &self.state.row
+    }
+
+    /// Frees the layout and its image. They are made again when next shown.
+    pub fn forget_layout(&mut self) {
+        self.cached = None;
     }
 
     /// The layout of the expression, made again only if it has changed.
@@ -43,7 +60,10 @@ impl MathEditor {
             Some(_) | None => Cached {
                 row: self.state.row.clone(),
                 pixels_per_point: self.pixels_per_point,
-                layout: layout_math(&self.state.row, f64::from(ZOOM * self.pixels_per_point))?,
+                layout: layout_math(
+                    &self.state.row,
+                    f64::from(self.zoom * self.pixels_per_point),
+                )?,
                 texture: None,
             },
         };
@@ -52,6 +72,7 @@ impl MathEditor {
 
     fn act(&mut self, action: MathAction) {
         self.state = apply(&self.state, action);
+        self.reveal = true;
     }
 
     fn on_event(&mut self, event: &Event) -> Result<(), String> {
@@ -99,7 +120,7 @@ impl MathEditor {
         Ok(())
     }
 
-    fn show(&mut self, ui: &mut egui::Ui, id: Id) -> Result<(), String> {
+    pub fn show(&mut self, ui: &mut egui::Ui, id: Id) -> Result<(), String> {
         self.pixels_per_point = ui.ctx().pixels_per_point();
         if ui.memory(|memory| memory.has_focus(id)) {
             // Otherwise egui would use the arrow keys to move the focus.
@@ -136,8 +157,8 @@ impl MathEditor {
         };
         response.request_focus();
         let point = Point {
-            x: f64::from((position.x - area.min.x) / ZOOM),
-            y: f64::from((position.y - area.min.y) / ZOOM),
+            x: f64::from((position.x - area.min.x) / self.zoom),
+            y: f64::from((position.y - area.min.y) / self.zoom),
         };
         let target = self.layout()?.layout.positions.hit(point);
         self.act(MathAction::SetCaret(target));
@@ -146,7 +167,13 @@ impl MathEditor {
 
     fn draw(&mut self, ui: &egui::Ui, id: Id, area: Rect) -> Result<(), String> {
         let caret = self.state.caret.clone();
+        let reveal = std::mem::take(&mut self.reveal);
+        let zoom = self.zoom;
         let cached = self.layout()?;
+        let limit = ui.input(|input| input.max_texture_side);
+        if cached.layout.image.height.max(cached.layout.image.width) > limit {
+            return Err("this block is too large to draw".into());
+        }
         let texture = cached.texture.get_or_insert_with(|| {
             let image = &cached.layout.image;
             let size = [image.width, image.height];
@@ -159,10 +186,13 @@ impl MathEditor {
 
         let rect = cached.layout.positions.caret_rect(&caret);
         if let Some(rect) = rect.filter(|_| ui.memory(|memory| memory.has_focus(id))) {
-            let top_left = area.min + vec2(rect.x as f32, rect.top as f32) * ZOOM;
-            let height = (rect.bottom - rect.top) as f32 * ZOOM;
+            let top_left = area.min + vec2(rect.x as f32, rect.top as f32) * zoom;
+            let height = (rect.bottom - rect.top) as f32 * zoom;
             let bar = Rect::from_min_size(top_left, vec2(1.5, height));
             ui.painter().rect_filled(bar, 0.0, Color32::BLUE);
+            if reveal {
+                ui.scroll_to_rect(bar, None);
+            }
         }
         Ok(())
     }
@@ -177,7 +207,7 @@ pub struct MathDemo {
 impl MathDemo {
     pub fn new() -> Self {
         Self {
-            editor: MathEditor::new(),
+            editor: MathEditor::new(MathRow::default(), ZOOM),
             needs_focus: true,
         }
     }
@@ -217,7 +247,7 @@ mod tests {
         fn new() -> Self {
             let mut harness = Self {
                 context: Context::default(),
-                editor: MathEditor::new(),
+                editor: MathEditor::new(MathRow::default(), ZOOM),
             };
             harness
                 .context

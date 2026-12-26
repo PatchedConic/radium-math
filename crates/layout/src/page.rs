@@ -59,6 +59,13 @@ pub(crate) fn typeset(body: Content, width: Option<f64>) -> Result<Page, String>
             }),
         );
 
+    let pages = run(&body)?;
+    let page = pages.into_iter().next();
+    page.ok_or_else(|| "layout made no page".into())
+}
+
+/// Lays out `body` on as many pages as it needs.
+pub(crate) fn run(body: &Content) -> Result<Vec<Page>, String> {
     let world: &dyn World = &*WORLD;
     let introspector: &dyn Introspector = &EmptyIntrospector;
     let traced = Traced::default();
@@ -72,11 +79,10 @@ pub(crate) fn typeset(body: Content, width: Option<f64>) -> Result<Page, String>
         route: Route::default(),
     };
     let styles = StyleChain::new(&WORLD.library().styles);
-    let document = layout_document(&mut engine, &body, styles)
+    let document = layout_document(&mut engine, body, styles)
         .map_err(|errors| format!("layout failed: {errors:?}"))?;
     // Typst caches every layout. Drop entries unused in the last 10 layouts.
     typst::comemo::evict(10);
 
-    let page = document.pages().first().ok_or("layout made no page")?;
-    Ok(page.clone())
+    Ok(document.pages().to_vec())
 }

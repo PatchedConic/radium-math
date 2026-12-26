@@ -4,11 +4,13 @@
 
 mod math;
 mod page;
+mod paged;
 mod paragraph;
 mod positions;
 mod world;
 
 pub use math::MathPositions;
+pub use paged::{Paged, TEXT_WIDTH, canvas_breaks, paginate};
 pub use positions::{Area, CaretRect, Direction, Point, PositionMap};
 use radium_core::edit::Run;
 use radium_core::math::MathRow;

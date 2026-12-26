@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T4 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T4 (Section 21), which waits for a run on Windows
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -755,6 +755,20 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
 - [x] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
   - **Result:** pass criterion 4 (entry feels natural) is met, judged by the user on 2026-12-25.
 - [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
+  - **To measure:** start a release build with `--measure`, or click "Run measurements" in the "50 pages" tab. Real input is ignored during the run.
+  - **WSL, 2026-12-25, two runs.** Times are per frame and leave out the wait for the screen, estimated at 17 to 33 ms at 60 Hz.
+
+    | Measurement | Median | 95% within | Slowest |
+    | --- | --- | --- | --- |
+    | Typing, normal paragraph (600 characters) | 11–14 ms | 23–27 ms | 30 ms |
+    | Typing, math block | 9–16 ms | 28–36 ms | 46 ms |
+    | Typing, very long paragraph (12,000 characters, about 3 pages) | 30 ms | 48 ms | 63 ms |
+    | Scrolling | 9–10 ms | 15 ms | 95 ms |
+    | Page layout after an edit, on its own thread | 38–43 ms | 112 ms | 142 ms |
+
+  - **Also:** the first layout of all 53 pages took about 180 ms, and memory was about 540 MB after a run.
+  - **Pass criterion 3 (line breaks agree) is met** for all 230 paragraphs, checked by a test.
+  - **Pass criterion 2 (keystroke ≤ 50 ms) is open.** The very long paragraph is the risk. A run on Windows decides it.
 - [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
   - **Known issue to check on Fedora (Wayland):** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
   - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and treat it as a blocking defect under pass criterion 5.

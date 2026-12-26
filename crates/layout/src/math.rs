@@ -415,6 +415,15 @@ impl MathPositions {
     }
 }
 
+/// Builds one expression for a longer document. `first` is the first span number
+/// it may use. Also returns the first one left over.
+pub(crate) fn content(row: &MathRow, first: usize) -> (Content, usize) {
+    let mut builder = Builder { spans: first };
+    let (body, _) = builder.row(row);
+    let equation = EquationElem::new(body).with_block(true);
+    (equation.pack(), builder.spans)
+}
+
 pub(crate) fn layout(row: &MathRow) -> Result<(Page, MathPositions), String> {
     let mut builder = Builder::default();
     let (content, drawn) = builder.row(row);
