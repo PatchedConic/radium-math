@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T3 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T4 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -467,13 +467,10 @@ enum BlockKind {
 
 struct Text { spans: Vec<Inline> }       // formatted runs, inline math, value references
 
-enum MathRegion {
-    Definition { name: Name, params: Vec<Name>, expr: MathRow, display: Display },
-    Evaluation { expr: MathRow, display: Display },
-    Check { expr: MathRow },
-}
+struct MathRegion { row: MathRow, display: Display }
 ```
 
+- **A math region is one row.** Its text decides its kind: `A:=…` defines, `…=` evaluates, and a comparison such as `MS≥0` checks. The parser reports the kind, so it cannot disagree with the text.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
@@ -490,11 +487,29 @@ enum MathNode {
     Script { sup: Option<MathRow>, sub: Option<MathRow> },
     Paren(MathRow),
     Unit(MathRow),                                         // the unit slot
-    Big { op: BigOp, var: Name, from: MathRow, to: MathRow, body: MathRow },
+    Big { op: BigOp, var: MathRow, from: MathRow, to: MathRow, body: MathRow },
 }
 ```
 
-An unfinished expression, such as an empty denominator, is a valid tree. It shows an incomplete error until it is filled in.
+An unfinished expression, such as an empty denominator, is a valid tree. It shows an incomplete error until it is filled in. Limits (SEC-05, size and nesting) are 10,000 nodes and 64 levels.
+
+**Math text.** A tree is saved as one line, and reading it gives the same tree back.
+
+| On screen | Text |
+| --- | --- |
+| Fraction, power, subscript | `(a+b)/(2*c)`, `x^2`, `σ_max` |
+| Unit slot | `12{kN}`, `5{W/(m^2*K)}` |
+| Roots | `√(x)`, `√[3](x)` |
+| Sum, integral | `∑(i;1;10;i^2)`, `∫(x;0{m};L;w*x)` |
+
+- **Grouping:** parentheses beside `/`, `^` or `_` only group, and are not on screen. A numerator with a power is grouped too: `(x^2)/c`.
+- **Greek letters** are saved as themselves, not by name, so that a tree with an unfinished name is read back unchanged.
+
+**Refused readings.** The parser refuses text whose meaning would not be clear on screen, and says what to type instead:
+
+- multiplication without `*`, such as `2x` or `2(a+b)`;
+- a power directly after a unit slot, because (2 in)² without its parentheses looks the same as 2 in²;
+- a power directly after a fraction.
 
 **Quantities.** A quantity is a magnitude in SI units plus a dimension: seven exponents, one per SI base dimension. The exponents are fractions so that √(m²) works.
 
@@ -831,7 +846,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 
 - [x] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
 - [x] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
-- [ ] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
+- [x] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
 - [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
 - [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [ ] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).

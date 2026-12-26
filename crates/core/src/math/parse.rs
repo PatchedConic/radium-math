@@ -1,0 +1,779 @@
+//! Turns an editing tree into an expression.
+//!
+//! Every reading that could surprise the author is an error with advice:
+//! multiplication must be typed, and a power may not follow a unit slot or a
+//! fraction without parentheses, because its reach would not show on screen.
+
+use num_rational::Ratio;
+
+use super::expr::{Comparison, Expr, Name, Region, Term};
+use super::tree::{MathNode, MathRow, is_word_char};
+use crate::error::{ErrorCode, MathError};
+use crate::units::expr::UnitTerm;
+use crate::units::{Exponent, UnitExpr, rational, registry};
+
+/// The result of parsing one region.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParsedRegion {
+    /// The name being defined, known even when the rest has an error. Regions
+    /// that use the name must then be blocked, not given an older value.
+    pub defines: Option<Name>,
+    pub region: Result<Region, MathError>,
+}
+
+type Parsed<T> = Result<T, MathError>;
+
+fn syntax<T>(message: impl Into<String>) -> Parsed<T> {
+    Err(MathError::new(ErrorCode::Syntax, message))
+}
+
+fn incomplete<T>(message: &str) -> Parsed<T> {
+    Err(MathError::new(ErrorCode::Incomplete, message))
+}
+
+pub fn parse_region(row: &MathRow) -> ParsedRegion {
+    let failed = |error| ParsedRegion {
+        defines: None,
+        region: Err(error),
+    };
+    if let Err(error) = row.check_limits() {
+        return failed(error);
+    }
+    let nodes = row.0.as_slice();
+    let assign = nodes
+        .windows(2)
+        .position(|pair| pair[0].is_char(':') && pair[1].is_char('='));
+    if let Some(at) = assign {
+        return match parse_target(&nodes[..at]) {
+            Ok((name, params)) => ParsedRegion {
+                defines: Some(name.clone()),
+                region: parse_sum(&nodes[at + 2..]).map(|expr| Region::Definition {
+                    name,
+                    params,
+                    expr,
+                }),
+            },
+            Err(error) => failed(error),
+        };
+    }
+    ParsedRegion {
+        defines: None,
+        region: parse_statement(nodes),
+    }
+}
+
+/// An evaluation or a check.
+fn parse_statement(nodes: &[MathNode]) -> Parsed<Region> {
+    if nodes.is_empty() {
+        return incomplete("This math is empty.");
+    }
+    let compare = nodes
+        .iter()
+        .position(|node| "<>≤≥".chars().any(|c| node.is_char(c)));
+    if let Some(at) = compare {
+        let or_equal = nodes.get(at + 1).is_some_and(|node| node.is_char('='));
+        let comparison = match (nodes[at].char(), or_equal) {
+            (Some('<'), false) => Comparison::Less,
+            (Some('<'), true) | (Some('≤'), _) => Comparison::LessOrEqual,
+            (Some('>'), false) => Comparison::Greater,
+            _ => Comparison::GreaterOrEqual,
+        };
+        return Ok(Region::Check {
+            left: parse_sum(&nodes[..at])?,
+            comparison,
+            right: parse_sum(&nodes[at + 1 + usize::from(or_equal)..])?,
+        });
+    }
+    match nodes.iter().position(|node| node.is_char('=')) {
+        Some(at) if at + 1 == nodes.len() => Ok(Region::Evaluation(parse_sum(&nodes[..at])?)),
+        Some(_) => syntax("Use := to define a name, or put = at the end to show a result."),
+        None => incomplete("End with = to show the result, or use := to define a name."),
+    }
+}
+
+/// The left side of a definition: a name, perhaps with parameters.
+fn parse_target(nodes: &[MathNode]) -> Parsed<(Name, Vec<Name>)> {
+    let mut parser = Parser { nodes, at: 0 };
+    let Some(name) = parser.plain_name()? else {
+        return syntax("Before := there must be a name.");
+    };
+    let mut params = Vec::new();
+    if let Some(MathNode::Paren(row)) = parser.peek() {
+        parser.at += 1;
+        for part in row.0.split(|node| node.is_char(',')) {
+            let mut part = Parser { nodes: part, at: 0 };
+            match part.plain_name()? {
+                Some(param) if part.peek().is_none() && !params.contains(&param) => {
+                    params.push(param);
+                }
+                _ => return syntax("Between the parentheses there must be different names."),
+            }
+        }
+    }
+    if parser.peek().is_some() {
+        return syntax("Before := there must be only a name, or a name with parameters.");
+    }
+    Ok((name, params))
+}
+
+fn parse_sum(nodes: &[MathNode]) -> Parsed<Expr> {
+    if nodes.is_empty() {
+        return incomplete("Something is missing here.");
+    }
+    let mut parser = Parser { nodes, at: 0 };
+    let first = parser.product()?;
+    let mut terms = vec![Term {
+        subtract: false,
+        expr: first,
+    }];
+    while let Some(node) = parser.peek() {
+        let subtract = match node.char() {
+            Some('+') => false,
+            Some('-') => true,
+            _ => return parser.unexpected(),
+        };
+        parser.at += 1;
+        let expr = parser.product()?;
+        terms.push(Term { subtract, expr });
+    }
+    Ok(match terms.pop() {
+        Some(only) if terms.is_empty() => only.expr,
+        last => {
+            terms.extend(last);
+            Expr::Sum(terms)
+        }
+    })
+}
+
+fn boxed_sum(row: &MathRow) -> Parsed<Box<Expr>> {
+    parse_sum(&row.0).map(Box::new)
+}
+
+/// Reads one row, left to right.
+struct Parser<'a> {
+    nodes: &'a [MathNode],
+    at: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&'a MathNode> {
+        self.nodes.get(self.at)
+    }
+
+    fn peek_char(&self) -> Option<char> {
+        self.peek().and_then(MathNode::char)
+    }
+
+    fn unexpected<T>(&self) -> Parsed<T> {
+        match self.peek() {
+            Some(MathNode::Char(',')) => {
+                syntax("A comma can only separate the arguments of a function.")
+            }
+            Some(MathNode::Char('!')) => syntax("Factorials are not supported."),
+            Some(MathNode::Char(c)) if !is_word_char(*c) => {
+                syntax(format!("There is a {c} where it does not belong."))
+            }
+            Some(MathNode::Unit(_)) => syntax("A unit can only follow a number or parentheses."),
+            Some(MathNode::Script { .. }) => {
+                syntax("Put parentheses around what this power or subscript applies to.")
+            }
+            Some(
+                MathNode::Char(_)
+                | MathNode::Frac { .. }
+                | MathNode::Root { .. }
+                | MathNode::Paren(_)
+                | MathNode::Big { .. },
+            ) => syntax("Type * to multiply."),
+            None => incomplete("Something is missing at the end."),
+        }
+    }
+
+    fn product(&mut self) -> Parsed<Expr> {
+        let mut factors = vec![self.factor()?];
+        while let Some('*' | '·' | '×') = self.peek_char() {
+            self.at += 1;
+            factors.push(self.factor()?);
+        }
+        Ok(match factors.pop() {
+            Some(only) if factors.is_empty() => only,
+            last => {
+                factors.extend(last);
+                Expr::Product(factors)
+            }
+        })
+    }
+
+    /// One factor with its signs, power and unit.
+    fn factor(&mut self) -> Parsed<Expr> {
+        let mut negative = false;
+        while let Some(sign @ ('+' | '-')) = self.peek_char() {
+            negative ^= sign == '-';
+            self.at += 1;
+        }
+        let expr = self.unsigned_factor()?;
+        Ok(if negative { negate(expr) } else { expr })
+    }
+
+    fn unsigned_factor(&mut self) -> Parsed<Expr> {
+        let Some(node) = self.peek() else {
+            return self.unexpected();
+        };
+        let expr = match node {
+            MathNode::Char(c) if c.is_ascii_digit() || *c == '.' => {
+                let number = self.number()?;
+                let number = self.power(number)?;
+                self.unit(number)?
+            }
+            MathNode::Char(_) => {
+                let Some((name, sup)) = self.name()? else {
+                    return self.unexpected();
+                };
+                if let Some(sup) = sup {
+                    Expr::Power {
+                        base: Box::new(Expr::Name(name)),
+                        exponent: boxed_sum(sup)?,
+                    }
+                } else if let Some(MathNode::Paren(args)) = self.peek() {
+                    self.at += 1;
+                    let args = parse_args(args)?;
+                    let function = name;
+                    self.power(Expr::Call { function, args })?
+                } else {
+                    self.power(Expr::Name(name))?
+                }
+            }
+            MathNode::Paren(row) => {
+                self.at += 1;
+                let inner = parse_sum(&row.0)?;
+                let inner = self.power(inner)?;
+                self.unit(inner)?
+            }
+            MathNode::Frac { num, den } => {
+                self.at += 1;
+                let quotient = Expr::Quotient(boxed_sum(num)?, boxed_sum(den)?);
+                self.unit(quotient)?
+            }
+            MathNode::Root { index, body } => {
+                self.at += 1;
+                let index = index.as_ref().map(boxed_sum).transpose()?;
+                let body = boxed_sum(body)?;
+                self.power(Expr::Root { index, body })?
+            }
+            MathNode::Big {
+                op,
+                var,
+                from,
+                to,
+                body,
+            } => {
+                self.at += 1;
+                let mut name = Parser {
+                    nodes: &var.0,
+                    at: 0,
+                };
+                let var = match name.plain_name()? {
+                    Some(var) if name.peek().is_none() => var,
+                    _ => return syntax("A sum or integral needs the name of its variable."),
+                };
+                Expr::Big {
+                    op: *op,
+                    var,
+                    from: boxed_sum(from)?,
+                    to: boxed_sum(to)?,
+                    body: boxed_sum(body)?,
+                }
+            }
+            MathNode::Script { .. } | MathNode::Unit(_) => return self.unexpected(),
+        };
+        // What may follow a factor is an operator, or the end of the row.
+        let ends = self.peek().is_none();
+        if ends || matches!(self.peek_char(), Some('+' | '-' | '*' | '·' | '×')) {
+            Ok(expr)
+        } else {
+            self.unexpected()
+        }
+    }
+
+    /// The power after `base`, if there is one.
+    fn power(&mut self, base: Expr) -> Parsed<Expr> {
+        let Some(MathNode::Script {
+            sup: Some(sup),
+            sub: None,
+        }) = self.peek()
+        else {
+            return Ok(base);
+        };
+        self.at += 1;
+        Ok(Expr::Power {
+            base: Box::new(base),
+            exponent: boxed_sum(sup)?,
+        })
+    }
+
+    /// The unit after `value`, if there is one.
+    fn unit(&mut self, value: Expr) -> Parsed<Expr> {
+        let Some(MathNode::Unit(row)) = self.peek() else {
+            return Ok(value);
+        };
+        self.at += 1;
+        if let Some(MathNode::Script { .. }) = self.peek() {
+            return syntax(
+                "Put the power inside the unit, as in in², or put parentheses around the number \
+                 and its unit.",
+            );
+        }
+        Ok(Expr::WithUnit {
+            value: Box::new(value),
+            unit: parse_unit(row)?,
+        })
+    }
+
+    fn digits(&mut self, text: &mut String) {
+        while let Some(c) = self.peek_char().filter(char::is_ascii_digit) {
+            text.push(c);
+            self.at += 1;
+        }
+    }
+
+    /// A number such as 12, 3.4 or 1.5e-3.
+    fn number(&mut self) -> Parsed<Expr> {
+        let mut text = String::new();
+        self.digits(&mut text);
+        if self.peek_char() == Some('.') {
+            text.push('.');
+            self.at += 1;
+            self.digits(&mut text);
+        }
+        if text == "." {
+            return syntax("There is a decimal point without a number.");
+        }
+        let exact = exact_decimal(&text);
+        let char_at = |at: usize| self.nodes.get(at).and_then(MathNode::char);
+        let mut has_exponent = false;
+        if let Some('e' | 'E') = self.peek_char() {
+            let sign = char_at(self.at + 1).filter(|c| "+-".contains(*c));
+            let first_digit = self.at + 1 + usize::from(sign.is_some());
+            if char_at(first_digit).is_some_and(|c| c.is_ascii_digit()) {
+                has_exponent = true;
+                text.push('e');
+                text.extend(sign);
+                self.at = first_digit;
+                self.digits(&mut text);
+            }
+        }
+        if self.peek().is_some_and(|node| node.word_char().is_some()) {
+            return syntax(format!(
+                "After {text}, type * to multiply, or a space to enter a unit."
+            ));
+        }
+        // Rust reads any number of this form, giving the nearest f64.
+        match text.parse::<f64>() {
+            Ok(value) if value.is_finite() => Ok(Expr::Number {
+                value,
+                exact: exact.filter(|_| !has_exponent),
+            }),
+            _ => syntax(format!("The number {text} is too large.")),
+        }
+    }
+
+    /// A name with no power, or `None` if there is no name here.
+    fn plain_name(&mut self) -> Parsed<Option<Name>> {
+        match self.name()? {
+            Some((_, Some(_))) => syntax("A name cannot have a power here."),
+            Some((name, None)) => Ok(Some(name)),
+            None => Ok(None),
+        }
+    }
+
+    /// A name with its subscript, or `None` if there is no name here. A power
+    /// that shares a structure with the subscript, as in x_1^2, comes with it.
+    fn name(&mut self) -> Parsed<Option<(Name, Option<&'a MathRow>)>> {
+        let mut name = String::new();
+        while let Some(c) = self.peek().and_then(MathNode::word_char) {
+            if c == '°' || c == '.' || (name.is_empty() && !c.is_alphabetic()) {
+                return if name.is_empty() {
+                    Ok(None)
+                } else {
+                    syntax(format!("The character {c} cannot be part of a name."))
+                };
+            }
+            name.push(c);
+            self.at += 1;
+        }
+        if name.is_empty() {
+            return Ok(None);
+        }
+        let mut power = None;
+        if let Some(MathNode::Script {
+            sup,
+            sub: Some(sub),
+        }) = self.peek()
+        {
+            if sub.0.is_empty() {
+                return incomplete("The subscript is empty.");
+            }
+            name.push('_');
+            for node in &sub.0 {
+                match node.char() {
+                    Some(c) if c.is_alphabetic() || c.is_ascii_digit() || c == ',' => name.push(c),
+                    _ => return syntax("A subscript can only have letters, digits and commas."),
+                }
+            }
+            power = sup.as_ref();
+            self.at += 1;
+        }
+        Ok(Some((name, power)))
+    }
+}
+
+fn parse_args(row: &MathRow) -> Parsed<Vec<Expr>> {
+    row.0
+        .split(|node| node.is_char(','))
+        .map(parse_sum)
+        .collect()
+}
+
+/// Changes the sign. For a written number the sign joins the number, so that
+/// -5 °C is five degrees below zero, and not minus the temperature 5 °C.
+fn negate(expr: Expr) -> Expr {
+    match expr {
+        Expr::Number { value, exact } => Expr::Number {
+            value: -value,
+            // The numerator is never i32::MIN (units::rational::exponent).
+            exact: exact.map(|exact| Ratio::new_raw(-exact.numer(), *exact.denom())),
+        },
+        Expr::WithUnit { value, unit } if matches!(*value, Expr::Number { .. }) => Expr::WithUnit {
+            value: Box::new(negate(*value)),
+            unit,
+        },
+        other => Expr::Negate(Box::new(other)),
+    }
+}
+
+/// A plain decimal such as 2 or 0.25 as a fraction, if it fits.
+fn exact_decimal(text: &str) -> Option<Exponent> {
+    let (whole, decimals) = text.split_once('.').unwrap_or((text, ""));
+    let numer = format!("{whole}{decimals}").parse().ok()?;
+    let denom = 10i64.checked_pow(u32::try_from(decimals.len()).ok()?)?;
+    rational::exponent(numer, denom).ok()
+}
+
+/// Parses the contents of a unit slot, such as `kg/m^3`.
+pub fn parse_unit(row: &MathRow) -> Parsed<UnitExpr> {
+    row.check_limits()?;
+    if row.0.is_empty() {
+        return incomplete("The unit is empty.");
+    }
+    let mut terms = Vec::new();
+    add_unit_terms(&row.0, Exponent::from_integer(1), &mut terms)?;
+    let unit = UnitExpr(terms);
+    if let Some(symbol) = unit.misplaced_offset() {
+        return Err(MathError::new(
+            ErrorCode::Syntax,
+            format!(
+                "{symbol} is a temperature on a scale with an offset, so it cannot be part of a \
+                 larger unit. Use K or Δ{symbol}."
+            ),
+        ));
+    }
+    // Refuses units whose size or dimension does not fit.
+    unit.dimension()?;
+    unit.scale()?;
+    Ok(unit)
+}
+
+/// Adds the units in `nodes`, each raised to `power`.
+fn add_unit_terms(nodes: &[MathNode], power: Exponent, terms: &mut Vec<UnitTerm>) -> Parsed<()> {
+    let times = |node: &MathNode| "*·×".chars().any(|c| node.is_char(c));
+    for factor in nodes.split(times) {
+        let (body, power) = match factor {
+            [
+                body @ ..,
+                MathNode::Script {
+                    sup: Some(sup),
+                    sub: None,
+                },
+            ] => match parse_sum(&sup.0)?.exact_fraction() {
+                Some(exponent) => (body, rational::mul(power, exponent?)?),
+                None => return syntax("The power of a unit must be a number."),
+            },
+            body => (body, power),
+        };
+        match body {
+            [] => return incomplete("Part of the unit is missing."),
+            // As in 1/s.
+            [MathNode::Char('1')] => {}
+            [MathNode::Paren(row)] => add_unit_terms(&row.0, power, terms)?,
+            [MathNode::Frac { num, den }] => {
+                if body.len() != factor.len() {
+                    return syntax("Put parentheses around what this power applies to.");
+                }
+                add_unit_terms(&num.0, power, terms)?;
+                let inverse = rational::mul(power, Exponent::from_integer(-1))?;
+                add_unit_terms(&den.0, inverse, terms)?;
+            }
+            _ => {
+                let Some(symbol) = body.iter().map(MathNode::char).collect::<Option<String>>()
+                else {
+                    return syntax("A unit can only have unit names, *, / and powers.");
+                };
+                terms.push(UnitTerm {
+                    unit: registry::find(&symbol).ok_or_else(|| unknown_unit(&symbol))?,
+                    power,
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+fn unknown_unit(symbol: &str) -> MathError {
+    let message = match symbol {
+        "lb" | "lbs" => "Use lbm for a mass or lbf for a force.".to_owned(),
+        _ => format!("There is no unit named {symbol}."),
+    };
+    MathError::new(ErrorCode::UnknownUnit, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::tree::MAX_DEPTH;
+
+    fn parse(text: &str) -> ParsedRegion {
+        parse_region(&text.parse().unwrap())
+    }
+
+    /// The expression in `text`, written with every grouping shown.
+    fn shape(text: &str) -> String {
+        match parse(&format!("{text}=")).region {
+            Ok(Region::Evaluation(expr)) => show(&expr),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    fn show(expr: &Expr) -> String {
+        let list = |items: &[Expr]| items.iter().map(show).collect::<Vec<_>>().join(" ");
+        match expr {
+            Expr::Number { value, .. } => value.to_string(),
+            Expr::WithUnit { value, unit } => format!("{}{{{unit}}}", show(value)),
+            Expr::Name(name) => name.clone(),
+            Expr::Call { function, args } => format!("{function}({})", list(args)),
+            Expr::Negate(inner) => format!("(neg {})", show(inner)),
+            Expr::Sum(terms) => {
+                let terms = terms.iter().map(|term| {
+                    let sign = if term.subtract { "-" } else { "+" };
+                    format!("{sign}{}", show(&term.expr))
+                });
+                format!("(sum {})", terms.collect::<Vec<_>>().join(" "))
+            }
+            Expr::Product(factors) => format!("(mul {})", list(factors)),
+            Expr::Quotient(num, den) => format!("(div {} {})", show(num), show(den)),
+            Expr::Power { base, exponent } => format!("(pow {} {})", show(base), show(exponent)),
+            Expr::Root { index, body } => {
+                let index = index.as_ref().map_or("2".into(), |index| show(index));
+                format!("(root {index} {})", show(body))
+            }
+            Expr::Big {
+                op,
+                var,
+                from,
+                to,
+                body,
+            } => {
+                let parts = [from, to, body].map(|part| show(part)).join(" ");
+                format!("({} {var} {parts})", op.symbol())
+            }
+        }
+    }
+
+    fn message(text: &str) -> String {
+        parse(text).region.unwrap_err().message
+    }
+
+    #[test]
+    fn mth_01_operators_bind_as_written() {
+        for (text, expected) in [
+            ("a+b*c-d", "(sum +a +(mul b c) -d)"),
+            ("-x^2", "(neg (pow x 2))"),
+            ("a--b", "(sum +a -(neg b))"),
+            ("2*-3", "(mul 2 -3)"),
+            ("a/b*c", "(mul (div a b) c)"),
+            ("(a+b)*c", "(mul (sum +a +b) c)"),
+            ("x_1^2", "(pow x_1 2)"),
+            ("σ_max", "σ_max"),
+            ("√(x)^2", "(pow (root 2 x) 2)"),
+            ("√[3](x)", "(root 3 x)"),
+            ("min(a,b+1)", "min(a (sum +b +1))"),
+            ("sin(x)^2", "(pow sin(x) 2)"),
+            ("∑(i;1;n;i)", "(∑ i 1 n i)"),
+            ("∫(x;0;L;x)", "(∫ x 0 L x)"),
+        ] {
+            assert_eq!(shape(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn mth_01_numbers_are_read_exactly() {
+        for (text, expected) in [
+            ("12", "12"),
+            (".5", "0.5"),
+            ("5.", "5"),
+            ("1.5e-3", "0.0015"),
+            ("2E+2", "200"),
+            ("0.1", "0.1"),
+        ] {
+            assert_eq!(shape(text), expected);
+        }
+        assert!(message("1e999=").contains("too large"));
+        assert!(message(".=").contains("decimal point"));
+        assert!(message("1.2.3=").contains("type *"));
+    }
+
+    #[test]
+    fn unt_01_units_follow_numbers_and_parentheses() {
+        for (text, expected) in [
+            ("12{kN}", "12{kN}"),
+            ("5{W/(m^2*K)}", "5{W/(m^2*K)}"),
+            ("3{1/s}", "3{1/s}"),
+            ("3{(N*m)^(1/2)}", "3{N^(1/2)*m^(1/2)}"),
+            ("10^3{m}", "(pow 10 3){m}"),
+            ("(a+b){m}", "(sum +a +b){m}"),
+            ("1/2{in}", "(div 1 2){in}"),
+            ("-5{°C}", "-5{°C}"),
+            ("a-5{°C}", "(sum +a -5{°C})"),
+            ("(2{in})^2", "(pow 2{in} 2)"),
+        ] {
+            assert_eq!(shape(text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn unt_05_unit_mistakes_are_explained() {
+        for (text, part) in [
+            ("2{furlong}=", "no unit named furlong"),
+            ("2{lb}=", "lbm for a mass or lbf for a force"),
+            ("2{}=", "empty"),
+            ("2{m*}=", "missing"),
+            ("2{W/°C}=", "Use K or Δ°C"),
+            ("2{m^n}=", "must be a number"),
+            ("2{√(m)}=", "only have unit names"),
+            ("2{(m)/s^2}=", "parentheses"),
+            ("2{Qm^99}=", "too large"),
+            ("x{m}=", "only follow a number"),
+            ("2{m}^2=", "inside the unit"),
+        ] {
+            assert!(message(text).contains(part), "{text}: {}", message(text));
+        }
+    }
+
+    #[test]
+    fn mth_12_syntax_mistakes_are_explained() {
+        for (text, part) in [
+            ("", "empty"),
+            ("a", "End with ="),
+            ("a=b", "Use :="),
+            ("2x=", "After 2, type *"),
+            ("2(a+b)=", "Type *"),
+            ("a/b^2=", "parentheses around"),
+            ("x!=", "Factorials"),
+            ("a,b=", "comma"),
+            ("a+=", "missing"),
+            ("a+*b=", "does not belong"),
+            ("()/2=", "missing"),
+            ("a.b=", "part of a name"),
+            ("x_()=", "subscript is empty"),
+            ("x_(a+b)=", "letters, digits"),
+            ("°=", "Type *"),
+            ("sin()=", "missing"),
+            ("2_1=", "parentheses around"),
+            ("^2=", "parentheses around"),
+            ("∑(1;1;2;i)=", "name of its variable"),
+            ("a<b<c", "does not belong"),
+            ("a:b=", "does not belong"),
+        ] {
+            assert!(message(text).contains(part), "{text}: {}", message(text));
+        }
+    }
+
+    #[test]
+    fn mth_02_regions_are_told_apart() {
+        let region = parse("A:=2*b");
+        assert_eq!(region.defines.as_deref(), Some("A"));
+        assert!(matches!(region.region, Ok(Region::Definition { .. })));
+        let Ok(Region::Definition { params, .. }) = parse("f(x,y_1):=x").region else {
+            panic!("not a definition");
+        };
+        assert_eq!(params, ["x", "y_1"]);
+        for (text, expected) in [
+            ("a<b", Comparison::Less),
+            ("a<=b", Comparison::LessOrEqual),
+            ("a≤b", Comparison::LessOrEqual),
+            ("a>b", Comparison::Greater),
+            ("a>=b", Comparison::GreaterOrEqual),
+            ("a≥b", Comparison::GreaterOrEqual),
+        ] {
+            let Ok(Region::Check { comparison, .. }) = parse(text).region else {
+                panic!("{text} is not a check");
+            };
+            assert_eq!(comparison, expected);
+        }
+    }
+
+    #[test]
+    fn mth_12_a_broken_definition_still_names_what_it_defines() {
+        let region = parse("A:=2+");
+        assert_eq!(region.defines.as_deref(), Some("A"));
+        assert_eq!(region.region.unwrap_err().code, ErrorCode::Incomplete);
+        for text in [
+            "2:=3",
+            ":=3",
+            "a+b:=3",
+            "x^2:=3",
+            "x_1^2:=3",
+            "f(x,x):=1",
+            "f(2):=1",
+        ] {
+            let region = parse(text);
+            assert_eq!(region.defines, None, "{text}");
+            assert_eq!(region.region.unwrap_err().code, ErrorCode::Syntax, "{text}");
+        }
+    }
+
+    #[test]
+    fn unt_02_exponents_are_exact_fractions() {
+        let exact = |text: &str| {
+            let Ok(Region::Evaluation(expr)) = parse(&format!("{text}=")).region else {
+                panic!("{text} does not parse");
+            };
+            expr.exact_fraction()
+                .map(|result| result.map(|r| r.to_string()))
+        };
+        for (text, expected) in [
+            ("2", "2"),
+            ("-0.5", "-1/2"),
+            ("1/3", "1/3"),
+            ("-1/3", "-1/3"),
+        ] {
+            assert_eq!(exact(text), Some(Ok(expected.to_owned())), "{text}");
+        }
+        for text in ["n", "2e1", "1+1", "99999999999", "0.12345678901234567890"] {
+            assert_eq!(exact(text), None, "{text}");
+        }
+        assert!(exact("1/0").unwrap().is_err());
+        assert!(exact("(1/0)/2").unwrap().is_err());
+        assert!(exact("-(1/0)").unwrap().is_err());
+    }
+
+    #[test]
+    fn sec_05_deepest_allowed_tree_parses() {
+        let text = format!("{}1{}=", "(".repeat(MAX_DEPTH), ")".repeat(MAX_DEPTH));
+        assert!(parse(&text).region.is_ok());
+        let deeper = MathRow(vec![MathNode::Paren(
+            text.trim_end_matches('=').parse().unwrap(),
+        )]);
+        let region = parse_region(&deeper).region;
+        assert_eq!(region.unwrap_err().code, ErrorCode::TooComplex);
+        assert_eq!(parse_unit(&deeper).unwrap_err().code, ErrorCode::TooComplex);
+    }
+}
