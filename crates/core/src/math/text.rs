@@ -94,6 +94,7 @@ impl FromStr for MathRow {
         };
         let row = reader.row()?;
         match reader.peek() {
+            None if reader.nodes > MAX_NODES => Err(too_long()),
             None => Ok(row),
             Some(c) => Err(syntax(format!("There is a {c} with nothing to close."))),
         }
@@ -106,6 +107,7 @@ fn syntax(message: String) -> MathError {
 
 struct Reader<'a> {
     rest: &'a str,
+    /// Nodes of the tree so far, as `MathRow::check_limits` counts them.
     nodes: usize,
     depth: usize,
 }
@@ -141,7 +143,9 @@ impl Reader<'_> {
                 break;
             }
             self.nodes += 1;
-            if self.nodes > MAX_NODES {
+            // A parenthesis counts until a / shows that it only groups, and at
+            // most MAX_DEPTH are waiting for that. The end checks the exact limit.
+            if self.nodes > MAX_NODES + MAX_DEPTH {
                 return Err(too_long());
             }
             self.rest = &self.rest[c.len_utf8()..];
@@ -153,9 +157,13 @@ impl Reader<'_> {
                         let message = "A space cannot separate two names or numbers.";
                         return Err(syntax(message.into()));
                     }
+                    self.nodes -= 1;
                     continue;
                 }
                 '/' => {
+                    if let Some(MathNode::Paren(_)) = row.last() {
+                        self.nodes -= 1;
+                    }
                     let num = take_numerator(&mut row)?;
                     let den = self.operand('/')?;
                     MathNode::Frac { num, den }
@@ -346,6 +354,29 @@ mod tests {
             "#eval", "\n", "a\\b", "\"",
         ] {
             assert_eq!(read(text).unwrap_err().code, ErrorCode::Syntax, "{text}");
+        }
+    }
+
+    /// Otherwise a saved document could not be opened again.
+    #[test]
+    fn sec_05_the_largest_allowed_tree_is_read_back() {
+        let chars = |n| vec![MathNode::Char('1'); n];
+        let over = |num| MathNode::Frac {
+            num: MathRow(num),
+            den: MathRow(chars(1)),
+        };
+        // Numerators side by side, and inside each other to the depth limit.
+        let sum = || [chars(1), vec![MathNode::Char('+')], chars(1)].concat();
+        let wide: Vec<_> = (0..1900).map(|_| over(sum())).collect();
+        let deep = (0..MAX_DEPTH).fold(sum(), |row, _| vec![over(row)]);
+        for (mut nodes, used) in [(wide, 1900 * 5), (deep, 2 * MAX_DEPTH + 3)] {
+            nodes.extend(vec![MathNode::Char('+'); MAX_NODES - used]);
+            let mut row = MathRow(nodes);
+            assert_eq!(row.check_limits(), Ok(()));
+            assert_eq!(read(&row.to_string()), Ok(row.clone()));
+            row.0.push(MathNode::Char('+'));
+            assert_eq!(row.check_limits(), Err(too_long()));
+            assert_eq!(read(&row.to_string()), Err(too_long()));
         }
     }
 
