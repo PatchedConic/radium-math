@@ -2,6 +2,8 @@
 
 pub mod eval;
 pub mod quantity;
+pub mod walk;
 
 pub use eval::{Evaluator, Lookup};
 pub use quantity::{Quantity, TempKind};
+pub use walk::{MathBlock, RegionResult, calculate};

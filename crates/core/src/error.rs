@@ -23,6 +23,10 @@ pub enum ErrorCode {
     Undefined,
     /// Planned for a later version of the app.
     NotSupported,
+    /// Uses a name whose definition failed.
+    Blocked,
+    /// A panic: a fault in this program (REL-02).
+    Internal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
