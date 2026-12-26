@@ -9,18 +9,39 @@
 )]
 
 mod editor;
+mod math_editor;
 
 use eframe::egui;
 
 use editor::Demo;
+use math_editor::MathDemo;
 
-struct RadiumApp {
-    demo: Demo,
+/// The spike shows one demo at a time.
+enum RadiumApp {
+    Math(MathDemo),
+    Paragraph(Demo),
 }
 
 impl eframe::App for RadiumApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| self.demo.show(ui));
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let math = matches!(self, Self::Math(_));
+                if ui.selectable_label(math, "Math").clicked() {
+                    *self = Self::Math(MathDemo::new());
+                    ui.ctx().request_repaint();
+                }
+                if ui.selectable_label(!math, "Paragraph").clicked() {
+                    *self = Self::Paragraph(Demo::new());
+                    ui.ctx().request_repaint();
+                }
+            });
+            ui.separator();
+            match self {
+                Self::Math(demo) => demo.show(ui),
+                Self::Paragraph(demo) => demo.show(ui),
+            }
+        });
     }
 }
 
@@ -28,6 +49,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Radium Math",
         eframe::NativeOptions::default(),
-        Box::new(|_creation_context| Ok(Box::new(RadiumApp { demo: Demo::new() }))),
+        Box::new(|_creation_context| Ok(Box::new(RadiumApp::Math(MathDemo::new())))),
     )
 }

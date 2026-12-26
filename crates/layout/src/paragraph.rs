@@ -4,55 +4,30 @@
 //! piece of text gets its own span, a number that Typst copies onto every glyph
 //! it draws. The span and the glyph's byte offset lead back to the document.
 
-use std::num::NonZeroU64;
-
 use radium_core::edit::Run;
-use typst::World;
-use typst::comemo::Track;
-use typst::engine::{Engine, Route, Sink, Traced};
-use typst::foundations::{Content, NativeElement, Smart, StyleChain};
-use typst::introspection::{EmptyIntrospector, Introspector};
-use typst::layout::{Abs, Length, Margin, PageElem, Sides};
+use typst::foundations::{Content, NativeElement};
 use typst::model::ParElem;
 use typst::syntax::Span;
 use typst::text::TextElem;
-use typst::utils::Protected;
-use typst_layout::{Page, layout_document};
+use typst_layout::Page;
 
-use crate::world::WORLD;
-
-/// Blank border around the paragraph in Typst points (1/72 inch), so that the
-/// caret on the first and last lines is not cut off.
-pub(crate) const MARGIN: f64 = 6.0;
+use crate::page::{part_index, span, typeset};
 
 /// Typst stores the offset within a span in 16 bits, and reports 0 beyond that.
 /// Longer runs are split into pieces of at most this many bytes.
 const MAX_PIECE_BYTES: usize = 60_000;
 
-/// Span numbers 0 and 1 are reserved by Typst.
-const FIRST_SPAN_NUMBER: u64 = 2;
-
 /// The start of each piece, as a byte offset into the whole paragraph text.
-/// Piece `i` has span number `FIRST_SPAN_NUMBER + i`.
+/// Piece `i` has the span `span(i)`.
 pub(crate) struct Pieces(Vec<usize>);
 
 impl Pieces {
     /// The paragraph byte offset that a glyph came from. `None` for glyphs that
     /// are not document text.
     pub(crate) fn byte(&self, (span, offset): (Span, u16)) -> Option<usize> {
-        span.id()?;
-        let number = span.into_raw().get() & ((1 << 48) - 1);
-        let index = usize::try_from(number.checked_sub(FIRST_SPAN_NUMBER)?).ok()?;
+        let index = part_index(span)?;
         Some(self.0.get(index)? + usize::from(offset))
     }
-}
-
-/// Builds a span as Typst packs it: file ID in the high 16 bits, number in the
-/// low 48. The file ID is a real one, so Typst can look it up without a panic.
-fn span(piece: usize) -> Span {
-    let file = u64::from(WORLD.main().into_raw().get());
-    let raw = (file << 48) | (FIRST_SPAN_NUMBER + piece as u64);
-    Span::from_raw(NonZeroU64::new(raw).expect("the file ID is not zero"))
 }
 
 fn content(runs: &[Run]) -> (Content, Pieces) {
@@ -83,39 +58,8 @@ fn content(runs: &[Run]) -> (Content, Pieces) {
 /// and includes the margins.
 pub(crate) fn layout(runs: &[Run], width: f64) -> Result<(Page, Pieces), String> {
     let (body, pieces) = content(runs);
-    let margin = Smart::Custom(Abs::pt(MARGIN).into());
-    let body = ParElem::new(body)
-        .pack()
-        .set(PageElem::width, Smart::Custom(Length::from(Abs::pt(width))))
-        .set(PageElem::height, Smart::Auto)
-        .set(
-            PageElem::margin,
-            Smart::Custom(Margin {
-                sides: Sides::splat(Some(margin)),
-                two_sided: None,
-            }),
-        );
-
-    let world: &dyn World = &*WORLD;
-    let introspector: &dyn Introspector = &EmptyIntrospector;
-    let traced = Traced::default();
-    let mut sink = Sink::new();
-    let mut engine = Engine {
-        world: world.track(),
-        library: WORLD.library(),
-        introspector: Protected::new(introspector.track()),
-        traced: traced.track(),
-        sink: sink.track_mut(),
-        route: Route::default(),
-    };
-    let styles = StyleChain::new(&WORLD.library().styles);
-    let document = layout_document(&mut engine, &body, styles)
-        .map_err(|errors| format!("layout failed: {errors:?}"))?;
-    // Typst caches every layout. Drop entries unused in the last 10 layouts.
-    typst::comemo::evict(10);
-
-    let page = document.pages().first().ok_or("layout made no page")?;
-    Ok((page.clone(), pieces))
+    let page = typeset(ParElem::new(body).pack(), Some(width))?;
+    Ok((page, pieces))
 }
 
 #[cfg(test)]

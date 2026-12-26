@@ -10,7 +10,8 @@ use typst::layout::{Abs, Frame, FrameItem, Point as TypstPoint};
 use typst::text::TextItem;
 use typst::utils::Numeric;
 
-use crate::paragraph::{MARGIN, Pieces};
+use crate::page::MARGIN;
+use crate::paragraph::Pieces;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {

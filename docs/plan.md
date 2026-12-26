@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T3 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M1 in progress · Next task: M1-T4 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -529,12 +529,17 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 
 **The hook.** Every glyph Typst draws carries a span (a number identifying its source) and a character offset. If each text run and math node gets its own span, every glyph can be traced back to a position in the document.
 
-**The weak point.** Typst's constructor for numbered spans is private. The public alternative, `Span::from_raw`, is documented as being only for numbers Typst itself produced, and warns that misuse may panic. M1-T1 tested this with Typst 0.15.1: our own numbers survive paragraph layout, and every glyph traced back to its text across line wraps, bold runs, ligatures and accents. Math layout is tested in M1-T3.
+**The weak point.** Typst's constructor for numbered spans is private. The public alternative, `Span::from_raw`, is documented as being only for numbers Typst itself produced, and warns that misuse may panic. M1-T1 tested this with Typst 0.15.1: our own numbers survive paragraph layout, and every glyph traced back to its text across line wraps, bold runs, ligatures and accents. M1-T3 found the same for math: characters, stretched parentheses and fraction bars all keep their numbers.
 
 **Limits found in M1-T1:**
 
 - **Offsets are 16-bit.** Typst reports 0 for an offset above 65,535 bytes, so a longer run is split into pieces, each with its own span.
 - **Raised accents** are drawn as a separate text item on a shifted baseline. A line cannot be recognized by baseline alone.
+
+**Limits found in M1-T3:**
+
+- **Math has no offsets.** Typst resets the offset to 0 in math, so every character needs its own span.
+- **Neighboring carets can share a place.** The end of a unit and the position after it would coincide, so a unit has a 1.5 pt gap on each side. Where caret heights overlap, as in a power beside its base, a click goes to the caret whose middle is nearest.
 
 **The fallback.** If M1 fails, use a **block editor**: the page still looks typeset, but clicking a block opens it as text with a live preview. It needs no glyph-to-position map, and everything outside the editor stays the same.
 
@@ -747,7 +752,8 @@ Throwaway code on a branch. It answers one question: is WYSIWYG editing on Typst
 - [x] M1-T1 First confirm that our own span numbers survive Typst layout (Section 13.1). Then lay out one paragraph built as Rust content, draw it in egui, and place the caret from glyph spans, including line wraps, bold runs, trailing spaces and an empty paragraph.
 - [x] M1-T2 Typing, click to place, drag to select, arrow keys, and accented and Asian text through an input method editor (IME).
   - **Not tested:** a real input method. Tests send simulated IME events only. List this as a known gap in the M1-T5 decision. Revisit if a user needs accented or Asian input.
-- [ ] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
+- [x] M1-T3 One math block: enter `sigma := F/(A*2 in^2)` with a fraction, a power, a subscript and the unit slot, with the caret moving through every part.
+  - **Result:** pass criterion 4 (entry feels natural) is met, judged by the user on 2026-12-25.
 - [ ] M1-T4 Measure a 50-page document of text and math: keystroke-to-screen time, full pagination time, scrolling, memory. Include one very long paragraph, since the edited block is laid out on the UI thread.
 - [ ] M1-T5 Run it on Windows and Linux (Wayland), and macOS if a machine is available. Record the results and the go or fall-back decision in Sections 2 and 13.1 (MNT-06 decisions recorded). Choose the fonts.
   - **Known issue to check on Fedora (Wayland):** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.

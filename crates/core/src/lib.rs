@@ -4,3 +4,4 @@
 //! (plan Section 11).
 
 pub mod edit;
+pub mod math;
