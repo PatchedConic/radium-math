@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M1 tasks done, milestone review pending · Next: M1 review in a fresh session, then M2-T1 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M1 done and reviewed · Next: M2-T1 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -67,7 +67,7 @@ flowchart TB
 | M0 Restart | A clean Rust project that opens an empty window | None |
 | M1 Editor spike | A go or fall-back decision on the editor | None |
 | M2 Calculation | Correct answers with units, checked against your past problems; no window yet | Q9 (time limit), Q11 (torque and rpm display), Q12 (°C in products), Q15 (named exponents) |
-| M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | Q9 (autosave interval), Q14 (Linux file dialogs) |
+| M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | Q9 (autosave interval), Q14 (Linux file dialogs), Q16 (wide equations) |
 | M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention), Q13 (convergence tolerance) |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
 | M6 Release | v1.0.0, portable on all three operating systems | Q9 (reference machine), Q10 (macOS versions) |
@@ -332,7 +332,7 @@ These features are deferred or dropped.
 
 ## 8. Open questions
 
-Q11 and Q12 matter most, because both can put a misleading number in a report. Q11 to Q15 were raised in the Dec 24 review.
+Q11 and Q12 matter most, because both can put a misleading number in a report. Q11 to Q15 were raised in the Dec 24 review, and Q16 in the M1 review.
 
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
@@ -344,6 +344,7 @@ Q11 and Q12 matter most, because both can put a misleading number in a report. Q
 | Q13 | Convergence tolerance for integrals and root finding (MTH-16, numeric methods that never fail silently) | One fixed tolerance, or adjustable per region | Fixed at 1e-12 relative, to match ACC-02 (verification suite). Scale integrals by ∫\|f\| dx, where f is the integrand, and roots by the search interval, so that answers near zero still converge | M4-T4 |
 | Q14 | Linux file dialogs. If the desktop's dialog service is unavailable, `rfd` starts a separate program, `zenity`, which SEC-09 (no other processes) forbids | (a) Allow `zenity` as a named exception; (b) use `rfd`'s GTK backend, which adds a GTK dependency to the AppImage | (a): it only picks a path, and never receives document content | M3-T8 |
 | Q15 | Exponents on a quantity with units: does a defined name count as a constant, as in x^n with n := 2? | (a) Only numbers written in the exponent; (b) also names whose definitions are exact fractions | (a) for v1; (b) can be added later without breaking documents | M2-T4 |
+| Q16 | Equations wider than the text. Typst keeps a block equation on one line, so a long one runs off both sides of the page. Show-work lines (MTH-10, formula, values, result) can easily be that long | (a) Break automatically at operators; (b) the author places the breaks; (c) shrink the equation to fit | (a): it needs no action from the author and keeps the text size. The canvas and the page must break alike (EXP-02, PDF matches screen) | M3-T3 |
 
 ## 9. Verification
 
@@ -578,7 +579,7 @@ impl PositionMap {
 
 - **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. Layouts are cached by block content, result, theme, width and zoom. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
 - **Keystroke budget** (PRF-03, ≤ 50 ms per keystroke). A keystroke lays out only the block being edited, on the UI thread. Calculation, page breaks and other blocks follow from background threads.
-- **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks should agree; M1 tests this.
+- **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks agree. M1-T4 confirmed this for paragraphs; equations wider than the text are Q16.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
 
 ### 13.5 Math entry
@@ -797,6 +798,12 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
   - **Wayland:** no Linux machine was available. The test moved to the start of M3, because M2 has no window.
   - **macOS:** no run on a real machine is recorded. CI compiles and tests the code there.
   - **Input methods:** real ones are untested (M1-T2).
+- **Milestone review, 2026-12-25: exit criterion met.** The "go" stands. The review found these further gaps:
+  - **Chosen text font:** the spike's text used Typst's default font, Libertinus Serif. The review ran the layout and app tests with New Computer Modern Book in a scratch copy. Two failed, only because they assume Libertinus letter widths (page count and a wrap point), and passed once those numbers were adjusted. Layout speed was similar.
+  - **Typing speed on Linux:** in WSL, 95% of keystrokes in a normal paragraph took up to 27 ms. With the estimated wait for the screen, that is 44 to 60 ms, so criterion 2 is unproven on Linux. It is measured in the Fedora test before M3.
+  - **Empty math boxes:** a click near the right edge of an empty box, in the last 10 to 30% of its width, puts the caret outside it. M3-T4 fixes this.
+  - **Wide equations:** an equation 1,135 pt wide ran off both sides of a 480 pt page (Q16).
+  - **macOS CI:** the tests passed on `spike/editor`. On `main` the macOS job has not run since the restart, because GitHub had no free Mac runner.
 
 **Pass criteria.** All five must hold.
 
@@ -828,11 +835,12 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 - **Known issue:** in WSL (Windows Subsystem for Linux), the empty M0-T2 window exits at startup under Wayland. On 2026-12-24 it failed in 5 of 5 timed runs with `Io error: Broken pipe (os error 32)` and `WinitEventLoop(ExitFailure(1))`; X11 worked in 5 of 5. Forcing Vulkan (`WGPU_BACKEND=vulkan`) did not reliably fix it. The cause is unknown.
 - **Test:** in a Wayland session, run `env -u DISPLAY cargo run -p radium-app` five times. Unsetting `DISPLAY` rules out X11. If the window stays open every time, treat the issue as specific to WSL. If it fails, rerun with `WAYLAND_DEBUG=1` (logs every display message), save the output, and revisit D1 (egui) before any editor work.
+- **Typing speed:** on the same machine, run `cargo run --release -p radium-app -- --measure` on `spike/editor`, and record the results beside those in M1-T4 (PRF-03 typing latency ≤ 50 ms). WSL may not represent a real Linux desktop.
 
 - [ ] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
-- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained).
-- [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units).
+- [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Needs Q16.
+- [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
@@ -881,3 +889,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-24: Restarted in native Rust. Dropped multi-user editing, mobile, symbolic math, vectors and matrices, and HTML export from v1. Merged the requirements, architecture and plan into this file. The TypeScript version and its documents are at tag `archive/typescript`; task IDs in commits before that tag refer to the old plan.
 - 2026-12-24: Reorganized this file into requirements, architecture and milestones, and added a roadmap. Decisions D1 to D14 and all task IDs are unchanged. Corrected SEC-03 enforcement, the SVG control, the span risk, dimension overflow and the performance test method. Linked SEC-01, SEC-07 and REL-02 to M3-T3. Added Q11 to Q15.
 - 2026-12-25: M1 chose the WYSIWYG editor (D3), with gaps accepted by the user and listed under M1-T5. Updated the "revisit if" conditions of D1, D3 and D4; their choices are unchanged. Chose New Computer Modern in Book weight for text and math. Moved the Fedora Wayland test to the start of M3.
+- 2026-12-25: Reviewed M1 and closed it. Added Q16 (equations wider than the text), a typing speed measurement to the Fedora test, and the empty-box click fix to M3-T4. No decision changed.
