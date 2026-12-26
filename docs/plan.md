@@ -693,7 +693,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 2. **Layout:** position map round trips (caret to rectangle to click gives the same caret), line breaks equal on canvas and page, text extracted from the PDF.
 3. **App:** kept thin, and checked by the release checklist on each OS.
 
-**Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. The ≥ 90% core line coverage gate joins in M2-T1, because `cargo llvm-cov` fails while core has no code.
+**Continuous integration (CI).** Every push runs clippy with warnings as errors and all tests on Linux, Windows and macOS. Format, `cargo deny` and `cargo audit` run on Linux only, because their results do not depend on the OS. Advisories that cannot be fixed yet are ignored by ID in `.cargo/audit.toml`, each with a reason and a "revisit if" condition. The ≥ 90% core line coverage gate joins in M2-T1, because `cargo llvm-cov` fails while core has no code.
 
 **Release artifacts** (PLT-03, no installer or admin rights).
 
