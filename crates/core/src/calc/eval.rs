@@ -213,8 +213,8 @@ fn call(function: &str, args: &[Quantity]) -> Evaluated {
         "exp" => plain(f64::exp).and_then(|y| not_lost(y.si, true).map(|()| y)),
         "ln" => plain(f64::ln),
         "log" => plain(f64::log10),
-        "floor" => plain(f64::floor),
-        "ceil" => plain(f64::ceil),
+        "floor" => plain(|x| near_whole(x).floor()),
+        "ceil" => plain(|x| near_whole(x).ceil()),
         "round" => plain(f64::round),
         "sqrt" => one(|_, x| x.to_exact_power(Exponent::new(1, 2))),
         "kelvin" => one(|_, x| x.kelvin()),
@@ -242,6 +242,19 @@ fn tan(x: f64) -> f64 {
         f64::NAN
     } else {
         x.tan()
+    }
+}
+
+/// The whole number that `x` misses only by rounding, or else `x`. In `f64`,
+/// 0.3/0.1 is 2.9999999999999996, whose floor must still be 3.
+fn near_whole(x: f64) -> f64 {
+    let whole = x.round();
+    // The cap keeps real fractions of large numbers.
+    let tolerance = (1e-12 * x.abs()).min(1e-6);
+    if (x - whole).abs() <= tolerance {
+        whole
+    } else {
+        x
     }
 }
 
@@ -402,6 +415,22 @@ mod tests {
             assert_value(text, value, "1");
         }
         assert_value("abs(-3{m})+max(1{m},2{ft})", 4.0, "m");
+    }
+
+    #[test]
+    fn mth_13_floor_and_ceil_ignore_rounding_errors() {
+        for (text, value) in [
+            ("floor((0.3{m})/(0.1{m}))", 3.0),
+            ("floor(-(0.3/0.1))", -3.0),
+            ("ceil(3.0000000000000004)", 3.0),
+            // Real fractions still count.
+            ("floor(2.999999999)", 2.0),
+            ("ceil(3.000000001)", 4.0),
+            ("ceil(1e-20)", 1.0),
+            ("floor(6e11+0.9)", 6e11),
+        ] {
+            assert_eq!(eval(text).unwrap().si, value, "{text}");
+        }
     }
 
     #[test]

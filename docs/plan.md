@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 tasks done · Next: review M2 in a fresh session (Section 19)
+Dec 25, 2026 · Isaiah Ware · Status: M2 reviewed, fixes done · Next: confirm that CI passes on all three systems, which closes M2; then the Fedora Wayland test (start of M3)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -649,7 +649,16 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 
 **Rounding functions.** floor, ceil and round refuse a value with units, because the answer would depend on the unit: 3.5 in rounds to 4 in, but as 0.0889 m it rounds to 0. Write `round(L/(1{in}))*1{in}` instead.
 
+- **Decision, 2026-12-25:** floor and ceil treat a value as whole if it is within 1e-12 of a whole number, relative to its size and never more than 1e-6.
+- **Rationale:** in `f64`, 0.3 m ÷ 0.1 m is 2.9999999999999996. Without this rule its floor would be 2, a silent error of one whole bolt or ply.
+- **Accepted gap:** a rounding error beside zero cannot be told from a real small value, so `ceil` of a difference that should be zero can give 1. `round` has no such rule, so a value that should be exactly halfway can round either way.
+- **Revisit if** a real analysis needs a different tolerance.
+
 **No silent infinities or zeros.** A result that is infinite, undefined, or rounded to zero because it is too small for an `f64` is an error. tan(90°) is an error too, although its `f64` value is a large number.
+
+- **Accepted gap, 2026-12-25:** cos(90°) gives 6e-17 and sin(180°) gives 1e-16, not 0, because π has no exact `f64` value. So 1/cos(90°) gives 1.6e16 with no error.
+- **Rationale:** changing results near zero to exactly zero would also change real small values.
+- **Revisit if** such a result appears in a real document.
 
 **Checks** compare values exactly as calculated, with no tolerance.
 
@@ -880,7 +889,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [ ] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
 - [ ] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Needs Q16.
 - [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
-- [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked).
+- [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files). Needs Q14.
@@ -931,3 +940,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Reviewed M1 and closed it. Added Q16 (equations wider than the text), a typing speed measurement to the Fedora test, and the empty-box click fix to M3-T4. No decision changed.
 - 2026-12-25: Planned M2. Settled Q11 (neutral display defaults), Q12 (°C in products is an error, with `kelvin(T)` to convert), Q15 (only written numbers as exponents on units) and the 5 s time limit in Q9. The reasons are in Sections 14 and 15. Left out num-bigint: 128-bit integers hold every planned unit factor. Test-only crates are no longer checked against the core allow-list.
 - 2026-12-25: Changed the M2 exit criterion from 10 of the user's past problems to 10 worked problems written by Claude and approved by the user for now. The first check against real work is now M4, which rewrites a past analysis. Revisit if a past problem with a known answer is at hand sooner.
+- 2026-12-25: Reviewed M2. Fixed four defects: results too small for an `f64` shown as zero, an old value left in use after some failed redefinitions, mixed temperature kinds in `min` and `max`, and long expressions that could not be read back. Added a tolerance to floor and ceil, and recorded cos(90°) as an accepted gap (both in Section 15). Added a stack size to M3-T5. M2 closes once CI passes.
