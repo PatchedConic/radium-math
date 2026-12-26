@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T2 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T3 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -609,7 +609,7 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 
 Every quantity is held as an SI magnitude plus a dimension, so mixed compatible units need no special handling: 2 m × 3.4 in becomes 2 × 0.08636 = 0.17272 with dimension L², displayed as 0.17272 m² (UNT-10, automatic conversion).
 
-**Unit registry.** Each unit has a name, symbols, dimension, factor, an optional offset, and whether SI prefixes apply. The factor is an exact fraction where the definition is exact, such as 1 in = 127/5000 m (UNT-08, exact factors). It becomes an `f64` only when used.
+**Unit registry.** Each unit has a name, symbols, dimension, factor, an optional offset, and whether SI prefixes apply. The factor is an exact fraction where the definition is exact, such as 1 in = 127/5000 m (UNT-08, exact factors). It becomes an `f64` only when used. Factors with π (degree, rpm) mark it separately.
 
 **Dimension rules.** Here a and b are operands, n is an exponent or root index, f is a function, and x is its variable.
 
@@ -830,7 +830,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 ### M2 Calculation (no UI)
 
 - [x] M2-T1 Exact fractions and dimensions with checked arithmetic, and property tests. Add the ≥ 90% core line coverage gate to CI with cargo-llvm-cov (UNT-08 exact factors; MNT-04 core coverage and property tests for units).
-- [ ] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
+- [x] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
 - [ ] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
 - [ ] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
 - [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
