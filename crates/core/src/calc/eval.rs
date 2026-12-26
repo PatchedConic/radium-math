@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 use std::f64::consts::{E, PI};
 
-use super::quantity::{Quantity, not_lost};
+use super::quantity::{Quantity, TempKind, not_lost};
 use crate::error::{ErrorCode, MathError};
 use crate::math::Expr;
 use crate::math::expr::{Comparison, Term};
@@ -34,7 +34,8 @@ fn constant(name: &str) -> Option<Quantity> {
         "g_0" => (9.806_65, Dimension::new([1, 0, -2, 0, 0, 0, 0])),
         _ => return None,
     };
-    Some(Quantity { si, dim })
+    let temp = TempKind::Ordinary;
+    Some(Quantity { si, dim, temp })
 }
 
 impl Evaluator<'_> {
@@ -212,7 +213,12 @@ fn call(function: &str, args: &[Quantity]) -> Evaluated {
         "ceil" => plain(f64::ceil),
         "round" => plain(f64::round),
         "sqrt" => one(|_, x| x.to_exact_power(Exponent::new(1, 2))),
-        "abs" => one(|_, x| Quantity::new(x.si.abs(), x.dim)),
+        "kelvin" => one(|_, x| x.kelvin()),
+        "abs" => one(|_, x| {
+            x.not_absolute("an argument of abs")?;
+            let si = x.si.abs();
+            Ok(Quantity { si, ..*x })
+        }),
         "min" => extreme(function, args, Ordering::Less),
         "max" => extreme(function, args, Ordering::Greater),
         _ => Err(MathError::new(
@@ -247,11 +253,16 @@ fn extreme(function: &str, args: &[Quantity], wanted: Ordering) -> Evaluated {
         return Err(MathError::new(ErrorCode::Syntax, message));
     };
     rest.iter().try_fold(*first, |best, arg| {
-        Ok(if arg.compare(&best)? == wanted {
+        let mut best = if arg.compare(&best)? == wanted {
             *arg
         } else {
             best
-        })
+        };
+        // Among mixed kinds the answer is an ordinary value in K, whichever wins.
+        if arg.temp != first.temp {
+            best.temp = TempKind::Ordinary;
+        }
+        Ok(best)
     })
 }
 
@@ -268,6 +279,7 @@ mod tests {
                 "L" => Lookup::Value(Quantity {
                     si: 2.0,
                     dim: Dimension::new([1, 0, 0, 0, 0, 0, 0]),
+                    temp: TempKind::Ordinary,
                 }),
                 "n" => Lookup::Value(Quantity::number(2.0)?),
                 "z" => Lookup::Value(Quantity::number(0.0)?),
@@ -444,6 +456,95 @@ mod tests {
         assert_eq!(
             extreme("min", &[], Ordering::Less).unwrap_err().code,
             ErrorCode::Syntax
+        );
+    }
+
+    /// `kind` is the meaning of the result: "" for ordinary, "abs" or "diff".
+    #[track_caller]
+    fn assert_temperature(text: &str, kelvin: f64, kind: &str) {
+        assert_value(text, kelvin, "K");
+        let kind = match kind {
+            "abs" => TempKind::Absolute,
+            "diff" => TempKind::Difference,
+            _ => TempKind::Ordinary,
+        };
+        assert_eq!(eval(text).unwrap().temp, kind, "{text}");
+    }
+
+    #[test]
+    fn unt_06_temperatures_and_differences_combine() {
+        for (text, kelvin, kind) in [
+            ("20{°C}", 293.15, "abs"),
+            ("-40{°F}", 233.15, "abs"),
+            ("-40{°C}", 233.15, "abs"),
+            ("68{degF}", 293.15, "abs"),
+            ("9{Δ°F}", 5.0, "diff"),
+            ("300{K}", 300.0, ""),
+            ("9{°R}", 5.0, ""),
+            ("100{°C}-20{°C}", 80.0, "diff"),
+            ("212{°F}-32{°F}", 100.0, "diff"),
+            ("20{°C}+5{Δ°C}", 298.15, "abs"),
+            ("5{Δ°C}+20{°C}", 298.15, "abs"),
+            ("20{°C}+5{K}", 298.15, "abs"),
+            ("20{°C}-5{Δ°C}", 288.15, "abs"),
+            ("5{Δ°C}-9{Δ°F}", 0.0, "diff"),
+            ("5{Δ°C}+3{Δ°C}", 8.0, "diff"),
+            ("300{K}+5{Δ°C}", 305.0, ""),
+            ("5{Δ°C}-2{K}", 3.0, ""),
+            ("20{°C}+(100{°C}-20{°C})/2", 333.15, "abs"),
+            ("100{°C}-2*5{Δ°C}", 363.15, "abs"),
+            ("100{°C}-5{Δ°C}*2", 363.15, "abs"),
+            ("-(5{Δ°C})", -5.0, "diff"),
+            ("abs(20{°C}-100{°C})", 80.0, "diff"),
+            ("kelvin(20{°C})", 293.15, ""),
+            ("kelvin(20{K})", 20.0, ""),
+            ("max(20{°C},30{°C})", 303.15, "abs"),
+            ("max(20{°C},280{K})", 293.15, ""),
+            ("min(20{°C},280{K},30{°C})", 280.0, ""),
+        ] {
+            assert_temperature(text, kelvin, kind);
+        }
+        assert_eq!(check("20{°C}<300{K}"), Ok(true));
+        assert_eq!(check("32{°F}≥0{°C}"), Ok(true));
+    }
+
+    /// The two formulas that made this an error (plan Section 15).
+    #[test]
+    fn unt_06_formulas_get_the_right_temperature() {
+        // Thermal strain with a temperature difference.
+        assert_value("12e-6{1/K}*(120{°C}-20{°C})", 1.2e-3, "1");
+        assert_error("12e-6{1/K}*20{°C}", ErrorCode::Temperature, "Δ°C");
+        // Ideal gas law with an absolute temperature.
+        let gas = "1.2{kg/(m^3)}*287{J/(kg*K)}*kelvin(20{°C})";
+        assert_value(gas, 1.2 * 287.0 * 293.15, "kg*m^-1*s^-2");
+    }
+
+    #[test]
+    fn unt_06_unclear_temperatures_are_errors() {
+        for (text, part) in [
+            ("20{°C}+20{°C}", "cannot be added"),
+            ("20{°C}-293.15{K}", "could be a temperature or a difference"),
+            ("293.15{K}-20{°C}", "could be a temperature or a difference"),
+            ("5{Δ°C}-20{°C}", "subtracted from a temperature difference"),
+            ("2*20{°C}", "cannot be multiplied"),
+            ("20{°C}*2", "cannot be multiplied"),
+            ("(20{°C})/2", "cannot be divided"),
+            ("1/(20{°C})", "used to divide"),
+            ("(20{°C})^2", "raised to a power"),
+            ("√(20{°C})", "raised to a power"),
+            ("-(20{°C})", "cannot be negated"),
+            ("abs(20{°C})", "argument of abs"),
+            ("kelvin(5{Δ°C})", "is a temperature difference"),
+            ("max(20{°C},5{Δ°C})", "cannot be compared"),
+        ] {
+            assert_error(text, ErrorCode::Temperature, part);
+        }
+        assert_error("kelvin(5{m})", ErrorCode::Dimension, "needs a temperature");
+        assert_error("-300{°C}", ErrorCode::Undefined, "below absolute zero");
+        assert_error(
+            "20{°C}-300{Δ°C}",
+            ErrorCode::Undefined,
+            "below absolute zero",
         );
     }
 

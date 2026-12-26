@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T5 (Section 21)
+Dec 25, 2026 · Isaiah Ware · Status: M2 in progress · Next: M2-T6 (Section 21)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -517,7 +517,7 @@ An unfinished expression, such as an empty denominator, is a valid tree. It show
 struct Quantity { si: f64, dim: Dimension, temp: TempKind }
 type Dimension = [Ratio<i32>; 7];     // exponents of length L, mass M, time T, current I,
                                       // temperature Θ, amount N, luminous intensity J
-enum TempKind { Ordinary, Absolute }  // Absolute: entered as °C or °F
+enum TempKind { Ordinary, Absolute, Difference }  // Absolute: °C or °F; Difference: Δ°C or Δ°F
 ```
 
 Exponent arithmetic uses the checked operations (`checked_add` and so on), and overflow is an error. With the plain operators, an `i32` overflow wraps silently in a normal release build and would give a wrong dimension.
@@ -654,15 +654,16 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 
 **Angles** (UNT-07, radian dimensionless). Degree is a unit with factor π/180, so sin(30°) needs no special case.
 
-**Offset temperatures** (UNT-06, absolute versus difference). °C and °F values are marked absolute. Δ°C and Δ°F are ordinary units.
+**Offset temperatures** (UNT-06, absolute versus difference). °C and °F values are marked absolute. Δ°C and Δ°F values are marked as differences, and stay so when added to each other or multiplied by a plain number. Any other product is ordinary.
 
 - absolute − absolute gives a difference; absolute + difference gives an absolute;
 - absolute + absolute is an error;
 - in ×, ÷ and powers, an absolute temperature is an error, whose message offers K or Δ°C;
 - `kelvin(T)` turns an absolute temperature into an ordinary value in kelvin, for formulas such as p = ρRT (pressure p, density ρ, gas constant R, temperature T);
-- K and °R values are ordinary. Adding one to an absolute temperature treats it as a difference, but subtracting one is an error, because in 20 °C − 293.15 K the second value could be a temperature or a difference.
+- K and °R values are ordinary. Adding one to an absolute temperature treats it as a difference, but subtracting one is an error, because in 20 °C − 293.15 K the second value could be a temperature or a difference. This includes calculated values, as in T − q·L/k (heat flux q, thickness L, conductivity k), which is written kelvin(T) − q·L/k;
+- a value below absolute zero is an error.
 
-**Decision, 2026-12-25 (was Q12):** the last three rules.
+**Decision, 2026-12-25 (was Q12):** an error in ×, ÷ and powers, `kelvin(T)`, and the rules for K and °R.
 
 - **Rationale:** converting to kelvin silently is right for p = ρRT but wrong for a thermal strain α·ΔT (expansion coefficient α, temperature change ΔT), where a ΔT typed as 20 °C would become 293.15 K with no error. That breaks G2 (never a silent wrong answer).
 - **Revisit if** these errors stop correct formulas often in M4.
@@ -854,7 +855,7 @@ Throwaway code, kept on the branch `spike/editor` and never merged into `main`; 
 - [x] M2-T2 Unit registry: SI with prefixes, main US customary units, exact factors (UNT-05 unit library; UNT-08).
 - [x] M2-T3 Math tree, text syntax and parser, with round-trip tests and limits (MTH-01 natural-notation entry; SEC-05 size and depth limits).
 - [x] M2-T4 Evaluator on quantities: arithmetic, comparisons, standard functions, constants, angles (UNT-01 numbers carry units; UNT-02 dimension checking; UNT-07 angles; UNT-10 automatic conversion; MTH-13 built-in functions; SEC-02 only our evaluator).
-- [ ] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
+- [x] M2-T5 Offset temperatures (UNT-06 absolute versus difference).
 - [ ] M2-T6 Scope and top-to-bottom walk; errors and blocked regions (MTH-02 definitions bind below; MTH-04 strict order; MTH-05 redefinition shadows; MTH-12 errors shown, never stale values; REL-02 failures contained).
 - [ ] M2-T7 Change detection, time limit and cancellation (MTH-06 automatic recompute; MTH-07 incremental; SEC-04 time limit).
 - [ ] M2-T8 Display units, unit system defaults and number formats (UNT-03 display unit; UNT-04 SI or US default; MTH-11 number format; ACC-01 full precision kept).

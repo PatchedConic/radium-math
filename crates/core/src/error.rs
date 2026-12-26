@@ -17,6 +17,8 @@ pub enum ErrorCode {
     UnknownName,
     /// Units that do not fit together (UNT-02).
     Dimension,
+    /// A temperature that could be read in two ways (UNT-06).
+    Temperature,
     /// No finite real value, such as 1/0.
     Undefined,
     /// Planned for a later version of the app.

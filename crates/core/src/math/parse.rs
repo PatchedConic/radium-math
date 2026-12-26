@@ -210,8 +210,15 @@ impl<'a> Parser<'a> {
             negative ^= sign == '-';
             self.at += 1;
         }
+        // Only a number written directly after the sign takes it. -(20 °C) stays a
+        // negated temperature, the same as -T.
+        let is_number = self.peek_char().is_some();
         let expr = self.unsigned_factor()?;
-        Ok(if negative { negate(expr) } else { expr })
+        Ok(match (negative, is_number) {
+            (false, _) => expr,
+            (true, true) => negate(expr),
+            (true, false) => Expr::Negate(Box::new(expr)),
+        })
     }
 
     fn unsigned_factor(&mut self) -> Parsed<Expr> {
@@ -641,6 +648,7 @@ mod tests {
             ("(a+b){m}", "(sum +a +b){m}"),
             ("1/2{in}", "(div 1 2){in}"),
             ("-5{°C}", "-5{°C}"),
+            ("-(5{°C})", "(neg 5{°C})"),
             ("a-5{°C}", "(sum +a -5{°C})"),
             ("(2{in})^2", "(pow 2{in} 2)"),
         ] {

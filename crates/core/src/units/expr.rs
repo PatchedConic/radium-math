@@ -107,6 +107,13 @@ impl UnitExpr {
         }
     }
 
+    /// True for Δ°C or Δ°F alone. Inside a larger unit they mean the same as K
+    /// and °R.
+    pub fn is_difference(&self) -> bool {
+        matches!(self.0.as_slice(), [term] if term.power == Ratio::from_integer(1)
+            && term.unit.unit.symbol.starts_with("Δ°"))
+    }
+
     /// °C or °F inside a larger unit, such as W/°C, where it has no meaning.
     pub fn misplaced_offset(&self) -> Option<&'static str> {
         let term = self.0.iter().find(|term| term.unit.unit.offset.is_some())?;
