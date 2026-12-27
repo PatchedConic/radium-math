@@ -316,6 +316,22 @@ fn mth_03_typing_an_equation_shows_its_result() {
 }
 
 #[test]
+fn mth_03_a_definition_ending_with_equals_shows_its_result() {
+    let mut window = Window::new(&["$"]);
+    window.key(CTRL, Key::End);
+    window.text("F:2 kN");
+    window.key(Modifiers::NONE, Key::ArrowRight);
+    window.text("=");
+    window.settle();
+    assert_eq!(window.lines()[0], "$F:=2{kN}=");
+    let id = window.app.history.state().doc.blocks[0].id;
+    match &window.app.calculation.outcomes()[&id] {
+        Outcome::Value(shown) => assert_eq!(shown.to_string(), "2000{N}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn edt_04_cut_and_paste_keep_every_format() {
     use eframe::egui::OutputCommand;
     let mut window = Window::new(&["one", "$x/2", "two"]);

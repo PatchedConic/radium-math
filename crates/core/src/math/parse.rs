@@ -37,6 +37,12 @@ pub fn parse_region(row: &MathRow) -> ParsedRegion {
         .and_then(|()| match split_definition(row) {
             Some((target, value)) => {
                 let (name, params) = parse_target(target)?;
+                let (value, shows_result) = split_result(value);
+                if shows_result && !params.is_empty() {
+                    return syntax(
+                        "A function has no single value to show. Remove the = at the end.",
+                    );
+                }
                 let expr = parse_sum(value)?;
                 Ok(Region::Definition { name, params, expr })
             }
@@ -58,13 +64,31 @@ pub fn defined_name(row: &MathRow) -> Option<Name> {
     matches!(parser.peek(), None | Some(MathNode::Paren(_))).then_some(name)
 }
 
+/// True if the region shows its value: any region but a definition without an
+/// = at the end.
+pub fn shows_result(row: &MathRow) -> bool {
+    split_definition(row).is_none_or(|(_, value)| split_result(value).1)
+}
+
+/// Where the := of a definition is.
+pub(super) fn definition_sign(nodes: &[MathNode]) -> Option<usize> {
+    nodes
+        .windows(2)
+        .position(|pair| pair[0].is_char(':') && pair[1].is_char('='))
+}
+
 /// What comes before and after the := of a definition.
 fn split_definition(row: &MathRow) -> Option<(&[MathNode], &[MathNode])> {
-    let at = row
-        .0
-        .windows(2)
-        .position(|pair| pair[0].is_char(':') && pair[1].is_char('='))?;
+    let at = definition_sign(&row.0)?;
     Some((&row.0[..at], &row.0[at + 2..]))
+}
+
+/// The value of a definition without the = at its end, and whether it has one.
+fn split_result(value: &[MathNode]) -> (&[MathNode], bool) {
+    match value {
+        [value @ .., MathNode::Char('=')] => (value, true),
+        _ => (value, false),
+    }
 }
 
 /// An evaluation or a check.
@@ -737,6 +761,28 @@ mod tests {
                 panic!("{text} is not a check");
             };
             assert_eq!(comparison, expected);
+        }
+    }
+
+    #[test]
+    fn mth_03_a_definition_can_end_with_an_equals_sign() {
+        assert_eq!(parse("A:=2*b=").region, parse("A:=2*b").region);
+        assert_eq!(parse("A:=2*b=").defines.as_deref(), Some("A"));
+        for (text, shows) in [
+            ("A:=2", false),
+            ("A:=", false),
+            ("A:=2=", true),
+            ("2=", true),
+        ] {
+            assert_eq!(shows_result(&text.parse().unwrap()), shows, "{text}");
+        }
+        for (text, part) in [
+            ("A:==", "missing"),
+            ("A:=2==", "does not belong"),
+            ("A:=b=2", "does not belong"),
+            ("f(x):=x=", "no single value"),
+        ] {
+            assert!(message(text).contains(part), "{text}: {}", message(text));
         }
     }
 

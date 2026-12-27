@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use super::quantity::{Quantity, TempKind};
 use super::walk::RegionResult;
 use crate::error::{ErrorCode, MathError};
-use crate::math::{MathRow, defined_name, parse_unit};
+use crate::math::{MathRow, parse_unit, shows_result};
 use crate::numfmt::{FormattedNumber, NumberFormat, format_number};
 use crate::units::dimension::Base;
 use crate::units::expr::UnitTerm;
@@ -31,7 +31,7 @@ pub struct Shown {
 /// What to show with a math region.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {
-    /// A definition, which needs no result.
+    /// A definition without `=` at the end, which needs no result.
     Nothing,
     Value(Shown),
     Check(bool),
@@ -189,7 +189,7 @@ pub fn outcome(
         _ => Outcome::Error(error.message.clone()),
     };
     match result {
-        RegionResult::Value(_) if defined_name(row).is_some() => Outcome::Nothing,
+        RegionResult::Value(_) if !shows_result(row) => Outcome::Nothing,
         RegionResult::Value(value) => match show(value, None, system, format) {
             Ok(shown) => Outcome::Value(shown),
             Err(error) => failed(&error),
@@ -381,6 +381,7 @@ mod tests {
         let value = || RegionResult::Value(Quantity::number(2.0).unwrap());
         assert_eq!(show("x:=2", value()), Outcome::Nothing);
         assert!(matches!(show("2=", value()), Outcome::Value(_)));
+        assert!(matches!(show("x:=2=", value()), Outcome::Value(_)));
         assert_eq!(show("1<2", RegionResult::Check(true)), Outcome::Check(true));
         let error = |code| RegionResult::Error(MathError::new(code, "why"));
         let incomplete = show("2", error(ErrorCode::Incomplete));

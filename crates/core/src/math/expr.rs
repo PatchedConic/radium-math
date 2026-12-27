@@ -66,7 +66,8 @@ pub enum Comparison {
 /// What a whole math region says.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Region {
-    /// `name := expr`, or `name(params) := expr`.
+    /// `name := expr`, or `name(params) := expr`. The first can end with `=`,
+    /// which shows its value.
     Definition {
         name: Name,
         params: Vec<Name>,

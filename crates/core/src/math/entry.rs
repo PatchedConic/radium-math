@@ -4,6 +4,7 @@
 //! nothing. No change can take a tree beyond the size and depth limits (SEC-05).
 
 use super::caret::{MathCaret, Step};
+use super::parse::definition_sign;
 use super::tree::{BigOp, MathNode, MathRow, Part, is_symbol_char, is_word_char};
 
 /// Greek letters, typed by name. Those that look like Latin letters are left out.
@@ -232,7 +233,28 @@ impl MathEdit {
         if !is_word_char(typed) && !is_symbol_char(typed) {
             return None;
         }
+        let is_outermost = self.caret.path.is_empty();
         let (row, at) = self.here_mut()?;
+        if is_outermost && typed == ':' && definition_sign(row).is_none() {
+            // The = comes by itself, unless it is there already.
+            if !row.get(*at).is_some_and(|next| next.is_char('=')) {
+                row.insert(*at, MathNode::Char('='));
+            }
+            row.insert(*at, MathNode::Char(':'));
+            *at += 2;
+            return Some(());
+        }
+        if is_outermost && typed == '=' {
+            // Typing := in full gives the same as the : alone.
+            match definition_sign(row) {
+                Some(sign) if *at == sign + 2 => return Some(()),
+                Some(sign) if *at == sign + 1 => {
+                    *at += 1;
+                    return Some(());
+                }
+                Some(_) | None => {}
+            }
+        }
         let before = at.checked_sub(1).and_then(|before| row.get_mut(before));
         match (before, typed) {
             (Some(MathNode::Char(c @ '<')), '=') => *c = '≤',
@@ -410,7 +432,8 @@ impl MathEdit {
 
     /// The Backspace key. At the end of a structure it goes in, and at the start
     /// of a part it removes the structure but keeps what is in it. With `word`,
-    /// it deletes a whole name, number or structure. `None` at the start.
+    /// it deletes a whole name, number or structure. The := of a definition goes
+    /// in one step, as it came. `None` at the start.
     pub fn deleted_before(&self, word: bool) -> Option<MathEdit> {
         let mut edit = self.clone();
         let end = edit.caret.index;
@@ -418,6 +441,14 @@ impl MathEdit {
             return edit.unwrapped();
         };
         let row = edit.here()?;
+        if edit.caret.path.is_empty()
+            && let Some(sign) = definition_sign(&row.0)
+            && end == sign + 2
+        {
+            edit.here_mut()?.0.drain(sign..end);
+            edit.caret.index = sign;
+            return Some(edit);
+        }
         if word {
             let start = row.word_start(end).min(before);
             edit.here_mut()?.0.drain(start..end);
@@ -615,6 +646,27 @@ mod tests {
             assert_eq!(edit.unwrap().row.to_string(), both);
         }
         assert_eq!(keys("a").typed('#'), None);
+    }
+
+    #[test]
+    fn mth_01_a_colon_types_the_whole_definition_sign() {
+        check("x:2", "x:=2");
+        check("x:=2", "x:=2");
+        check("x:2=", "x:=2=");
+        check("sigma_max:F", "σ_max:=F");
+        // An = that is there already is used.
+        check("x=<:2", "x:=2");
+        check("x:<=2", "x:=2");
+        // Backspace takes both, and anything else can follow.
+        check("x:#", "x");
+        check("x:#=", "x=");
+        // Only the first one, and only outside structures.
+        check("x:2:", "x:=2:");
+        check("(a:", "(a:)");
+        assert_eq!(
+            keys("x:").deleted_before(true).unwrap().row.to_string(),
+            "x"
+        );
     }
 
     #[test]

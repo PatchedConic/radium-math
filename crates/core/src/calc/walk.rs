@@ -352,6 +352,9 @@ mod tests {
         assert_eq!(results[2], number(2.0));
         assert_error(&results[3], ErrorCode::UnknownName, "c is not defined");
         // A definition does not see itself.
+        // An = at the end of a definition changes nothing below it.
+        let shown = run(&["a:=2=", "a*3="]);
+        assert_eq!(shown, [number(2.0), number(6.0)]);
         let own = run(&["a:=a+1"]);
         assert_error(&own[0], ErrorCode::UnknownName, "a is not defined");
     }

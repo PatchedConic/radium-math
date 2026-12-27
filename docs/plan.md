@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (review, CI)
+Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T12
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -113,7 +113,7 @@ These decisions are fixed for v1. Changing one means updating this table and add
 | D9 | Users and platforms | Single user, desktop only | Keeps the document model, IDs and undo simple | — |
 | D10 | Typesetting | Typst for both the screen and PDF | One layout engine, so the two agree | — |
 | D11 | Unit entry | Units have their own slot, opened by Space after a number | A unit is never confused with a variable: m is either a meter or a mass | — |
-| D12 | Math syntax | `:=` defines, `=` evaluates | Familiar from Mathcad, and unambiguous | — |
+| D12 | Math syntax | `:=` defines, `=` evaluates; a definition can also end with `=` to show its value | Familiar from Mathcad, and unambiguous | — |
 | D13 | Page model | Continuous editing with page-break markers, plus a paged preview | Far simpler than reflowing text across pages while typing | — |
 | D14 | License | MIT; every dependency must be compatible (no GPL) | Keeps the project open | — |
 
@@ -126,7 +126,7 @@ A document is an ordered list of blocks plus metadata and a theme. User input is
 | Document | Metadata (title, number, revision, author, checker), theme, page setup, and an ordered list of blocks |
 | Block | One unit of content with a stable unique ID. v1 types: heading, paragraph, list item, math region, image, page break |
 | Math region | A block holding one math expression (stored as plain text, D4) of a given kind: definition, evaluation, or check |
-| Definition | `name := expr` — binds `name` for every block below it |
+| Definition | `name := expr` — binds `name` for every block below it. With `=` at the end, it also displays the value |
 | Evaluation | `expr =` — displays the computed result |
 | Check | A boolean condition (e.g. MS ≥ 0) displayed as pass or fail |
 | Scope | Symbols visible at a block: all definitions above it, latest definition wins |
@@ -476,7 +476,7 @@ struct Format { bold: bool, italic: bool, underline: bool, code: bool,
                 script: Option<TextScript>, link: Option<String> }
 ```
 
-- **A math region is one row.** Its text decides its kind: `A:=…` defines, `…=` evaluates, and a comparison such as `MS≥0` checks. The parser reports the kind, so it cannot disagree with the text.
+- **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `…=` evaluates, and a comparison such as `MS≥0` checks. The parser reports the kind, so it cannot disagree with the text.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
@@ -625,6 +625,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 ### 13.6 Math entry
 
 - **Keys.** Space after a number, `)` or a fraction opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name, and convert when the name ends.
+- **`:` types `:=`.** An `=` typed after it is ignored, and Backspace removes both characters. This applies to the first `:` outside any structure.
 - **Structures by name.** `sqrt(`, `cbrt(`, `nthroot(`, `sum(` and `int(` insert the structure. Tab goes to the next empty part, or out of the structure if there is none.
 - **Subscripts end by themselves.** A subscript can hold only letters, digits and commas, so any other key continues after it: `sigma_max:=`. A power stays open, because it can hold a sum.
 - **Units are suggested** while one is typed. Up and Down choose, Tab takes the first or chosen one, and Enter takes only a chosen one. So `5 m` followed by Enter stays 5 m.
@@ -953,8 +954,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [x] M3-T9 Autosave and recovery (EDT-05).
 - [x] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
+- [x] M3-T11 `=` at the end of a definition shows its value; `:` types `:=` (MTH-01 natural-notation entry; MTH-03 result beside expression). Asked for by the user before the M3 review.
+- [ ] M3-T12 Display unit of a result, typed in the math block (UNT-03 display unit). Moved from M4-T2.
 
-**State on 2026-12-26.** T1 to T10 are done.
+**State on 2026-12-26.** T1 to T11 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Exit criterion:** met under X11 in WSL. A document was written, saved and opened again, and another was recovered after `kill -9`.
@@ -966,7 +969,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 ### M4 Engineering completeness
 
 - [ ] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
-- [ ] M4-T2 Display unit and number format per region in the UI (UNT-03 display unit; MTH-11 number format).
+- [ ] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [ ] M4-T3 User-defined functions (MTH-08).
 - [ ] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Needs Q13.
 - [ ] M4-T5 Settle Q6, then implement show-work (MTH-10 formula, substituted values, result).
@@ -1011,3 +1014,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Started M3. The user settled Q14 (allow `zenity`, which changes SEC-09), Q16 (break wide equations at operators) and the 30 s autosave interval in Q9, and put off the Fedora Wayland test. The reasons are in Sections 13.5 and 17.
 - 2026-12-25: Stopped M3 after T3. Its section records what works, what is untested, and the planned approach for T4 to T10.
 - 2026-12-26: Continued M3. The file format uses our own zip code instead of the `zip` crate, because of security advisories (Section 17). D8 (one zip file) is unchanged.
+- 2026-12-26: The user added two tasks to M3 before its review. M3-T11 changes D12 (math syntax): a definition can end with `=` to show its value, so that no second math block is needed. M3-T12 takes the display unit (UNT-03) from M4-T2.
