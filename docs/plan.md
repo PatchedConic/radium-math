@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T10
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (speed, review, CI)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -638,7 +638,10 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 - **The clipboard holds Markdown** (EDT-04, copy and paste), with two extensions: a math block is a line `$$…$$` in the math text syntax, and `<u>`, `<sub>` and `<sup>` mark underline and scripts. Copying within one block of plain text gives exactly those characters.
 - **Pasting.** The app remembers what it copied last, so pasting it back loses nothing. Any other text is read as Markdown: as in standard Markdown, single line breaks join lines, and a blank line starts a new block. Content without a type in the model becomes plain text or is dropped (SEC-12, paste reduced to the model). Text over 4 MB is refused.
 - **Pasting into math.** A single line must be math in the text syntax. Otherwise nothing changes, and a message says why.
-- **Links** (SEC-09, no other processes except the browser). A clicked link shows its address before it opens in the default browser, and only http, https and mailto links open.
+- **Links** (SEC-09, no other processes except the browser). Clicking a link puts the caret in it, and a bar below the document then shows its address, with buttons to open and to change it. Only http, https and mailto links open.
+  - **Decision, 2026-12-26:** start the browser through the system's own launcher (`xdg-open` on Linux, `open` on macOS, `rundll32` on Windows), without a shell and without a new crate.
+  - **Rationale:** a crate for this would do the same. The address is checked again just before.
+  - **Revisit if** a supported system has no such launcher.
 
 ## 14. Evaluation engine
 
@@ -949,18 +952,13 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [x] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [x] M3-T9 Autosave and recovery (EDT-05).
-- [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
+- [x] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T9 are done.
+**State on 2026-12-26.** T1 to T10 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
-- **Does not work yet:** links cannot be set or opened until T10.
 - **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
-
-**Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
-
-- **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.
 
 ### M4 Engineering completeness
 

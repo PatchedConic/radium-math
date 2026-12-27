@@ -19,6 +19,7 @@ pub use format::{Mark, TextKind};
 pub use history::History;
 pub use text::boundaries;
 
+use crate::calc::UnitSystem;
 use crate::doc::{BlockId, BlockKind, Document, Format, Text};
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathEdit, Step, Template};
@@ -203,6 +204,8 @@ pub enum Action {
     ToggleMark(Mark),
     /// Links the selection to an address, or removes the link.
     SetLink(Option<String>),
+    /// Sets the units for results that have none of their own (UNT-04).
+    SetUnits(UnitSystem),
     /// Changes the kind of the selected blocks, or back to paragraphs.
     SetTextKind(TextKind),
     /// Moves list items one level in or out.
@@ -284,6 +287,7 @@ pub fn apply(state: &State, action: Action) -> State {
         }
         Action::ToggleMark(mark) => state.toggle_mark(mark),
         Action::SetLink(address) => state.set_link(address),
+        Action::SetUnits(units) => state.doc.settings.units = units,
         Action::SetTextKind(kind) => state.set_text_kind(kind),
         Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),

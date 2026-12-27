@@ -309,8 +309,10 @@ impl Canvas {
                 self.cut(history);
                 return true;
             }
-            // Only the window can ask for the clipboard and for files.
+            // Only the window can ask for the clipboard, files and links.
             Command::Paste
+            | Command::EditLink
+            | Command::OpenLink
             | Command::New
             | Command::Open
             | Command::Save
@@ -321,6 +323,8 @@ impl Canvas {
             Command::Kind(kind) => Action::SetTextKind(kind),
             Command::Indent { deeper } => Action::Indent { deeper },
             Command::InsertMath => Action::InsertBlock(BlockKind::Math(MathRow::default())),
+            Command::InsertTemplate(template) => Action::InsertTemplate(template),
+            Command::Units(units) => Action::SetUnits(units),
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
             Command::DeleteBlocks => Action::DeleteBlocks,
         };

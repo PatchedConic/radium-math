@@ -14,6 +14,7 @@ mod canvas;
 mod commands;
 mod dialogs;
 mod files;
+mod links;
 mod recovery;
 mod session;
 mod strip;

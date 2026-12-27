@@ -3,7 +3,9 @@
 //! keyboard (EDT-06).
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
+use radium_core::calc::UnitSystem;
 use radium_core::edit::{Mark, TextKind};
+use radium_core::math::Template;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
@@ -20,9 +22,19 @@ pub enum Command {
     SelectAll,
     Mark(Mark),
     Kind(TextKind),
-    Indent { deeper: bool },
+    Indent {
+        deeper: bool,
+    },
     InsertMath,
-    MoveBlocks { down: bool },
+    InsertTemplate(Template),
+    /// Asks for the address of a link.
+    EditLink,
+    /// Opens the link at the caret in the browser.
+    OpenLink,
+    Units(UnitSystem),
+    MoveBlocks {
+        down: bool,
+    },
     DeleteBlocks,
 }
 
@@ -31,6 +43,8 @@ pub struct Entry {
     pub command: Command,
     pub name: &'static str,
     pub shortcut: Option<KeyboardShortcut>,
+    /// What to type in math instead of using the menu.
+    pub typed: Option<&'static str>,
 }
 
 pub struct Menu {
@@ -49,12 +63,22 @@ const fn entry(command: Command, name: &'static str, modifiers: Modifiers, key: 
         command,
         name,
         shortcut: Some(KeyboardShortcut::new(modifiers, key)),
+        typed: None,
+    }
+}
+
+const fn template(template: Template, name: &'static str, typed: &'static str) -> Entry {
+    Entry {
+        command: Command::InsertTemplate(template),
+        name,
+        shortcut: None,
+        typed: Some(typed),
     }
 }
 
 use Command as C;
 
-pub const MENUS: [Menu; 4] = [
+pub const MENUS: [Menu; 5] = [
     Menu {
         title: "File",
         groups: &[
@@ -101,7 +125,25 @@ pub const MENUS: [Menu; 4] = [
     },
     Menu {
         title: "Insert",
-        groups: &[&[entry(C::InsertMath, "Math", CTRL, Key::M)]],
+        groups: &[
+            &[
+                entry(C::InsertMath, "Math", CTRL, Key::M),
+                entry(C::EditLink, "Link…", CTRL, Key::K),
+                entry(C::OpenLink, "Open link", CTRL_SHIFT, Key::O),
+            ],
+            &[
+                template(Template::Fraction, "Fraction", "/"),
+                template(Template::Power, "Power", "^"),
+                template(Template::Subscript, "Subscripted name", "_"),
+                template(Template::Parentheses, "Parentheses", "("),
+                template(Template::SquareRoot, "Square root", "sqrt("),
+                template(Template::CubeRoot, "Cube root", "cbrt("),
+                template(Template::Root, "Other root", "nthroot("),
+                template(Template::Sum, "Sum", "sum("),
+                template(Template::Integral, "Integral", "int("),
+                template(Template::Unit, "Unit", "Space"),
+            ],
+        ],
     },
     Menu {
         title: "Format",
@@ -174,14 +216,63 @@ pub const MENUS: [Menu; 4] = [
             ],
         ],
     },
+    Menu {
+        title: "Document",
+        groups: &[&[
+            entry(C::Units(UnitSystem::Si), "SI units", CTRL_ALT, Key::S),
+            entry(
+                C::Units(UnitSystem::UsCustomary),
+                "US customary units",
+                CTRL_ALT,
+                Key::U,
+            ),
+        ]],
+    },
+];
+
+/// The buttons above the document, with their labels. The kinds of text are in a
+/// list before them.
+pub const TOOLBAR: &[&[(Command, &str)]] = &[
+    &[
+        (C::Mark(Mark::Bold), "B"),
+        (C::Mark(Mark::Italic), "I"),
+        (C::Mark(Mark::Underline), "U"),
+    ],
+    &[
+        (C::Kind(TextKind::List { ordered: false }), "• List"),
+        (C::Kind(TextKind::List { ordered: true }), "1. List"),
+        (C::EditLink, "Link"),
+    ],
+    &[
+        (C::InsertMath, "Math"),
+        (C::InsertTemplate(Template::Fraction), "a/b"),
+        (C::InsertTemplate(Template::Power), "x²"),
+        (C::InsertTemplate(Template::SquareRoot), "√"),
+        (C::InsertTemplate(Template::Sum), "∑"),
+        (C::InsertTemplate(Template::Integral), "∫"),
+    ],
+];
+
+/// The kinds of text in the list of the toolbar.
+pub const KINDS: [TextKind; 5] = [
+    TextKind::Paragraph,
+    TextKind::Heading(1),
+    TextKind::Heading(2),
+    TextKind::Heading(3),
+    TextKind::Heading(4),
 ];
 
 /// Also Redo, because many Windows programs use it.
 const SECOND_REDO: Entry = entry(C::Redo, "Redo", CTRL, Key::Y);
 
-/// Every entry with a shortcut.
+/// The menu entry for a command.
+pub fn entry_for(command: Command) -> Option<&'static Entry> {
+    entries().find(|entry| entry.command == command)
+}
+
+/// Every menu entry, and the second shortcut for Redo.
 pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    static MENUS: [Menu; 4] = self::MENUS;
+    static MENUS: [Menu; 5] = self::MENUS;
     let entries = MENUS
         .iter()
         .flat_map(|menu| menu.groups.iter().copied().flatten());
@@ -204,15 +295,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn edt_06_every_menu_entry_has_its_own_shortcut() {
+    fn edt_06_every_command_can_be_given_by_keyboard() {
         let mut seen = Vec::new();
         for entry in entries() {
-            let shortcut = entry.shortcut.expect(entry.name);
+            let Some(shortcut) = entry.shortcut else {
+                assert!(entry.typed.is_some(), "{} needs the mouse", entry.name);
+                continue;
+            };
             assert!(!seen.contains(&shortcut), "{} is used twice", entry.name);
             seen.push(shortcut);
             let found = for_key(shortcut.modifiers, shortcut.logical_key);
             assert_eq!(found, Some(entry.command));
         }
         assert_eq!(for_key(Modifiers::NONE, Key::Z), None);
+        let buttons = TOOLBAR
+            .iter()
+            .copied()
+            .flatten()
+            .map(|(command, _)| *command);
+        for command in buttons.chain(KINDS.map(Command::Kind)) {
+            assert!(entry_for(command).is_some(), "{command:?} is in no menu");
+        }
     }
 }

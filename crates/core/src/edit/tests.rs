@@ -640,6 +640,8 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
             .prop_map(|text| Action::Paste(crate::markdown::read(text))),
         1 => prop::sample::select(vec![Template::Fraction, Template::Sum, Template::Unit])
             .prop_map(Action::InsertTemplate),
+        1 => prop::sample::select(vec![UnitSystem::Si, UnitSystem::UsCustomary])
+            .prop_map(Action::SetUnits),
     ]
 }
 
@@ -862,4 +864,16 @@ fn sec_05_a_paste_cannot_pass_the_limits() {
     let read = start.read_clip(&long).unwrap();
     assert_eq!(apply(&start, Action::Paste(read)), start);
     assert!(start.read_clip(&"a".repeat(MAX_PASTE + 1)).is_err());
+}
+
+#[test]
+fn unt_04_the_unit_system_can_be_set_and_undone() {
+    let mut history = History::new(at(&["a"], t(0, 0)));
+    history.act(Action::SetUnits(UnitSystem::UsCustomary));
+    assert_eq!(history.state().doc.settings.units, UnitSystem::UsCustomary);
+    // Setting it again is not a step of its own.
+    history.act(Action::SetUnits(UnitSystem::UsCustomary));
+    history.undo();
+    assert_eq!(history.state().doc.settings.units, UnitSystem::Si);
+    assert!(!history.can_undo());
 }

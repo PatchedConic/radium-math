@@ -2,14 +2,17 @@
 
 use std::path::PathBuf;
 
-use eframe::egui::{self, Button, CentralPanel, Frame, Panel, Theme, ViewportCommand};
+use eframe::egui::{
+    self, Button, CentralPanel, ComboBox, Frame, Panel, RichText, Theme, ViewportCommand,
+};
 use radium_core::doc::Document;
-use radium_core::edit::{History, State};
+use radium_core::edit::{Action, History, Mark, State, TextKind};
 
 use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
-use crate::commands::{Command, MENUS};
+use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, entry_for};
 use crate::dialogs;
+use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::recovery::Recovery;
 use crate::session::{Session, Update};
 
@@ -20,6 +23,8 @@ pub struct RadiumApp {
     calculation: CalcThread,
     session: Session,
     recovery: Recovery,
+    link_dialog: Option<LinkDialog>,
+    open_link: Opener,
 }
 
 impl RadiumApp {
@@ -35,6 +40,8 @@ impl RadiumApp {
             canvas: Canvas::new(),
             calculation: CalcThread::new(context),
             recovery,
+            link_dialog: None,
+            open_link: Box::new(links::open),
         };
         if let Some(file) = file {
             let update = app.session.open_path(file, &mut app.history);
@@ -64,6 +71,17 @@ impl RadiumApp {
             Command::Save => self.session.save(&history.state().doc),
             Command::SaveAs => self.session.save_as(),
             Command::Quit => self.session.quit(history),
+            Command::EditLink => {
+                self.link_dialog = Some(LinkDialog::new(history.state().link()));
+                Update::default()
+            }
+            Command::OpenLink => Update {
+                message: history
+                    .state()
+                    .link()
+                    .and_then(|address| (self.open_link)(address).err()),
+                is_replaced: false,
+            },
             Command::Paste => {
                 // The text arrives as an event in the next frame.
                 let request = ViewportCommand::RequestPaste;
@@ -80,6 +98,8 @@ impl RadiumApp {
             | Command::Kind(_)
             | Command::Indent { .. }
             | Command::InsertMath
+            | Command::InsertTemplate(_)
+            | Command::Units(_)
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => Update::default(),
         };
@@ -93,6 +113,8 @@ impl RadiumApp {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
             Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
+            Command::EditLink => self.history.state().focus_kind().text().is_some(),
+            Command::OpenLink => self.history.state().link().is_some(),
             Command::New
             | Command::Open
             | Command::Save
@@ -104,8 +126,116 @@ impl RadiumApp {
             | Command::Kind(_)
             | Command::Indent { .. }
             | Command::InsertMath
+            | Command::InsertTemplate(_)
+            | Command::Units(_)
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
+        }
+    }
+
+    /// True for a format that the text at the caret has, or a setting that the
+    /// document has.
+    fn is_on(&self, command: Command) -> bool {
+        let state = self.history.state();
+        match command {
+            Command::Mark(mark) => state.has_mark(mark),
+            Command::Kind(kind) => TextKind::of(state.focus_kind()) == Some(kind),
+            Command::EditLink => state.link().is_some(),
+            Command::Units(units) => state.doc.settings.units == units,
+            Command::New
+            | Command::Open
+            | Command::Save
+            | Command::SaveAs
+            | Command::Quit
+            | Command::Undo
+            | Command::Redo
+            | Command::Cut
+            | Command::Copy
+            | Command::Paste
+            | Command::SelectAll
+            | Command::Indent { .. }
+            | Command::InsertMath
+            | Command::InsertTemplate(_)
+            | Command::OpenLink
+            | Command::MoveBlocks { .. }
+            | Command::DeleteBlocks => false,
+        }
+    }
+
+    fn show_toolbar(&self, ui: &mut egui::Ui) -> Option<Command> {
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            let name = |command| entry_for(command).map_or("", |entry| entry.name);
+            let current = KINDS
+                .into_iter()
+                .find(|kind| self.is_on(Command::Kind(*kind)));
+            // In a list or in math there is no name to show.
+            ComboBox::from_id_salt("kind")
+                .selected_text(current.map_or("", |kind| name(Command::Kind(kind))))
+                .show_ui(ui, |ui| {
+                    for kind in KINDS {
+                        let command = Command::Kind(kind);
+                        let is_on = current == Some(kind);
+                        if ui.selectable_label(is_on, name(command)).clicked() {
+                            chosen = Some(command);
+                        }
+                    }
+                });
+            for group in TOOLBAR {
+                ui.separator();
+                for (command, label) in *group {
+                    let mut label = RichText::new(*label);
+                    if *command == Command::Mark(Mark::Bold) {
+                        label = label.strong();
+                    } else if *command == Command::Mark(Mark::Italic) {
+                        label = label.italics();
+                    } else if *command == Command::Mark(Mark::Underline) {
+                        label = label.underline();
+                    }
+                    let button = Button::selectable(self.is_on(*command), label);
+                    let mut response = ui.add_enabled(self.is_enabled(*command), button);
+                    if let Some(entry) = entry_for(*command) {
+                        let keys = keys_for(ui, entry);
+                        response = response.on_hover_text(format!("{} ({keys})", entry.name));
+                    }
+                    if response.clicked() {
+                        chosen = Some(*command);
+                    }
+                }
+            }
+        });
+        chosen
+    }
+
+    /// The address of the link at the caret, so that the user sees it before
+    /// opening it (SEC-09).
+    fn show_link(&self, ui: &mut egui::Ui) -> Option<Command> {
+        let address = self.history.state().link()?.to_owned();
+        let mut chosen = None;
+        Panel::bottom("link").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (command, text) in [(Command::OpenLink, "Open"), (Command::EditLink, "Change")]
+                {
+                    if ui.button(text).clicked() {
+                        chosen = Some(command);
+                    }
+                }
+                ui.label(address);
+            });
+        });
+        chosen
+    }
+
+    fn show_link_dialog(&mut self) {
+        let answer = self
+            .link_dialog
+            .as_mut()
+            .and_then(|d| d.show(&self.context));
+        let Some(answer) = answer else { return };
+        self.link_dialog = None;
+        match answer {
+            Answer::Set(address) => self.canvas.act(&mut self.history, Action::SetLink(address)),
+            Answer::Cancel => {}
         }
     }
 
@@ -119,10 +249,8 @@ impl RadiumApp {
                             ui.separator();
                         }
                         for entry in *group {
-                            let mut button = Button::new(entry.name);
-                            if let Some(shortcut) = &entry.shortcut {
-                                button = button.shortcut_text(ui.ctx().format_shortcut(shortcut));
-                            }
+                            let button = Button::selectable(self.is_on(entry.command), entry.name)
+                                .shortcut_text(keys_for(ui, entry));
                             let enabled = self.is_enabled(entry.command);
                             if ui.add_enabled(enabled, button).clicked() {
                                 chosen = Some(entry.command);
@@ -175,7 +303,7 @@ impl RadiumApp {
     }
 
     fn is_asking(&self) -> bool {
-        self.recovery.is_asking() || self.session.is_asking()
+        self.recovery.is_asking() || self.session.is_asking() || self.link_dialog.is_some()
     }
 
     /// Shows everything in the window. Tests call this without a window.
@@ -191,11 +319,16 @@ impl RadiumApp {
             Some(Err(message)) => self.canvas.notify(message),
             None => {}
         }
+        self.show_link_dialog();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();
         }
-        let chosen = Panel::top("menus").show(ui, |ui| self.show_menus(ui)).inner;
-        if let Some(command) = chosen {
+        let from_menu = Panel::top("menus").show(ui, |ui| self.show_menus(ui)).inner;
+        let from_toolbar = Panel::top("toolbar")
+            .show(ui, |ui| self.show_toolbar(ui))
+            .inner;
+        let from_link = self.show_link(ui);
+        for command in [from_menu, from_toolbar, from_link].into_iter().flatten() {
             self.run(command);
         }
         if let Some(message) = self.canvas.notice().map(str::to_owned) {
@@ -226,6 +359,15 @@ impl RadiumApp {
                 ui.ctx().request_repaint();
             }
         });
+    }
+}
+
+/// The keys for a menu entry, as text.
+fn keys_for(ui: &egui::Ui, entry: &Entry) -> String {
+    match (&entry.shortcut, entry.typed) {
+        (Some(shortcut), _) => ui.ctx().format_shortcut(shortcut),
+        (None, Some(typed)) => typed.to_owned(),
+        (None, None) => String::new(),
     }
 }
 

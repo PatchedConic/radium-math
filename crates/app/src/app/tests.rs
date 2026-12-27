@@ -8,6 +8,7 @@ use eframe::egui::{
 use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place};
+use radium_core::math::Template;
 
 use super::*;
 
@@ -154,6 +155,7 @@ impl Window {
 }
 
 const CTRL: Modifiers = Modifiers::COMMAND;
+const CTRL_SHIFT: Modifiers = CTRL.plus(Modifiers::SHIFT);
 const SHIFT: Modifiers = Modifiers::SHIFT;
 
 #[test]
@@ -510,4 +512,83 @@ fn edt_05_work_is_restored_after_a_crash() {
     window.app.close();
     drop(window);
     assert!(!start().is_asking());
+}
+
+#[test]
+fn txt_01_a_link_is_set_shown_opened_and_removed() {
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut window = Window::new(&["one two"]);
+    let log = opened.clone();
+    window.app.open_link = Box::new(move |address| {
+        log.borrow_mut().push(address.to_owned());
+        Err("no browser".into())
+    });
+    // Without a link there is nothing to open.
+    window.key(CTRL_SHIFT, Key::O);
+    window.key(Modifiers::CTRL | Modifiers::SHIFT, Key::ArrowRight);
+    window.key(CTRL, Key::K);
+    window.frame(vec![]);
+    window.text("example.com");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    let link = |window: &Window| window.app.history.state().link().map(str::to_owned);
+    assert_eq!(link(&window).as_deref(), Some("https://example.com"));
+    assert_eq!(window.lines(), ["one two"]);
+    assert!(opened.borrow().is_empty());
+    window.key(CTRL_SHIFT, Key::O);
+    assert_eq!(*opened.borrow(), ["https://example.com"]);
+    assert_eq!(window.app.canvas.notice(), Some("no browser"));
+    // Escape changes nothing. "Remove link" is the second button.
+    window.key(CTRL, Key::K);
+    window.frame(vec![]);
+    window.text("x");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.frame(vec![]);
+    assert_eq!(link(&window).as_deref(), Some("https://example.com"));
+    window.key(CTRL, Key::K);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert_eq!(link(&window), None);
+    window.key(CTRL, Key::Z);
+    assert_eq!(link(&window).as_deref(), Some("https://example.com"));
+}
+
+#[test]
+fn edt_06_what_the_menu_says_to_type_gives_the_same() {
+    for entry in crate::commands::entries() {
+        let Some(typed) = entry.typed else { continue };
+        let is_unit = entry.command == Command::InsertTemplate(Template::Unit);
+        let typed = if is_unit { " " } else { typed };
+        let mut by_menu = Window::new(&["$5"]);
+        let mut by_keys = Window::new(&["$5"]);
+        for window in [&mut by_menu, &mut by_keys] {
+            window.key(Modifiers::NONE, Key::End);
+            if !is_unit {
+                window.text("+");
+            }
+        }
+        by_menu.app.run(entry.command);
+        by_menu.frame(vec![]);
+        for letter in typed.chars() {
+            by_keys.text(&letter.to_string());
+        }
+        assert_eq!(by_menu.lines(), by_keys.lines(), "{}", entry.name);
+        assert_eq!(by_menu.focus(), by_keys.focus(), "{}", entry.name);
+        assert_ne!(by_menu.lines(), ["5+"], "{}", entry.name);
+    }
+}
+
+#[test]
+fn unt_04_the_unit_system_changes_the_results() {
+    let mut window = Window::new(&["$1{ft}="]);
+    window.settle();
+    let shown = |window: &Window| format!("{:?}", window.app.calculation.outcomes());
+    let si = shown(&window);
+    window.key(CTRL | Modifiers::ALT, Key::U);
+    window.settle();
+    assert_ne!(shown(&window), si);
+    assert!(window.is_modified());
 }
