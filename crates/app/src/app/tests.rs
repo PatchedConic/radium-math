@@ -212,3 +212,33 @@ fn prf_02_only_blocks_near_the_window_are_kept() {
     assert!(window.focus().block < 399);
     assert!(matches!(window.focus().place, Place::Text(_)));
 }
+
+#[test]
+fn unt_01_units_are_offered_while_typing_one() {
+    let mut window = Window::new(&["$"]);
+    for key in ["5", " ", "m", "p"] {
+        window.text(key);
+    }
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(window.lines(), ["$5{MPa}"]);
+    // Without a choice, Enter ends the block and keeps what was typed.
+    window.key(Modifiers::NONE, Key::Enter);
+    for key in ["5", " ", "k"] {
+        window.text(key);
+    }
+    window.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(window.lines(), ["$5{MPa}", "$5{k}", "$"]);
+    // Tab takes the first one. Escape closes the list, and Tab then leaves the unit.
+    for key in ["5", " ", "l", "b"] {
+        window.text(key);
+    }
+    window.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(window.lines()[2], "$5{lbm}");
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.key(Modifiers::NONE, Key::Escape);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.text("+");
+    assert_eq!(window.lines()[2], "$5{lb}+");
+}

@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T4
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T5
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -439,6 +439,7 @@ radium-math/
     app/src/
       main.rs, app.rs     start, window and menus
       canvas.rs, strip.rs the document on screen
+      unit_menu.rs        units offered while typing one
       commands.rs         names and shortcuts of all commands
       files.rs, calc_thread.rs
   tests/
@@ -621,7 +622,10 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 
 ### 13.6 Math entry
 
-- **Keys.** Space after a number or `)` opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name.
+- **Keys.** Space after a number, `)` or a fraction opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name, and convert when the name ends.
+- **Structures by name.** `sqrt(`, `cbrt(`, `nthroot(`, `sum(` and `int(` insert the structure. Tab goes to the next empty part, or out of the structure if there is none.
+- **Subscripts end by themselves.** A subscript can hold only letters, digits and commas, so any other key continues after it: `sigma_max:=`. A power stays open, because it can hold a sum.
+- **Units are suggested** while one is typed. Up and Down choose, Tab takes the first or chosen one, and Enter takes only a chosen one. So `5 m` followed by Enter stays 5 m.
 - **Appearance.** Units are upright and variables italic, and the two never share names.
 - **Text syntax.** In files, on the clipboard and in tests, a row is one line of text: `sigma_max := F/A + 3.4{in}*k`. Writing and rereading a row gives the same row, checked by property tests (tests on many randomly generated inputs).
 - **Parser.** One parser turns a `MathRow` into an `Expr`, the tree the evaluator uses. Multi-letter names are allowed, so multiplication is always explicit: `F*A`, never `F A`.
@@ -918,7 +922,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T1 Document model, `edit::apply`, selection and undo (EDT-02 insert, delete, reorder; EDT-03 undo across all blocks; FIL-04 stable block IDs; PLT-02 tested without a window).
 - [x] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
 - [x] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
-- [ ] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
+- [x] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
@@ -926,16 +930,15 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-25.** T1 to T3 are done, and work stopped before any code for T4.
+**State on 2026-12-26.** T1 to T4 are done.
 
-- **Works in the window:** typing, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
-- **Does not work yet:** typing in a math block does nothing until T4, and links cannot be set or opened until T10.
+- **Works in the window:** typing, math entry, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
+- **Does not work yet:** links cannot be set or opened until T10.
 - **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
 
-**Planned approach for T4 to T10.** These are proposals, not decisions; each can change when its task starts.
+**Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T4, math entry:** bring over the typing rules of `spike/editor` (`crates/core/src/math.rs` there). Typing `sqrt(`, `cbrt(`, `nthroot(`, `sum(` or `int(` inserts the structure. Tab goes to the next empty slot. Units are suggested from the unit registry while a unit is typed. Every edit is checked against the size and depth limits (SEC-05, bounded expressions). The empty-box click named in the task is already fixed and tested in T3.
 - **T5, calculation:** wait about 10 ms for new results after an edit. After that, show the affected regions as pending, never with an old value.
 - **T6, Markdown:** a typed shortcut converts as its own undo step, so one undo brings back the typed characters. Math is copied as `$$…$$`.
 - **T7, files:** use `zip` 8.6.0, not 9.x. Version 9 brings `libc`, `nix`, `getrandom` and `windows-sys` into core; 8.6.0 needs only `crc32fast`, `indexmap`, `memchr` and `typed-path`. Store entries uncompressed and refuse compressed ones, which rules out zip bombs (SEC-11, zip limits).

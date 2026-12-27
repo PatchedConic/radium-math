@@ -635,6 +635,9 @@ pub(super) fn any_action() -> impl Strategy<Value = Action> {
             TextKind::Paragraph, TextKind::Heading(2), TextKind::List { ordered: true },
         ]).prop_map(Action::SetTextKind),
         1 => any::<bool>().prop_map(|deeper| Action::Indent { deeper }),
+        1 => any::<bool>().prop_map(|forward| Action::NextSlot { forward }),
+        1 => prop::sample::select(vec![Template::Fraction, Template::Sum, Template::Unit])
+            .prop_map(Action::InsertTemplate),
     ]
 }
 
@@ -658,4 +661,54 @@ proptest! {
         }
         prop_assert_eq!(&history.state().doc, &first.doc);
     }
+}
+
+#[test]
+fn mth_01_typing_in_math_builds_structures() {
+    let start = at(&["$"], m(0, 0));
+    let stress = apply(&start, typed("sigma_max:=F/A"));
+    assert_eq!(lines(&stress), ["$σ_max:=F/A"]);
+    // Right leaves the denominator, and Tab does too.
+    for action in [RIGHT, Action::NextSlot { forward: true }] {
+        let after = apply(&apply(&stress, action), typed("+3 k"));
+        assert_eq!(lines(&after), ["$σ_max:=F/A+3{k}"]);
+        assert_eq!(after.unit_word().as_deref(), Some("k"));
+        let after = apply(&after, Action::CompleteUnit("kN".into()));
+        assert_eq!(lines(&after), ["$σ_max:=F/A+3{kN}"]);
+    }
+    // Typing replaces a selection, also of a whole structure.
+    let selected = state(&["$a+b/c"], m(0, 2), m(0, 3));
+    assert_eq!(lines(&apply(&selected, typed("d"))), ["$a+d"]);
+}
+
+#[test]
+fn mth_01_right_and_enter_end_a_greek_name() {
+    let state = at(&["$2*pi"], m(0, 4));
+    check(state.clone(), RIGHT, &["$2*π"], m(0, 3));
+    check(state, Action::Enter, &["$2*π", "$"], m(1, 0));
+}
+
+#[test]
+fn edt_06_a_structure_can_be_inserted_anywhere() {
+    let insert = Action::InsertTemplate(Template::SquareRoot);
+    let state = apply(&at(&["ab"], t(0, 1)), insert.clone());
+    assert_eq!(lines(&apply(&state, typed("x"))), ["ab", "$√(x)"]);
+    let state = apply(&at(&["$2*"], m(0, 2)), insert);
+    assert_eq!(lines(&apply(&state, typed("x"))), ["$2*√(x)"]);
+}
+
+#[test]
+fn edt_03_math_edits_can_be_undone() {
+    let mut history = History::new(at(&["$"], m(0, 0)));
+    history.act(typed("x"));
+    history.act(typed("/"));
+    history.act(typed("2"));
+    history.act(BACKSPACE);
+    assert_eq!(lines(history.state()), ["$x/()"]);
+    history.undo();
+    assert_eq!(lines(history.state()), ["$x/2"]);
+    history.undo();
+    assert_eq!(lines(history.state()), ["$"]);
+    history.redo();
+    assert_eq!(lines(history.state()), ["$x/2"]);
 }

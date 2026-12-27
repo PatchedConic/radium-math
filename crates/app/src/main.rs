@@ -12,6 +12,7 @@ mod app;
 mod canvas;
 mod commands;
 mod strip;
+mod unit_menu;
 
 use eframe::egui;
 

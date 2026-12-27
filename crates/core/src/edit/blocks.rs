@@ -2,7 +2,7 @@
 
 use super::{Caret, Covered, Place, State, text};
 use crate::doc::{BlockKind, Text};
-use crate::math::{MathCaret, MathRow};
+use crate::math::{MathCaret, MathEdit, MathRow};
 
 impl State {
     pub(super) fn delete_selection(&mut self) {
@@ -17,11 +17,10 @@ impl State {
                 }
                 Covered::Math(path, nodes) => {
                     let index = nodes.start;
-                    self.edit_math(first, |row| {
-                        if let Some(row) = row.at_mut(&path) {
-                            row.0.drain(nodes);
-                        }
-                    });
+                    let row = self.kind_mut(first).math_mut();
+                    if let Some(row) = row.and_then(|row| row.at_mut(&path)) {
+                        row.0.drain(nodes);
+                    }
                     self.place_caret(Caret::math(first, MathCaret { path, index }));
                 }
                 Covered::Whole | Covered::Nothing => {}
@@ -81,7 +80,18 @@ impl State {
                     None => {}
                 }
             }
-            Place::Math(_) => self.leave_math(block, forward),
+            Place::Math(_) => {
+                let delete = |edit: &MathEdit| {
+                    if forward {
+                        edit.deleted_after(word)
+                    } else {
+                        edit.deleted_before(word)
+                    }
+                };
+                if !self.edit_math(delete) {
+                    self.leave_math(block, forward);
+                }
+            }
         }
     }
 
@@ -158,6 +168,7 @@ impl State {
         if !self.selection.is_empty() {
             self.delete_selection();
         }
+        self.edit_math(MathEdit::name_ended);
         let block = self.selection.focus.block;
         let kind = self.doc.blocks[block].kind.clone();
         let at_start = self.selection.focus == self.start_of(block);

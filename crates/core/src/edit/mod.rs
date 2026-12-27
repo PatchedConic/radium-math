@@ -6,6 +6,7 @@
 mod blocks;
 mod format;
 mod history;
+mod math;
 mod text;
 
 use std::ops::Range;
@@ -17,7 +18,7 @@ pub use text::boundaries;
 
 use crate::doc::{BlockId, BlockKind, Document, Format, Text};
 use crate::math::caret::between;
-use crate::math::{MathCaret, MathRow, Step};
+use crate::math::{MathCaret, MathEdit, Step, Template};
 
 /// Where a line wraps, one text position has two places on screen: the end of
 /// one line and the start of the next. The side says which one is meant.
@@ -203,6 +204,15 @@ pub enum Action {
     Indent {
         deeper: bool,
     },
+    /// Inserts a structure into math, or into a new math block.
+    InsertTemplate(Template),
+    /// Replaces the letters of the unit being typed by a suggested one.
+    CompleteUnit(String),
+    /// The Tab key in math: to the next or previous empty part, or out of the
+    /// structure around the caret.
+    NextSlot {
+        forward: bool,
+    },
     /// Puts a new block after the current one, or in place of an empty paragraph.
     InsertBlock(BlockKind),
     /// Deletes every block that the selection touches.
@@ -271,6 +281,13 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::SetTextKind(kind) => state.set_text_kind(kind),
         Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),
+        Action::InsertTemplate(template) => state.insert_template(template),
+        Action::CompleteUnit(symbol) => {
+            state.edit_math(|edit| edit.with_unit_word(&symbol));
+        }
+        Action::NextSlot { forward } => {
+            state.edit_math(|edit| edit.next_slot(forward));
+        }
         Action::DeleteBlocks => state.delete_blocks(),
         Action::MoveBlocks { down } => state.move_blocks(down),
         Action::MoveBlocksTo { to } => state.move_blocks_to(to),
@@ -363,12 +380,6 @@ impl State {
         }
     }
 
-    fn edit_math(&mut self, block: usize, change: impl FnOnce(&mut MathRow)) {
-        if let Some(row) = self.kind_mut(block).math_mut() {
-            change(row);
-        }
-    }
-
     fn place_caret(&mut self, caret: Caret) {
         self.selection = Selection::caret(caret);
     }
@@ -387,6 +398,15 @@ impl State {
         if !extend && !self.selection.is_empty() {
             let edge = self.edge(forward);
             return self.place_caret(edge);
+        }
+        // Leaving a row also ends the name before the caret, and so does Right at
+        // the end of the expression.
+        let row_ends = |edit: &MathEdit| {
+            let row = edit.row.at(&edit.caret.path);
+            row.is_some_and(|row| row.0.len() == edit.caret.index)
+        };
+        if forward && !extend && self.math_edit().is_some_and(|edit| row_ends(&edit)) {
+            self.edit_math(MathEdit::name_ended);
         }
         if let Some(target) = self.next_caret(forward, word) {
             self.go_to(target, extend);
@@ -472,7 +492,11 @@ impl State {
         if !self.selection.is_empty() {
             self.delete_selection();
         }
-        if let Place::Text(at) = self.selection.focus.place {
+        if self.math_edit().is_some() {
+            for c in typed.chars() {
+                self.edit_math(|edit| edit.typed(c));
+            }
+        } else if let Place::Text(at) = self.selection.focus.place {
             let block = self.selection.focus.block;
             let inserted = Text::with_format(typed, format);
             let end = at.byte + inserted.len();

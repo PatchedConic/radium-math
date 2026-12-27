@@ -27,6 +27,7 @@ use radium_layout::{
 
 use crate::commands::{self, Command};
 use crate::strip::Strip;
+use crate::unit_menu::{KeyResult, UnitMenu};
 
 /// Screen units per Typst point, so that 11 pt text is easy to read.
 const ZOOM: f32 = 1.6;
@@ -162,6 +163,7 @@ pub struct Canvas {
     scroll_to: Option<f32>,
     drag: Option<Drag>,
     wants_focus: bool,
+    unit_menu: UnitMenu,
     /// Commands from the keyboard that the canvas cannot carry out itself.
     requests: Vec<Command>,
 }
@@ -179,6 +181,7 @@ impl Canvas {
             scroll_to: None,
             drag: None,
             wants_focus: true,
+            unit_menu: UnitMenu::default(),
             requests: Vec::new(),
         }
     }
@@ -203,7 +206,17 @@ impl Canvas {
     }
 
     pub fn act(&mut self, history: &mut History, action: Action) {
+        let was_typing = matches!(action, Action::Type(_) | Action::Delete { .. });
         history.act(action);
+        self.unit_menu.update(was_typing, history.state());
+        self.goal_x = None;
+        self.reveal = REVEAL_FRAMES;
+    }
+
+    /// Undoes or redoes a step.
+    fn travel(&mut self, history: &mut History, step: fn(&mut History)) {
+        step(history);
+        self.unit_menu.update(false, history.state());
         self.goal_x = None;
         self.reveal = REVEAL_FRAMES;
     }
@@ -213,15 +226,11 @@ impl Canvas {
     pub fn run(&mut self, history: &mut History, command: Command) -> bool {
         let action = match command {
             Command::Undo => {
-                history.undo();
-                self.goal_x = None;
-                self.reveal = REVEAL_FRAMES;
+                self.travel(history, History::undo);
                 return true;
             }
             Command::Redo => {
-                history.redo();
-                self.goal_x = None;
-                self.reveal = REVEAL_FRAMES;
+                self.travel(history, History::redo);
                 return true;
             }
             Command::SelectAll => Action::SelectAll,
@@ -319,19 +328,22 @@ impl Canvas {
             self.preedit = None;
             return;
         }
-        // Otherwise egui would use these keys to move the focus. Escape leaves the
-        // document, and then Tab goes through the buttons.
-        let filter = EventFilter {
+        // Otherwise egui would use these keys to move the focus. Escape closes the
+        // list of units, or else leaves the document. Then Tab goes through the
+        // buttons.
+        let mut filter = EventFilter {
             tab: true,
             horizontal_arrows: true,
             vertical_arrows: true,
-            escape: false,
+            escape: self.unit_menu.is_open(),
         };
-        ui.memory_mut(|memory| memory.set_focus_lock_filter(Self::id(), filter));
         let pixels_per_point = ui.ctx().pixels_per_point();
         for event in ui.input(|input| input.filtered_events(&filter)) {
             self.on_event(&event, history, outcomes, pixels_per_point);
         }
+        // egui reads this at the start of the next frame.
+        filter.escape = self.unit_menu.is_open();
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(Self::id(), filter));
     }
 
     fn on_event(
@@ -398,6 +410,13 @@ impl Canvas {
         outcomes: &Outcomes,
         pixels_per_point: f32,
     ) {
+        if modifiers.is_none() {
+            match self.unit_menu.on_key(key) {
+                KeyResult::Ignored => {}
+                KeyResult::Used => return,
+                KeyResult::Act(action) => return self.act(history, action),
+            }
+        }
         let extend = modifiers.shift;
         // Macs use Option for words.
         let word = modifiers.command || (cfg!(target_os = "macos") && modifiers.alt);
@@ -406,16 +425,11 @@ impl Canvas {
         }
         let action = match key {
             Key::Enter => Action::Enter,
-            Key::Tab => {
-                let is_list = matches!(
-                    TextKind::of(history.state().focus_kind()),
-                    Some(TextKind::List { .. })
-                );
-                if !is_list {
-                    return;
-                }
-                Action::Indent { deeper: !extend }
-            }
+            Key::Tab => match TextKind::of(history.state().focus_kind()) {
+                Some(TextKind::List { .. }) => Action::Indent { deeper: !extend },
+                Some(TextKind::Paragraph | TextKind::Heading(_)) => return,
+                None => Action::NextSlot { forward: !extend },
+            },
             Key::Backspace | Key::Delete => {
                 let forward = key == Key::Delete;
                 Action::Delete { forward, word }
@@ -582,7 +596,11 @@ impl Canvas {
         }
         if visible.contains(&caret.block) {
             let corner = pos2(origin.x, top_of(&self.tops, caret.block));
-            self.show_caret(ui, &view, &caret, preedit, corner);
+            let bar = self.show_caret(ui, &view, &caret, preedit, corner);
+            if let Some(action) = bar.and_then(|bar| self.unit_menu.show(ui, bar)) {
+                self.act(history, action);
+                self.take_focus();
+            }
         }
         self.on_pointer(ui, &response, &view, history, origin);
         for block in visible {
@@ -685,6 +703,7 @@ impl Canvas {
         }
     }
 
+    /// Draws the caret. Returns where it is, if the canvas has the focus.
     fn show_caret(
         &mut self,
         ui: &egui::Ui,
@@ -692,7 +711,7 @@ impl Canvas {
         caret: &Caret,
         preedit: Range<usize>,
         corner: Pos2,
-    ) {
+    ) -> Option<Rect> {
         let focus = view.state.selection.focus.place.clone();
         let cached = self.layout(view, caret.block);
         let place = |x: f64, y: f64| corner + vec2(x as f32, y as f32) * ZOOM;
@@ -713,7 +732,7 @@ impl Canvas {
                 let rect = positions
                     .caret_rect(&caret.place)
                     .or_else(|| positions.caret_rect(&focus));
-                let Some(rect) = rect else { return };
+                let rect = rect?;
                 let height = (rect.bottom - rect.top) as f32 * ZOOM;
                 Rect::from_min_size(place(rect.x, rect.top), vec2(1.5, height))
             }
@@ -731,7 +750,7 @@ impl Canvas {
             }
         }
         if !ui.memory(|memory| memory.has_focus(Self::id())) {
-            return;
+            return None;
         }
         ui.painter().rect_filled(bar, 0.0, CARET_COLOR);
         // Turns the input method on, and puts its suggestions by the caret.
@@ -743,6 +762,7 @@ impl Canvas {
                 should_interrupt_composition: false,
             });
         });
+        Some(bar)
     }
 
     fn on_pointer(
