@@ -271,6 +271,23 @@ fn prf_02_only_blocks_near_the_window_are_kept() {
 }
 
 #[test]
+fn unt_01_offered_units_stay_on_one_line() {
+    use eframe::egui::Shape;
+    let mut window = Window::new(&["$"]);
+    // The first list has only narrow names, and egui remembers its width.
+    for key in ["5", " ", "i", "*", "k"] {
+        window.text(key);
+        window.frame(vec![]);
+    }
+    let shapes = window.frame(vec![]).shapes;
+    let lines = shapes.iter().find_map(|clipped| match &clipped.shape {
+        Shape::Text(text) if text.galley.text() == "kPa" => Some(text.galley.rows.len()),
+        _ => None,
+    });
+    assert_eq!(lines, Some(1));
+}
+
+#[test]
 fn unt_01_units_are_offered_while_typing_one() {
     let mut window = Window::new(&["$"]);
     for key in ["5", " ", "m", "p"] {

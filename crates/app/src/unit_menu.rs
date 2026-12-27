@@ -1,6 +1,6 @@
 //! The list of units offered while one is typed.
 
-use eframe::egui::{self, Area, Frame, Id, Key, Order, Rect, vec2};
+use eframe::egui::{self, Area, Frame, Id, Key, Order, Rect, TextWrapMode, vec2};
 use radium_core::edit::{Action, State};
 use radium_core::units::suggest;
 
@@ -66,6 +66,8 @@ impl UnitMenu {
             .order(Order::Foreground)
             .fixed_pos(caret.left_bottom() + vec2(0.0, 4.0));
         let list = |ui: &mut egui::Ui| {
+            // A name stays on one line, and the list grows to fit it.
+            ui.style_mut().wrap_mode = Some(TextWrapMode::Extend);
             let mut clicked = None;
             for (index, unit) in self.units.iter().enumerate() {
                 let is_selected = self.selected == Some(index);
