@@ -48,7 +48,10 @@ fn json(blocks: &str) -> String {
 
 #[test]
 fn fil_01_a_written_document_is_read_back() {
-    for doc in [Document::default(), sample()] {
+    // A definition that shows its value in a chosen unit (UNT-03).
+    let shown = crate::markdown::read("$$x:=2{m}={mm}$$");
+    let shown = Document::new(Settings::default(), shown);
+    for doc in [Document::default(), sample(), shown] {
         let bytes = write(&doc).unwrap();
         assert_eq!(read(&bytes), Ok(doc.clone()));
         // FIL-05

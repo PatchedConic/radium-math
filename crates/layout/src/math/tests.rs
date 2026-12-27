@@ -5,7 +5,7 @@ use radium_core::numfmt::NumberFormat;
 /// Wide enough for every short case.
 const WIDE: f64 = 2000.0;
 
-const CASES: [&str; 24] = [
+const CASES: [&str; 26] = [
     "σ_max:=F/(A*2{in^2})",
     "σ_max^2+1",
     "",
@@ -30,6 +30,8 @@ const CASES: [&str; 24] = [
     "∫(x;0{m};L;w*x)",
     "∑(;;;)-∫(;;;)",
     "max(a,-3)≥sin(x)",
+    "F:=2{kN}={N}",
+    "F={}",
 ];
 
 fn row(text: &str) -> MathRow {
@@ -200,6 +202,62 @@ fn mth_03_the_result_stands_beside_the_expression() {
     let (page, _) = layout(&expression, &Outcome::Error(message), 480.0).unwrap();
     assert!(page.frame.height().to_pt() > bare.1 + 30.0);
     assert!(page.frame.width().to_pt() < 481.0);
+}
+
+#[test]
+fn unt_03_the_number_stands_between_the_equals_sign_and_the_unit() {
+    let expression = row("F={kN}");
+    let result = value("5{N}");
+    let inside = MathCaret {
+        path: vec![Step {
+            index: 2,
+            part: Part::Unit,
+        }],
+        index: 0,
+    };
+    let place = |outcome: &Outcome| {
+        let (page, positions) = layout(&expression, outcome, WIDE).unwrap();
+        assert_eq!(positions.stops.len(), expression.carets().len());
+        for Stop { caret, rect } in &positions.stops {
+            let y = (rect.top + rect.bottom) / 2.0;
+            assert_eq!(positions.hit(Point { x: rect.x, y }), *caret);
+        }
+        let x = positions.caret_rect(&inside).unwrap().x;
+        (x, page.frame.width().to_pt() - x)
+    };
+    let (bare, after_bare) = place(&Outcome::Nothing);
+    for outcome in [result, Outcome::Pending] {
+        let (x, after) = place(&outcome);
+        assert!(x > bare + 3.0);
+        // Nothing is drawn after the slot, so the unit is not there twice.
+        assert!((after - after_bare).abs() < 0.01);
+    }
+}
+
+#[test]
+fn unt_03_a_wide_equation_keeps_the_number_with_its_unit() {
+    let long = (0..30).map(|i| format!("alpha*x_{i}")).collect::<Vec<_>>();
+    let sum = long.join("+");
+    let mut slot_starts_a_line = false;
+    for width in (200..480).step_by(20).map(f64::from) {
+        let expression = row(&format!("y:={sum}={{MPa}}"));
+        let (page, positions) = layout(&expression, &value("123.4{MPa}"), width).unwrap();
+        // No wider than the same equation with the default unit.
+        let plain = row(&format!("y:={sum}="));
+        let (plain, _) = layout(&plain, &value("123.4{MPa}"), width).unwrap();
+        let limit = plain.frame.width().to_pt().max(width);
+        assert!(page.frame.width().to_pt() <= limit + 0.01, "{width}");
+        assert_eq!(positions.stops.len(), expression.carets().len());
+        slot_starts_a_line |= positions.breaks.last() == result_slot(&expression).as_ref();
+        for Stop { caret, rect } in &positions.stops {
+            let y = (rect.top + rect.bottom) / 2.0;
+            assert_eq!(positions.hit(Point { x: rect.x, y }), *caret);
+        }
+    }
+    assert!(
+        slot_starts_a_line,
+        "no width tried the break before the number"
+    );
 }
 
 #[test]

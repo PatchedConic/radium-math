@@ -4,7 +4,7 @@
 //! nothing. No change can take a tree beyond the size and depth limits (SEC-05).
 
 use super::caret::{MathCaret, Step};
-use super::parse::definition_sign;
+use super::parse::{definition_sign, result_slot, shows_result};
 use super::tree::{BigOp, MathNode, MathRow, Part, is_symbol_char, is_word_char};
 
 /// Greek letters, typed by name. Those that look like Latin letters are left out.
@@ -68,7 +68,8 @@ pub enum Template {
     Parentheses,
     Sum,
     Integral,
-    /// Only after a number, parentheses or a fraction.
+    /// Only after a number, parentheses or a fraction, or for the result, after
+    /// the = at the end.
     Unit,
 }
 
@@ -140,6 +141,18 @@ impl MathRow {
             | None => false,
         }
     }
+}
+
+/// True if the unit of the result may follow: after the = at the end.
+fn takes_result_unit(row: &MathRow, caret: &MathCaret) -> bool {
+    // The rest looks at the outermost row only.
+    if !caret.path.is_empty() {
+        return false;
+    }
+    let at = caret.index;
+    let is_end = at == row.0.len() || result_slot(row) == Some(at);
+    let after_equals = at.checked_sub(1).is_some_and(|at| row.0[at].is_char('='));
+    is_end && after_equals && shows_result(row)
 }
 
 impl MathCaret {
@@ -385,7 +398,10 @@ impl MathEdit {
                 (node, part)
             }
             Template::Unit => {
-                if edit.caret.is_in(Part::Unit) || !edit.here()?.takes_unit(at) {
+                if edit.caret.is_in(Part::Unit) {
+                    return None;
+                }
+                if !edit.here()?.takes_unit(at) && !takes_result_unit(&edit.row, &edit.caret) {
                     return None;
                 }
                 // Before an existing unit, the caret goes into that one.
@@ -496,6 +512,12 @@ impl MathEdit {
     fn unwrapped(mut self) -> Option<MathEdit> {
         let Step { index, part } = *self.caret.path.last()?;
         self.caret.path.pop();
+        if self.caret.path.is_empty() && result_slot(&self.row) == Some(index) {
+            // Its letters would mean nothing after the =.
+            self.row.0.remove(index);
+            self.caret.index = index;
+            return Some(self);
+        }
         let row = &mut self.row.at_mut(&self.caret.path)?.0;
         // The parts of these are filled in one after the other, so Backspace goes
         // back through them first.
@@ -709,6 +731,23 @@ mod tests {
         }
         // Going back in does not make a second slot.
         check("2 m<< k", "2{km}");
+    }
+
+    #[test]
+    fn unt_03_space_after_the_last_equals_sign_opens_a_unit_slot() {
+        check("F= kN", "F={kN}");
+        check("x:2 m>= mm", "x:=2{m}={mm}");
+        assert_eq!(keys("F= k").unit_word().as_deref(), Some("k"));
+        // Going back in does not make a second slot.
+        check("F= m<< k", "F={km}");
+        // Backspace at its start removes it, with the unit.
+        check("F= #", "F=");
+        check("F= kN<<#", "F=");
+        // The = of := shows nothing, and neither does one in the middle.
+        check("x: m", "x:=m");
+        check("(F= m", "(F=m)");
+        check("^a* ", "^(a*)");
+        check("F=2< m", "F=m2");
     }
 
     #[test]

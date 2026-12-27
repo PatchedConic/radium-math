@@ -191,7 +191,7 @@ enum Read {
 /// Runs `f`, turning a panic into an error, so that a bug in one region cannot
 /// close the app (REL-02). It cannot catch a stack overflow; the depth limits
 /// prevent those.
-fn contain<T>(f: impl FnOnce() -> T) -> Result<T, MathError> {
+pub(super) fn contain<T>(f: impl FnOnce() -> T) -> Result<T, MathError> {
     // `f` only fills values that are dropped after a panic, so none is seen half
     // changed.
     catch_unwind(AssertUnwindSafe(f)).map_err(|_| {
@@ -355,6 +355,11 @@ mod tests {
         // An = at the end of a definition changes nothing below it.
         let shown = run(&["a:=2=", "a*3="]);
         assert_eq!(shown, [number(2.0), number(6.0)]);
+        // Nor does the unit it is shown in, even one that does not fit (UNT-03).
+        for unit in ["{mm}", "{s}", "{zz}", "{}"] {
+            let shown = run(&[&format!("a:=2{{m}}={unit}"), "a/(1{m})="]);
+            assert_eq!(shown[1], number(2.0), "{unit}");
+        }
         let own = run(&["a:=a+1"]);
         assert_error(&own[0], ErrorCode::UnknownName, "a is not defined");
     }

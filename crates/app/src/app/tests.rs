@@ -332,6 +332,37 @@ fn mth_03_a_definition_ending_with_equals_shows_its_result() {
 }
 
 #[test]
+fn unt_03_typing_a_unit_after_the_result_converts_it() {
+    let mut window = Window::new(&["$F:=2{kN}=", "$F/2="]);
+    let shown = |window: &mut Window| {
+        window.settle();
+        let id = window.app.history.state().doc.blocks[0].id;
+        match &window.app.calculation.outcomes()[&id] {
+            Outcome::Value(shown) => shown.to_string(),
+            other => format!("{other:?}"),
+        }
+    };
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::End);
+    assert_eq!(shown(&mut window), "2000{N}");
+    window.text(" ");
+    assert!(shown(&mut window).starts_with("Incomplete"));
+    window.text("lbf");
+    assert_eq!(window.lines()[0], "$F:=2{kN}={lbf}");
+    assert_eq!(shown(&mut window), "449.6{lbf}");
+    window.text("*s");
+    assert_eq!(window.lines()[0], "$F:=2{kN}={lbf*s}");
+    let error = shown(&mut window);
+    assert!(error.contains("cannot be shown in"), "{error}");
+    // The value itself does not change.
+    let below = window.app.history.state().doc.blocks[1].id;
+    match &window.app.calculation.outcomes()[&below] {
+        Outcome::Value(shown) => assert_eq!(shown.to_string(), "1000{N}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn edt_04_cut_and_paste_keep_every_format() {
     use eframe::egui::OutputCommand;
     let mut window = Window::new(&["one", "$x/2", "two"]);

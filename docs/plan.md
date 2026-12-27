@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T12
+Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (review, CI)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -476,11 +476,11 @@ struct Format { bold: bool, italic: bool, underline: bool, code: bool,
                 script: Option<TextScript>, link: Option<String> }
 ```
 
-- **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `…=` evaluates, and a comparison such as `MS≥0` checks. The parser reports the kind, so it cannot disagree with the text.
+- **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: display unit and number format per region (M4-T2), user-defined units (M4-T1), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: number format per region (M4-T2), user-defined units (M4-T1), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -626,6 +626,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 
 - **Keys.** Space after a number, `)` or a fraction opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name, and convert when the name ends.
 - **`:` types `:=`.** An `=` typed after it is ignored, and Backspace removes both characters. This applies to the first `:` outside any structure.
+- **Space after the last `=`** opens a unit slot for the result (UNT-03, author-set display unit). The number is drawn between the `=` and the slot, and has no caret positions. A wrong or unfinished unit is reported at its own region and hides the number, but the value stays available below. Backspace at the start of the slot removes it, and the default unit returns.
 - **Structures by name.** `sqrt(`, `cbrt(`, `nthroot(`, `sum(` and `int(` insert the structure. Tab goes to the next empty part, or out of the structure if there is none.
 - **Subscripts end by themselves.** A subscript can hold only letters, digits and commas, so any other key continues after it: `sigma_max:=`. A power stays open, because it can hold a sum.
 - **Units are suggested** while one is typed. Up and Down choose, Tab takes the first or chosen one, and Enter takes only a chosen one. So `5 m` followed by Enter stays 5 m.
@@ -955,9 +956,9 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T9 Autosave and recovery (EDT-05).
 - [x] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 - [x] M3-T11 `=` at the end of a definition shows its value; `:` types `:=` (MTH-01 natural-notation entry; MTH-03 result beside expression). Asked for by the user before the M3 review.
-- [ ] M3-T12 Display unit of a result, typed in the math block (UNT-03 display unit). Moved from M4-T2.
+- [x] M3-T12 Display unit of a result, typed in the math block (UNT-03 display unit). Moved from M4-T2.
 
-**State on 2026-12-26.** T1 to T11 are done.
+**State on 2026-12-26.** T1 to T12 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Exit criterion:** met under X11 in WSL. A document was written, saved and opened again, and another was recovered after `kill -9`.

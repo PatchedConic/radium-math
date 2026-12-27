@@ -83,10 +83,30 @@ fn split_definition(row: &MathRow) -> Option<(&[MathNode], &[MathNode])> {
     Some((&row.0[..at], &row.0[at + 2..]))
 }
 
-/// The value of a definition without the = at its end, and whether it has one.
+/// Where the unit slot for the result is: at the end, after the = that shows the
+/// result. The = of := does not count.
+pub fn result_slot(row: &MathRow) -> Option<usize> {
+    let [before @ .., MathNode::Char('='), MathNode::Unit(_)] = row.0.as_slice() else {
+        return None;
+    };
+    let shows = definition_sign(&row.0).is_none_or(|sign| sign + 1 != before.len());
+    shows.then_some(before.len() + 1)
+}
+
+/// The unit that the author chose for the result, as typed (UNT-03).
+pub fn result_unit(row: &MathRow) -> Option<&MathRow> {
+    match row.0.get(result_slot(row)?) {
+        Some(MathNode::Unit(unit)) => Some(unit),
+        _ => None,
+    }
+}
+
+/// What comes before the = at the end, which may have a unit slot after it, and
+/// whether there is such an =.
 fn split_result(value: &[MathNode]) -> (&[MathNode], bool) {
     match value {
-        [value @ .., MathNode::Char('=')] => (value, true),
+        [value @ .., MathNode::Char('=')]
+        | [value @ .., MathNode::Char('='), MathNode::Unit(_)] => (value, true),
         _ => (value, false),
     }
 }
@@ -113,8 +133,9 @@ fn parse_statement(nodes: &[MathNode]) -> Parsed<Region> {
             right: parse_sum(&nodes[at + 1 + usize::from(or_equal)..])?,
         });
     }
+    let (value, _) = split_result(nodes);
     match nodes.iter().position(|node| node.is_char('=')) {
-        Some(at) if at + 1 == nodes.len() => Ok(Region::Evaluation(parse_sum(&nodes[..at])?)),
+        Some(at) if at == value.len() => Ok(Region::Evaluation(parse_sum(value)?)),
         Some(_) => syntax("Use := to define a name, or put = at the end to show a result."),
         None => incomplete("End with = to show the result, or use := to define a name."),
     }
@@ -784,6 +805,24 @@ mod tests {
         ] {
             assert!(message(text).contains(part), "{text}: {}", message(text));
         }
+    }
+
+    #[test]
+    fn unt_03_the_unit_of_the_result_is_not_part_of_the_expression() {
+        // Any unit will do here, so that one that is half typed does not take
+        // the value away from the regions below.
+        for unit in ["{kN}", "{}", "{zz}"] {
+            for text in ["2*b=", "A:=2*b="] {
+                let row: MathRow = format!("{text}{unit}").parse().unwrap();
+                assert_eq!(parse_region(&row).region, parse(text).region);
+                assert_eq!(format!("{{{}}}", result_unit(&row).unwrap()), unit);
+            }
+        }
+        for text in ["2{m}", "2=", "A:=2{m}", "A:={m}", "2={m}+1"] {
+            assert_eq!(result_slot(&text.parse().unwrap()), None, "{text}");
+        }
+        assert!(message("A:={m}").contains("only follow a number"));
+        assert!(message("2={m}+1").contains("Use :="));
     }
 
     #[test]

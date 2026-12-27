@@ -331,6 +331,7 @@ mod tests {
             "∑(i;1;10;i^2)",
             "∫(x;0{m};L;w*x)=",
             "q≥5{W/(m^2*K)}",
+            "x:=2{m}={mm}",
         ] {
             assert_eq!(read(text).unwrap().to_string(), text);
         }

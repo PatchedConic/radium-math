@@ -13,5 +13,7 @@ pub mod tree;
 pub use caret::{MathCaret, Step};
 pub use entry::{MathEdit, Template};
 pub use expr::{Expr, Name, Region};
-pub use parse::{ParsedRegion, defined_name, parse_region, parse_unit, shows_result};
+pub use parse::{
+    ParsedRegion, defined_name, parse_region, parse_unit, result_slot, result_unit, shows_result,
+};
 pub use tree::{BigOp, MathNode, MathRow, Part};

@@ -4,9 +4,9 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use super::quantity::{Quantity, TempKind};
-use super::walk::RegionResult;
+use super::walk::{RegionResult, contain};
 use crate::error::{ErrorCode, MathError};
-use crate::math::{MathRow, parse_unit, shows_result};
+use crate::math::{MathRow, parse_unit, result_unit, shows_result};
 use crate::numfmt::{FormattedNumber, NumberFormat, format_number};
 use crate::units::dimension::Base;
 use crate::units::expr::UnitTerm;
@@ -190,10 +190,16 @@ pub fn outcome(
     };
     match result {
         RegionResult::Value(_) if !shows_result(row) => Outcome::Nothing,
-        RegionResult::Value(value) => match show(value, None, system, format) {
-            Ok(shown) => Outcome::Value(shown),
-            Err(error) => failed(&error),
-        },
+        RegionResult::Value(value) => {
+            let unit = result_unit(row).map(|unit| contain(|| parse_unit(unit)).and_then(|u| u));
+            let shown = unit
+                .transpose()
+                .and_then(|unit| show(value, unit.as_ref(), system, format));
+            match shown {
+                Ok(shown) => Outcome::Value(shown),
+                Err(error) => failed(&error),
+            }
+        }
         RegionResult::Check(pass) => Outcome::Check(*pass),
         RegionResult::Error(error) => failed(error),
         RegionResult::Blocked { by: _, name } => {
@@ -370,6 +376,28 @@ mod tests {
         let shown = show(&value, None, UnitSystem::Si, format).unwrap();
         assert_eq!(shown.to_string(), "1.2{m}");
         assert_eq!(value.si, 1.234_567_89);
+    }
+
+    #[test]
+    fn unt_03_the_author_chooses_the_unit_of_a_result() {
+        let show = |text: &str| {
+            let format = NumberFormat::default();
+            let result = RegionResult::Value(quantity("2500{N}"));
+            match outcome(&text.parse().unwrap(), &result, UnitSystem::Si, format) {
+                Outcome::Value(shown) => shown.to_string(),
+                Outcome::Incomplete(message) => format!("incomplete: {message}"),
+                Outcome::Error(message) => format!("error: {message}"),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(show("F="), "2500{N}");
+        assert_eq!(show("F={kN}"), "2.500{kN}");
+        assert_eq!(show("F:=2500{N}={kN}"), "2.500{kN}");
+        assert_eq!(show("F={(kg*m)/(s^2)}"), "2500{kg*m/(s^2)}");
+        assert_eq!(show("F={}"), "incomplete: The unit is empty.");
+        assert!(show("F={kN*}").starts_with("incomplete"));
+        assert!(show("F={zz}").starts_with("error"));
+        assert!(show("F={m}").contains("is in N, so it cannot be shown in m"));
     }
 
     #[test]

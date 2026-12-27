@@ -8,7 +8,7 @@
 use std::ops::Range;
 
 use radium_core::calc::{Outcome, Shown};
-use radium_core::math::{BigOp, MathCaret, MathNode, MathRow, Part, Step};
+use radium_core::math::{BigOp, MathCaret, MathNode, MathRow, Part, Step, result_slot};
 use typst::foundations::{Content, IntoValue, NativeElement, Smart, SymbolElem};
 use typst::layout::{Abs, BlockElem, BoxElem, Frame, FrameItem, HElem, Rel};
 use typst::math::{
@@ -110,13 +110,22 @@ impl Builder {
         (symbol, index)
     }
 
-    /// Builds a row. `breaks` holds the nodes that start a new line.
-    fn row(&mut self, row: &MathRow, breaks: &[usize]) -> (Content, Row) {
+    /// Builds a row. `breaks` holds the nodes that start a new line. `inserted`
+    /// is drawn before the node with that index, and has no caret positions.
+    fn row(
+        &mut self,
+        row: &MathRow,
+        breaks: &[usize],
+        mut inserted: Option<(usize, Content)>,
+    ) -> (Content, Row) {
         let mut parts = Vec::new();
         let mut nodes = Vec::new();
         for (index, node) in row.0.iter().enumerate() {
             if breaks.contains(&index) {
                 parts.extend(line_break());
+            }
+            if let Some((_, content)) = inserted.take_if(|(at, _)| *at == index) {
+                parts.push(content);
             }
             let before = index.checked_sub(1).map(|before| &row.0[before]);
             let start = parts.len();
@@ -135,7 +144,7 @@ impl Builder {
     }
 
     fn part(&mut self, row: &MathRow) -> (Content, Row) {
-        self.row(row, &[])
+        self.row(row, &[], None)
     }
 
     /// Adds the content of `node` to `parts`.
@@ -256,8 +265,9 @@ impl Builder {
         }
     }
 
-    /// A result as it is shown after the equals sign.
-    fn value(&mut self, value: &Shown) -> Content {
+    /// A result as it is shown after the equals sign. In front of a unit slot,
+    /// which already shows the unit, it is only the number.
+    fn value(&mut self, value: &Shown, before_slot: bool) -> Content {
         let digits = value.number.digits.chars();
         let mut parts: Vec<_> = digits.map(|c| self.symbol(shown(c)).0).collect();
         if let Some(exponent) = value.number.exponent {
@@ -268,6 +278,11 @@ impl Builder {
             let (zero, _) = self.symbol("0");
             let ten = AttachElem::new(zero).with_tr(Some(Content::sequence(power)));
             parts.extend([times, one, ten.pack()]);
+        }
+        if before_slot {
+            // The slot has the other half of the space.
+            parts.push(gap(GAP));
+            return Content::sequence(parts);
         }
         // The unit is written the way an author would type it.
         if let Ok(unit) = value.unit.to_string().parse::<MathRow>()
@@ -280,13 +295,13 @@ impl Builder {
     }
 
     /// What stands on the same line as the expression.
-    fn beside(&mut self, outcome: &Outcome) -> Option<Content> {
+    fn beside(&mut self, outcome: &Outcome, before_slot: bool) -> Option<Content> {
         let word = |text: &str, color: Rgb| {
             let text = colored(TextElem::packed(text), color);
             Some(Content::sequence([gap(CHECK_GAP), text]))
         };
         match outcome {
-            Outcome::Value(value) => Some(self.value(value)),
+            Outcome::Value(value) => Some(self.value(value, before_slot)),
             Outcome::Check(true) => word("pass", PASS_COLOR),
             Outcome::Check(false) => word("fail", ERROR_COLOR),
             Outcome::Pending => word("…", QUIET_COLOR),
@@ -866,8 +881,12 @@ fn draw(
     breaks: Vec<usize>,
 ) -> Result<(Page, MathPositions), String> {
     let mut builder = Builder::default();
-    let (mut content, drawn) = builder.row(row, &breaks);
-    if let Some(beside) = builder.beside(outcome) {
+    let slot = result_slot(row);
+    let mut beside = builder.beside(outcome, slot.is_some());
+    // The number of a result stands between the = and the slot for its unit.
+    let number = slot.and_then(|slot| Some((slot, beside.take()?)));
+    let (mut content, drawn) = builder.row(row, &breaks, number);
+    if let Some(beside) = beside {
         let mut parts = vec![content];
         if breaks.last() == Some(&row.0.len()) {
             parts.extend(line_break());
@@ -925,7 +944,8 @@ pub(crate) fn layout(
         outcome,
         Outcome::Value(_) | Outcome::Check(_) | Outcome::Pending
     );
-    let before_result = (result && !row.0.is_empty()).then_some(row.0.len());
+    let after_all = (result && !row.0.is_empty()).then_some(row.0.len());
+    let before_result = result_slot(row).or(after_all);
     let places = break_points(row).into_iter().chain(before_result);
     let edges: Vec<_> = places.filter_map(edge).collect();
     let breaks = choose_breaks(&edges, MARGIN, right, width - 2.0 * MARGIN);
