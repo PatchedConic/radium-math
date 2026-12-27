@@ -7,5 +7,7 @@ pub mod walk;
 
 pub use eval::{Evaluator, Lookup};
 pub use quantity::{Quantity, TempKind};
-pub use show::{Outcome, Shown, UnitSystem, show};
-pub use walk::{Calculation, Calculator, Cancelled, Control, MathBlock, RegionResult};
+pub use show::{Outcome, Shown, UnitSystem, outcome, show};
+pub use walk::{
+    Calculation, Calculator, Cancelled, Control, MathBlock, REGION_TIME_LIMIT, RegionResult,
+};

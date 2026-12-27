@@ -4,13 +4,14 @@ use eframe::egui::{self, Button, CentralPanel, Frame, Panel, Theme};
 use radium_core::doc::Document;
 use radium_core::edit::{History, State};
 
-use crate::canvas::{Canvas, Outcomes};
+use crate::calc_thread::CalcThread;
+use crate::canvas::Canvas;
 use crate::commands::{Command, MENUS};
 
 pub struct RadiumApp {
     history: History,
     canvas: Canvas,
-    outcomes: Outcomes,
+    calculation: CalcThread,
 }
 
 impl RadiumApp {
@@ -20,7 +21,7 @@ impl RadiumApp {
         RadiumApp {
             history: History::new(State::new(Document::default())),
             canvas: Canvas::new(),
-            outcomes: Outcomes::new(),
+            calculation: CalcThread::new(context),
         }
     }
 
@@ -86,11 +87,17 @@ impl RadiumApp {
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             self.canvas
-                .handle_input(ui, &mut self.history, &self.outcomes);
+                .handle_input(ui, &mut self.history, self.calculation.outcomes());
             for command in self.canvas.take_requests() {
                 self.run(command);
             }
-            self.canvas.show(ui, &mut self.history, &self.outcomes);
+            self.calculation.update(&self.history.state().doc);
+            self.canvas
+                .show(ui, &mut self.history, self.calculation.outcomes());
+            // The mouse can move blocks too.
+            if self.calculation.is_outdated(&self.history.state().doc) {
+                ui.ctx().request_repaint();
+            }
         });
     }
 }

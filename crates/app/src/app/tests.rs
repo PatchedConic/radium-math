@@ -2,6 +2,7 @@
 //! the document and at what was drawn.
 
 use eframe::egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place};
 
@@ -89,6 +90,14 @@ impl Window {
             None => kind.text().unwrap().to_string(),
         };
         doc.blocks.iter().map(|block| line(&block.kind)).collect()
+    }
+
+    /// Waits for the calculation.
+    fn settle(&mut self) {
+        while self.app.calculation.is_busy() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.frame(vec![]);
+        }
     }
 
     fn focus(&self) -> Caret {
@@ -241,4 +250,19 @@ fn unt_01_units_are_offered_while_typing_one() {
     window.key(Modifiers::NONE, Key::Tab);
     window.text("+");
     assert_eq!(window.lines()[2], "$5{lb}+");
+}
+
+#[test]
+fn mth_03_typing_an_equation_shows_its_result() {
+    let mut window = Window::new(&["$F:=2{kN}", "$"]);
+    window.key(CTRL, Key::End);
+    window.text("F/4");
+    window.key(Modifiers::NONE, Key::ArrowRight);
+    window.text("=");
+    window.settle();
+    let id = window.app.history.state().doc.blocks[1].id;
+    match &window.app.calculation.outcomes()[&id] {
+        Outcome::Value(shown) => assert_eq!(shown.to_string(), "500.0{N}"),
+        other => panic!("{other:?}"),
+    }
 }

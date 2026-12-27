@@ -9,6 +9,7 @@
 )]
 
 mod app;
+mod calc_thread;
 mod canvas;
 mod commands;
 mod strip;

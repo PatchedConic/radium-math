@@ -25,6 +25,7 @@ use radium_layout::{
     BlockContent, BlockLayout, Direction, PAGE_WIDTH, Point, Positions, layout_block,
 };
 
+use crate::calc_thread::Outcomes;
 use crate::commands::{self, Command};
 use crate::strip::Strip;
 use crate::unit_menu::{KeyResult, UnitMenu};
@@ -62,9 +63,6 @@ const CARET_COLOR: Color32 = Color32::from_rgb(20, 60, 200);
 const HANDLE_COLOR: Color32 = Color32::from_gray(150);
 const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
 const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
-
-/// What to show with each math block. Blocks without an entry show nothing.
-pub type Outcomes = HashMap<BlockId, Outcome>;
 
 /// Unfinished text from the input method.
 struct Preedit {

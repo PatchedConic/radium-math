@@ -4,8 +4,9 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use super::quantity::{Quantity, TempKind};
+use super::walk::RegionResult;
 use crate::error::{ErrorCode, MathError};
-use crate::math::parse_unit;
+use crate::math::{MathRow, defined_name, parse_unit};
 use crate::numfmt::{FormattedNumber, NumberFormat, format_number};
 use crate::units::dimension::Base;
 use crate::units::expr::UnitTerm;
@@ -176,6 +177,31 @@ pub fn show(
     })
 }
 
+/// What to show with the region `row`, whose result is `result`.
+pub fn outcome(
+    row: &MathRow,
+    result: &RegionResult,
+    system: UnitSystem,
+    format: NumberFormat,
+) -> Outcome {
+    let failed = |error: &MathError| match error.code {
+        ErrorCode::Incomplete => Outcome::Incomplete(error.message.clone()),
+        _ => Outcome::Error(error.message.clone()),
+    };
+    match result {
+        RegionResult::Value(_) if defined_name(row).is_some() => Outcome::Nothing,
+        RegionResult::Value(value) => match show(value, None, system, format) {
+            Ok(shown) => Outcome::Value(shown),
+            Err(error) => failed(&error),
+        },
+        RegionResult::Check(pass) => Outcome::Check(*pass),
+        RegionResult::Error(error) => failed(error),
+        RegionResult::Blocked { by: _, name } => {
+            Outcome::Error(format!("{name} has no value, because of an error above."))
+        }
+    }
+}
+
 impl Quantity {
     /// The value as a number of `unit`, at full precision.
     pub fn in_unit(&self, unit: &UnitExpr) -> Result<f64, MathError> {
@@ -344,5 +370,29 @@ mod tests {
         let shown = show(&value, None, UnitSystem::Si, format).unwrap();
         assert_eq!(shown.to_string(), "1.2{m}");
         assert_eq!(value.si, 1.234_567_89);
+    }
+
+    #[test]
+    fn mth_12_every_result_has_something_to_show() {
+        let show = |text: &str, result: RegionResult| {
+            let format = NumberFormat::default();
+            outcome(&text.parse().unwrap(), &result, UnitSystem::Si, format)
+        };
+        let value = || RegionResult::Value(Quantity::number(2.0).unwrap());
+        assert_eq!(show("x:=2", value()), Outcome::Nothing);
+        assert!(matches!(show("2=", value()), Outcome::Value(_)));
+        assert_eq!(show("1<2", RegionResult::Check(true)), Outcome::Check(true));
+        let error = |code| RegionResult::Error(MathError::new(code, "why"));
+        let incomplete = show("2", error(ErrorCode::Incomplete));
+        assert_eq!(incomplete, Outcome::Incomplete("why".into()));
+        assert_eq!(
+            show("2/0=", error(ErrorCode::Undefined)),
+            Outcome::Error("why".into())
+        );
+        let (by, name) = (crate::doc::BlockId(1), "x".to_owned());
+        let Outcome::Error(message) = show("x=", RegionResult::Blocked { by, name }) else {
+            panic!("a blocked region must show why");
+        };
+        assert!(message.contains('x'));
     }
 }

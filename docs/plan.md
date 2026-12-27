@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T5
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T6
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -644,6 +644,7 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 - **Errors.** A failed definition enters the scope marked failed. Regions that use it show as blocked, never with a stale value (MTH-12, errors in plain language). Each names the block with the original error, not the nearest one in the chain. A definition with a syntax error also blocks its name, so an earlier value cannot take its place.
 - **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error; tolerances are Q13.
 - **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every step of the evaluator checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. A timeout is not remembered, so the region is tried again at the next calculation. The app passes in the clock, because tests need one they control. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
+- **Showing results.** After an edit, the window waits up to 10 ms for new results, so most never flicker. After that, every region from the edit down shows "…" until they arrive, never an old value (MTH-12). A newer edit cancels the calculation in progress.
 - **Size limits** (SEC-05). The parser limits expression size and depth, and the evaluator limits call depth.
 - **Panics** (REL-02, one failure never closes the app). Each region runs inside `catch_unwind`, which turns a panic into an error result.
 
@@ -923,23 +924,22 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T2 Text editing: headings, marks, lists, links (TXT-01 headings and marks; TXT-02 nestable lists).
 - [x] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [x] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
-- [ ] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
+- [x] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T4 are done.
+**State on 2026-12-26.** T1 to T5 are done.
 
-- **Works in the window:** typing, math entry, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
+- **Works in the window:** typing, math entry with live results, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Does not work yet:** links cannot be set or opened until T10.
 - **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
 
 **Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T5, calculation:** wait about 10 ms for new results after an edit. After that, show the affected regions as pending, never with an old value.
 - **T6, Markdown:** a typed shortcut converts as its own undo step, so one undo brings back the typed characters. Math is copied as `$$…$$`.
 - **T7, files:** use `zip` 8.6.0, not 9.x. Version 9 brings `libc`, `nix`, `getrandom` and `windows-sys` into core; 8.6.0 needs only `crc32fast`, `indexmap`, `memchr` and `typed-path`. Store entries uncompressed and refuse compressed ones, which rules out zip bombs (SEC-11, zip limits).
 - **T6 and T7, core's allow-list:** the approved crates serde, serde_json, zip and pulldown-cmark use further crates, which must be added to `crates/core/deny.toml`. List them for the user's approval.
