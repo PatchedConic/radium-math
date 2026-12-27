@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (speed, review, CI)
+Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (review, CI)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -957,7 +957,9 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 **State on 2026-12-26.** T1 to T10 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
-- **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
+- **Exit criterion:** met under X11 in WSL. A document was written, saved and opened again, and another was recovered after `kill -9`.
+- **Typing speed** (PRF-03, ≤ 50 ms): 1 ms per keystroke at the median and 15 ms at most, in a 50-page document with 201 math blocks, in a release build in WSL. This covers the app's own work, from the key to the finished image, in a window of 960 × 600 pixels without a screen. It leaves out the graphics card and the wait for the screen, up to 17 ms at 60 Hz. Repeat it with `cargo test --release -p radium-app prf_03 -- --ignored --nocapture`.
+- **Not tested:** a real file dialog, because the dialog service of this WSL cannot open a window. A stand-in for `zenity` worked. Opening a real browser is untested too.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
 
 ### M4 Engineering completeness

@@ -133,6 +133,7 @@ impl Session {
     /// Opens a file without a dialog, as at the start of the app. If there is no
     /// such file, the document will be saved there.
     pub fn open_path(&mut self, path: PathBuf, history: &mut History) -> Update {
+        let path = std::path::absolute(&path).unwrap_or(path);
         if !path.exists() {
             self.path = Some(path);
             return Update::default();

@@ -7,7 +7,7 @@ use eframe::egui::{
 };
 use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
-use radium_core::edit::{Caret, Place};
+use radium_core::edit::{Caret, Place, Selection};
 use radium_core::math::Template;
 
 use super::*;
@@ -16,6 +16,8 @@ struct Window {
     context: egui::Context,
     app: RadiumApp,
     time: f64,
+    /// How many images the last frame made.
+    images: usize,
 }
 
 impl Window {
@@ -34,6 +36,7 @@ impl Window {
             context,
             app,
             time: 0.0,
+            images: 0,
         };
         window.frame(vec![]);
         window.frame(vec![]);
@@ -73,6 +76,7 @@ impl Window {
             app.show(ui, None);
         });
         // There is no screen to send pictures to.
+        self.images = output.textures_delta.set.len();
         output.textures_delta.clear();
         output
     }
@@ -591,4 +595,60 @@ fn unt_04_the_unit_system_changes_the_results() {
     window.settle();
     assert_ne!(shown(&window), si);
     assert!(window.is_modified());
+}
+
+#[test]
+fn edt_01_a_new_file_can_be_named_at_the_start() {
+    let mut window = Window::new(&["one"]);
+    let app = &mut window.app;
+    app.session.open_path("new.rmath".into(), &mut app.history);
+    let path = app.session.path().unwrap();
+    // Saving needs its folder, which "new.rmath" alone does not tell.
+    assert!(path.is_absolute() && path.ends_with("new.rmath"));
+}
+
+/// Run it in a release build, because a debug build is many times slower:
+/// `cargo test --release -p radium-app prf_03 -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement, only useful in a release build"]
+fn prf_03_a_keystroke_takes_less_than_50_ms_in_50_pages() {
+    let words = "The bolt carries the full load of the bracket. ".repeat(9);
+    let mut blocks = vec!["$x_0:=1{kN}".to_owned()];
+    for page in 0..50 {
+        blocks.push(words.clone());
+        for i in 1..=4 {
+            let number = page * 4 + i;
+            blocks.push(format!("$x_{number}:=x_{}*1.01+sqrt(4)*1{{N}}", number - 1));
+            blocks.push(words.clone());
+        }
+    }
+    let blocks: Vec<&str> = blocks.iter().map(String::as_str).collect();
+    // The first block, on which all results depend, and text in the middle.
+    for (name, block) in [("definition", 0), ("text", blocks.len() / 2 + 1)] {
+        let mut window = Window::new(&blocks);
+        let end = window.app.history.state().end_of(block);
+        let action = Action::Select(Selection::caret(end));
+        window.app.canvas.act(&mut window.app.history, action);
+        window.frame(vec![]);
+        window.settle();
+        let before = window.lines()[block].len();
+        let mut times: Vec<f64> = (0..100)
+            .map(|i| {
+                let typed = if block == 0 { "+0" } else { "a " };
+                let start = std::time::Instant::now();
+                let output = window.frame(vec![Event::Text(typed[i % 2..=i % 2].into())]);
+                // The block has a new image.
+                assert!(window.images > 0);
+                window
+                    .context
+                    .tessellate(output.shapes, output.pixels_per_point);
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        assert_eq!(window.lines()[block].len(), before + 100);
+        times.sort_by(f64::total_cmp);
+        let (median, longest) = (times[50], times[99]);
+        println!("{name}: median {median:.1} ms, longest {longest:.1} ms");
+        assert!(longest < 50.0);
+    }
 }
