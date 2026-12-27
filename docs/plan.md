@@ -961,6 +961,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Typing speed** (PRF-03, ≤ 50 ms): 1 ms per keystroke at the median and 15 ms at most, in a 50-page document with 201 math blocks, in a release build in WSL. This covers the app's own work, from the key to the finished image, in a window of 960 × 600 pixels without a screen. It leaves out the graphics card and the wait for the screen, up to 17 ms at 60 Hz. Repeat it with `cargo test --release -p radium-app prf_03 -- --ignored --nocapture`.
 - **Not tested:** a real file dialog, because the dialog service of this WSL cannot open a window. A stand-in for `zenity` worked. Opening a real browser is untested too.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
+- **Windows build in CI:** each push also builds `radium-app.exe`, kept for 14 days under "Artifacts" on the run's page. The user asked for this part of M6-T5 (portable builds) early, to try the app on Windows.
 
 ### M4 Engineering completeness
 
