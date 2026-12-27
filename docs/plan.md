@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T9
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T10
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -759,7 +759,11 @@ example.rmath
 - **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, reads it back to check it, then renames it over the target. It keeps the permissions of the old file, and follows a link to the file it stands for. A read-only file is not replaced.
 - **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark.
 - **Opening with the app.** The first argument on the command line is a file to open. Operating systems open a double-clicked document this way, except macOS (M6-T5 packaging).
-- **Autosave** (EDT-05). A recovery copy goes to the app's data folder. One found at launch is offered for restore.
+- **Autosave** (EDT-05, autosave and recovery). While there is unsaved work, a copy goes to the app's data folder every 30 s. One left by a crash is offered at the next start.
+  - **Folder** `recovery`, readable only by the user: in `~/.local/share/radium-math` on Linux, `~/Library/Application Support/Radium Math` on macOS, and `%LOCALAPPDATA%\Radium Math` on Windows.
+  - **Slots.** Each running copy of the app owns a numbered slot: a lock file, and the document next to it. The operating system frees the lock when the app ends, in whatever way. A free slot that still holds a document was therefore left by a crash.
+  - **A restored document has no file** until the user saves it, so it never replaces a newer original unasked. The original's path is only shown.
+  - **The copy is deleted** when the work is saved or given up.
   - **Decision, 2026-12-25 (was part of Q9):** every 30 s while there are unsaved changes.
   - **Rationale:** a crash then costs at most about 30 s of work, for very little disk use.
   - **Revisit if** a crash loses work that was hard to repeat, or a large document makes the writes noticeable.
@@ -798,7 +802,7 @@ The crates below are the approved list; anything else needs your approval. `carg
   - **Rationale:** in a rendered comparison, the user preferred New Computer Modern to Libertinus Serif and STIX Two. Its text and math match.
   - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so the feature stays off and the files are in `crates/layout/fonts/`.
   - **No Asian font:** Noto Sans JP was only for testing. Revisit if a user needs Asian text.
-- **Not covered yet:** finding the app's data folder (M3-T9), reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
+- **Not covered yet:** reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
 
 **Test layers.** Test names start with the requirement they verify, for example `unt_10_mixed_lengths_multiply`.
 
@@ -944,10 +948,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [x] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [x] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
-- [ ] M3-T9 Autosave and recovery (EDT-05).
+- [x] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T8 are done.
+**State on 2026-12-26.** T1 to T9 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Does not work yet:** links cannot be set or opened until T10.
@@ -956,7 +960,6 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 **Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T9, recovery:** find the data folder from environment variables, which needs no new crate. A file lock shows whether another running copy of the app owns a recovery file. Test with a real `kill -9`.
 - **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.
 
 ### M4 Engineering completeness

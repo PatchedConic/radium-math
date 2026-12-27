@@ -1,5 +1,5 @@
-//! The system's own file dialogs. They run on a thread of their own, so that the
-//! window keeps working.
+//! Questions in the window, and the system's own file dialogs. Those run on a
+//! thread of their own, so that the window keeps working.
 
 use std::path::PathBuf;
 use std::pin::pin;
@@ -8,10 +8,35 @@ use std::sync::mpsc::{Receiver, channel};
 use std::task::{Context, Poll, Wake};
 use std::thread::{self, Thread};
 
-use eframe::egui;
+use eframe::egui::{self, Id, Key, Modal};
 use rfd::AsyncFileDialog;
 
 use crate::files::EXTENSION;
+
+/// Asks a question in front of the document. Returns the number of the button that
+/// was chosen. The last one is for doing nothing, and Escape chooses it too.
+pub fn ask(context: &egui::Context, title: &str, text: &str, names: [&str; 3]) -> Option<usize> {
+    let mut chosen = None;
+    Modal::new(Id::unique("question")).show(context, |ui| {
+        ui.set_max_width(440.0);
+        ui.heading(title);
+        if !text.is_empty() {
+            ui.add_space(8.0);
+            ui.label(text);
+        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            let buttons = names.map(|name| ui.button(name));
+            // So that Enter takes the first one, and Tab goes through them.
+            if !buttons.iter().any(|button| button.has_focus()) {
+                buttons[0].request_focus();
+            }
+            chosen = buttons.iter().position(|button| button.clicked());
+        });
+    });
+    let is_escape = context.input(|input| input.key_pressed(Key::Escape));
+    chosen.or(is_escape.then_some(names.len() - 1))
+}
 
 /// What a dialog is for.
 #[derive(Debug, Clone, PartialEq, Eq)]

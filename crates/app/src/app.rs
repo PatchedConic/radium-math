@@ -10,6 +10,7 @@ use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
 use crate::commands::{Command, MENUS};
 use crate::dialogs;
+use crate::recovery::Recovery;
 use crate::session::{Session, Update};
 
 pub struct RadiumApp {
@@ -18,11 +19,12 @@ pub struct RadiumApp {
     canvas: Canvas,
     calculation: CalcThread,
     session: Session,
+    recovery: Recovery,
 }
 
 impl RadiumApp {
     /// Starts with a new document, or with `file`.
-    pub fn new(context: &egui::Context, file: Option<PathBuf>) -> RadiumApp {
+    pub fn new(context: &egui::Context, file: Option<PathBuf>, recovery: Recovery) -> RadiumApp {
         // The document is dark text on white paper, so the controls match it.
         context.set_theme(Theme::Light);
         let doc = Document::default();
@@ -32,6 +34,7 @@ impl RadiumApp {
             history: History::new(State::new(doc)),
             canvas: Canvas::new(),
             calculation: CalcThread::new(context),
+            recovery,
         };
         if let Some(file) = file {
             let update = app.session.open_path(file, &mut app.history);
@@ -135,18 +138,60 @@ impl RadiumApp {
 }
 
 impl eframe::App for RadiumApp {
+    /// Runs before `ui`, and also while the window is hidden.
+    fn logic(&mut self, _context: &egui::Context, _frame: &mut eframe::Frame) {
+        self.keep_copy();
+    }
+
+    fn on_exit(&mut self) {
+        self.close();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         self.show(ui, Some(frame));
     }
 }
 
 impl RadiumApp {
+    /// Keeps the copy for a crash up to date.
+    fn keep_copy(&mut self) {
+        let doc = &self.history.state().doc;
+        let message = self.recovery.update(
+            &self.context,
+            doc,
+            self.session.is_modified(doc),
+            self.session.path(),
+        );
+        if let Some(message) = message {
+            self.canvas.notify(message);
+        }
+    }
+
+    fn close(&mut self) {
+        let doc = &self.history.state().doc;
+        let is_lost = self.session.is_modified(doc) && !self.session.may_quit();
+        self.recovery
+            .close(is_lost.then_some((doc, self.session.path())));
+    }
+
+    fn is_asking(&self) -> bool {
+        self.recovery.is_asking() || self.session.is_asking()
+    }
+
     /// Shows everything in the window. Tests call this without a window.
     fn show(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
-        let was_asking = self.session.is_asking();
+        let was_asking = self.is_asking();
         let update = self.session.update(&self.context, frame, &mut self.history);
         self.apply(update);
-        if was_asking && !self.session.is_asking() {
+        match self.recovery.show_question(&self.context) {
+            Some(Ok(restored)) => {
+                let update = self.session.restore(restored, &mut self.history);
+                self.apply(update);
+            }
+            Some(Err(message)) => self.canvas.notify(message),
+            None => {}
+        }
+        if was_asking && !self.is_asking() {
             self.canvas.take_focus();
         }
         let chosen = Panel::top("menus").show(ui, |ui| self.show_menus(ui)).inner;
@@ -164,7 +209,7 @@ impl RadiumApp {
             });
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
-            if self.session.is_asking() {
+            if self.is_asking() {
                 self.canvas.leave_focus(ui);
             } else {
                 self.canvas

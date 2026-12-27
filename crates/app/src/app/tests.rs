@@ -25,7 +25,7 @@ impl Window {
             None => BlockKind::Paragraph(Text::plain(text)),
         });
         let context = egui::Context::default();
-        let mut app = RadiumApp::new(&context, None);
+        let mut app = RadiumApp::new(&context, None, Recovery::off());
         let document = Document::new(Settings::default(), kinds);
         app.session = Session::new(&document, Box::new(|_, _, _| panic!("no dialog expected")));
         app.history = History::new(State::new(document));
@@ -67,7 +67,10 @@ impl Window {
             ..RawInput::default()
         };
         let app = &mut self.app;
-        let mut output = self.context.run_ui(input, |ui| app.show(ui, None));
+        let mut output = self.context.run_ui(input, |ui| {
+            app.keep_copy();
+            app.show(ui, None);
+        });
         // There is no screen to send pictures to.
         output.textures_delta.clear();
         output
@@ -476,4 +479,35 @@ fn edt_01_there_is_one_file_dialog_at_a_time() {
     window.key(CTRL, Key::S);
     window.frame(vec![]);
     assert_eq!(kept.try_iter().count(), 1);
+}
+
+#[test]
+fn edt_05_work_is_restored_after_a_crash() {
+    let folder = tempfile::tempdir().unwrap();
+    let start = || Recovery::new(Some(folder.path()), std::time::Duration::ZERO);
+    let mut window = Window::new(&["one"]);
+    window.app.recovery = start();
+    window.text("X");
+    // The window goes away without the question about changes.
+    window.app.close();
+    drop(window);
+
+    let mut window = Window::new(&["new"]);
+    window.app.recovery = start();
+    window.frame(vec![]);
+    window.text("not for the document");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["Xone"]);
+    assert!(window.is_modified());
+    window.text("Y");
+    assert_eq!(window.lines(), ["YXone"]);
+    // The user gives it up, so nothing is left.
+    window.close();
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.app.close();
+    drop(window);
+    assert!(!start().is_asking());
 }

@@ -1,15 +1,16 @@
 //! Which file the document belongs to, and the steps of opening, saving and
 //! closing it (EDT-01). Nothing here loses changes without asking.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{self, Id, Key, Modal, ViewportCommand};
+use eframe::egui::{self, ViewportCommand};
 use radium_core::doc::Document;
 use radium_core::edit::{History, State};
 
-use crate::dialogs::Ask;
+use crate::dialogs::{Ask, ask};
 use crate::files;
+use crate::recovery::Restored;
 
 /// What to do once unsaved changes are saved or given up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,8 @@ struct Dialog {
 pub struct Session {
     /// `None` if the document was never saved.
     path: Option<PathBuf>,
+    /// The name to suggest for a document that has no file.
+    suggested: Option<String>,
     /// The document as it is in the file. `None` if it is in no file as it is.
     saved: Option<Document>,
     picker: Picker,
@@ -59,6 +62,7 @@ impl Session {
     pub fn new(doc: &Document, picker: Picker) -> Session {
         Session {
             path: None,
+            suggested: None,
             saved: Some(doc.clone()),
             picker,
             wanted: None,
@@ -81,7 +85,26 @@ impl Session {
 
     fn name(&self) -> String {
         let name = self.path.as_deref().map(files::name);
-        name.unwrap_or_else(|| "Untitled".into())
+        name.or_else(|| self.suggested.clone())
+            .unwrap_or_else(|| "Untitled".into())
+    }
+
+    pub fn path(&self) -> Option<&Path> {
+        self.path.as_deref()
+    }
+
+    /// True once the user has saved or given up all changes in order to quit.
+    pub fn may_quit(&self) -> bool {
+        self.may_quit
+    }
+
+    /// Shows a document from a crash. It has no file until the user saves it, so
+    /// that it cannot replace a newer one unasked.
+    pub fn restore(&mut self, restored: Restored, history: &mut History) -> Update {
+        let update = self.replace(None, restored.doc, history);
+        self.saved = None;
+        self.suggested = restored.name;
+        update
     }
 
     pub fn new_document(&mut self, history: &mut History) -> Update {
@@ -125,6 +148,7 @@ impl Session {
 
     fn replace(&mut self, path: Option<PathBuf>, doc: Document, history: &mut History) -> Update {
         self.path = path;
+        self.suggested = None;
         self.saved = Some(doc.clone());
         *history = History::new(State::new(doc));
         Update {
@@ -283,31 +307,17 @@ impl Session {
     /// Asks what to do with unsaved changes. `None` if there is no question.
     fn show_question(&mut self, context: &egui::Context, history: &mut History) -> Option<Update> {
         let next = self.question?;
-        let [mut save, mut discard, mut cancel] = [false; 3];
-        let modal = Modal::new(Id::unique("unsaved")).show(context, |ui| {
-            ui.heading(format!("Save the changes to {}?", self.name()));
-            ui.add_space(12.0);
-            ui.horizontal(|ui| {
-                let buttons = ["Save", "Don't save", "Cancel"].map(|text| ui.button(text));
-                // So that Enter saves, and Tab goes through the buttons.
-                if !buttons.iter().any(|button| button.has_focus()) {
-                    buttons[0].request_focus();
-                }
-                [save, discard, cancel] = buttons.map(|button| button.clicked());
-            });
-        });
-        cancel |= modal.should_close() || context.input(|input| input.key_pressed(Key::Escape));
-        if save || discard || cancel {
-            self.question = None;
+        let title = format!("Save the changes to {}?", self.name());
+        let chosen = ask(context, &title, "", ["Save", "Don't save", "Cancel"])?;
+        self.question = None;
+        match chosen {
+            0 => {
+                self.after_save = Some(next);
+                Some(self.save(&history.state().doc))
+            }
+            1 => Some(self.go(next, history)),
+            _ => None,
         }
-        Some(if save {
-            self.after_save = Some(next);
-            self.save(&history.state().doc)
-        } else if discard {
-            self.go(next, history)
-        } else {
-            return None;
-        })
     }
 
     fn show_title(&mut self, context: &egui::Context, doc: &Document) {
