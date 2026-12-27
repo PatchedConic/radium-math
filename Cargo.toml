@@ -29,6 +29,10 @@ proptest = "1.12.0"
 # and HTML output.
 pulldown-cmark = { version = "0.13.6", default-features = false }
 
+# The file format.
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
 # Typst is pinned exactly: its Rust interface changes between releases.
 typst = "=0.15.1"
 typst-layout = "=0.15.1"

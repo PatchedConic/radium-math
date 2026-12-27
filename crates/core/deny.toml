@@ -19,4 +19,14 @@ allow = [
   { crate = "bitflags" }, # used by pulldown-cmark
   { crate = "memchr" }, # used by pulldown-cmark
   { crate = "unicase" }, # used by pulldown-cmark
+  { crate = "serde" }, # file format
+  { crate = "serde_core" }, # used by serde
+  { crate = "serde_derive" }, # used by serde at build time
+  { crate = "proc-macro2" }, # used by serde_derive
+  { crate = "quote" }, # used by serde_derive
+  { crate = "syn" }, # used by serde_derive
+  { crate = "unicode-ident" }, # used by serde_derive
+  { crate = "serde_json" }, # file format
+  { crate = "itoa" }, # used by serde_json
+  { crate = "zmij" }, # used by serde_json
 ]

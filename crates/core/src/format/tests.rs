@@ -1,0 +1,228 @@
+use proptest::prelude::*;
+
+use super::*;
+use crate::calc::UnitSystem;
+use crate::doc::{BlockKind, Settings, Text};
+use crate::edit::{History, State};
+use crate::numfmt::{Digits, Notation, NumberFormat};
+
+fn sample() -> Document {
+    let markdown = "# Bracket\n\nThe **peak** *load* is `P`<sub>1</sub>, see \
+                    [site](https://a.b).\n\n- one\n    1. two\n\n$$σ_max:=(F+1)/(2{in^2})$$";
+    let settings = Settings {
+        units: UnitSystem::UsCustomary,
+        numbers: NumberFormat {
+            digits: Digits::Decimals(2),
+            notation: Notation::Engineering,
+        },
+    };
+    Document::new(settings, crate::markdown::read(markdown))
+}
+
+/// A zip with these files.
+fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
+    let entries: Vec<_> = files
+        .iter()
+        .map(|(name, content)| Entry {
+            name,
+            content: content.as_bytes(),
+        })
+        .collect();
+    archive::write(&entries).unwrap()
+}
+
+const GOOD_MANIFEST: &str =
+    r#"{ "format": "radium-math", "schemaVersion": 1, "appVersion": "0.1.0" }"#;
+
+fn with_document(json: &str) -> Vec<u8> {
+    zip_of(&[(MANIFEST, GOOD_MANIFEST), (DOCUMENT, json)])
+}
+
+/// The JSON of a document with these blocks.
+fn json(blocks: &str) -> String {
+    format!(
+        r#"{{ "settings": {{ "units": "si", "digits": {{ "significant": 4 }}, "notation": "auto" }},
+            "nextId": 100, "blocks": [{blocks}] }}"#
+    )
+}
+
+#[test]
+fn fil_01_a_written_document_is_read_back() {
+    for doc in [Document::default(), sample()] {
+        let bytes = write(&doc).unwrap();
+        assert_eq!(read(&bytes), Ok(doc.clone()));
+        // FIL-05
+        assert_eq!(write(&doc).unwrap(), bytes);
+    }
+}
+
+/// Saved with version 1. If this fails, documents of users would not open, or
+/// would change when saved again.
+#[test]
+fn fil_02_a_file_of_version_1_still_opens() {
+    let bytes = include_bytes!("../../../../tests/golden/files/v1.rmath");
+    assert_eq!(read(bytes).unwrap(), sample());
+    // The manifest changes with every version of the app.
+    let document = |bytes: &[u8]| archive::read(bytes, 2).unwrap()[1].content.to_vec();
+    assert_eq!(document(&write(&sample()).unwrap()), document(bytes));
+}
+
+#[test]
+fn fil_02_a_newer_version_is_refused_with_its_name() {
+    let manifest = r#"{ "format": "radium-math", "schemaVersion": 2, "appVersion": "3.0\n!",
+                        "new": [] }"#;
+    let bytes = zip_of(&[(MANIFEST, manifest), ("new.bin", "")]);
+    let app_version = "3.0".to_owned();
+    assert_eq!(read(&bytes), Err(FileError::Newer { app_version }));
+}
+
+#[test]
+fn fil_03_only_what_the_user_typed_is_saved() {
+    let doc = Document::new(
+        Settings::default(),
+        [BlockKind::Math("6*7=".parse().unwrap())],
+    );
+    let bytes = write(&doc).unwrap();
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains(r#""math": "6*7=""#) && !text.contains("42"));
+}
+
+#[test]
+fn sec_10_other_files_are_refused() {
+    let not_radium = [
+        b"".to_vec(),
+        b"hello".to_vec(),
+        b"PK\x03\x04".to_vec(),
+        zip_of(&[]),
+        zip_of(&[("word/document.xml", "<x/>")]),
+        zip_of(&[(MANIFEST, "{}")]),
+        zip_of(&[(DOCUMENT, "{}"), (MANIFEST, GOOD_MANIFEST)]),
+        zip_of(&[(MANIFEST, &GOOD_MANIFEST.replace("radium", "other"))]),
+    ];
+    for bytes in not_radium {
+        assert_eq!(read(&bytes), Err(FileError::NotRadium));
+    }
+}
+
+#[test]
+fn sec_10_a_document_that_breaks_a_rule_is_refused() {
+    assert!(
+        read(&with_document(&json(
+            r#"{ "type": "paragraph", "id": 1, "text": [] }"#
+        )))
+        .is_ok()
+    );
+    for blocks in [
+        "",
+        r#"{ "type": "script", "id": 1, "text": [] }"#,
+        r#"{ "type": "paragraph", "id": 100, "text": [] }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [], "extra": 1 }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [] }, { "type": "math", "id": 1, "math": "" }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [{ "text": "" }] }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [{ "text": "a\nb" }] }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [{ "text": "a" }, { "text": "b" }] }"#,
+        r#"{ "type": "paragraph", "id": 1, "text": [{ "text": "a", "link": "file:///x" }] }"#,
+        r#"{ "type": "heading", "id": 1, "level": 5, "text": [] }"#,
+        r#"{ "type": "heading", "id": 1, "level": 0, "text": [] }"#,
+        r#"{ "type": "listItem", "id": 1, "ordered": true, "depth": 9, "text": [] }"#,
+        r#"{ "type": "math", "id": 1, "math": "import('x')" }"#,
+        r#"{ "type": "math", "id": 1, "math": "(" }"#,
+    ] {
+        let result = read(&with_document(&json(blocks)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{blocks}");
+    }
+    let good = json(r#"{ "type": "math", "id": 1, "math": "x=" }"#);
+    for (old, new) in [
+        ("\"si\"", "\"cgs\""),
+        ("4 }", "0 }"),
+        ("4 }", "18 }"),
+        ("100", "18446744073709551615"),
+        ("\"nextId\": 100,", ""),
+    ] {
+        let result = read(&with_document(&good.replace(old, new)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{new}");
+    }
+}
+
+#[test]
+fn sec_05_deep_json_and_math_are_refused() {
+    let deep = "[".repeat(100_000);
+    assert!(read(&with_document(&deep)).is_err());
+    let math = "(".repeat(100_000);
+    let block = format!(r#"{{ "type": "math", "id": 1, "math": "{math}" }}"#);
+    assert!(read(&with_document(&json(&block))).is_err());
+}
+
+#[test]
+fn sec_11_the_zip_has_a_fixed_layout() {
+    let good = json(r#"{ "type": "math", "id": 1, "math": "x=" }"#);
+    for name in [
+        "../evil",
+        "/etc/passwd",
+        "C:\\x",
+        "assets/x.png",
+        "document.json/",
+    ] {
+        let bytes = zip_of(&[(MANIFEST, GOOD_MANIFEST), (DOCUMENT, &good), (name, "")]);
+        assert!(matches!(read(&bytes), Err(FileError::Damaged(_))), "{name}");
+    }
+    let missing = zip_of(&[(MANIFEST, GOOD_MANIFEST)]);
+    assert!(matches!(read(&missing), Err(FileError::Damaged(_))));
+}
+
+#[test]
+fn sec_11_compressed_and_oversized_files_are_refused() {
+    let bytes = with_document(&json(r#"{ "type": "math", "id": 1, "math": "x=" }"#));
+    // Claims that the content is compressed. The method is 8 bytes into a local
+    // header and 10 bytes into a central one.
+    let mut compressed = bytes.clone();
+    for at in 0..bytes.len() - 12 {
+        match &bytes[at..at + 4] {
+            b"PK\x03\x04" => compressed[at + 8] = 8,
+            b"PK\x01\x02" => compressed[at + 10] = 8,
+            _ => {}
+        }
+    }
+    assert_ne!(compressed, bytes);
+    assert!(read(&compressed).is_err());
+    let long = " ".repeat(MAX_DOCUMENT_SIZE as usize + 1);
+    assert_eq!(read(&with_document(&long)), Err(FileError::TooLarge));
+    let long = vec![0; MAX_FILE_SIZE as usize + 1];
+    assert_eq!(read(&long), Err(FileError::TooLarge));
+}
+
+#[test]
+fn sec_10_a_file_with_a_changed_byte_is_refused() {
+    let bytes = write(&sample()).unwrap();
+    for at in 0..bytes.len() {
+        let mut changed = bytes.clone();
+        changed[at] ^= 0x20;
+        assert!(read(&changed).is_err(), "byte {at}");
+        assert!(read(&bytes[..at]).is_err());
+    }
+}
+
+proptest! {
+    /// Every document that editing can make is saved without loss.
+    #[test]
+    fn fil_01_edited_documents_are_read_back(
+        actions in prop::collection::vec(crate::edit::tests::any_action(), 0..40)
+    ) {
+        let mut history = History::new(State::new(sample()));
+        for action in actions {
+            history.act(action);
+        }
+        let doc = &history.state().doc;
+        let bytes = write(doc).unwrap();
+        let again = read(&bytes).unwrap();
+        prop_assert_eq!(write(&again).unwrap(), bytes);
+        let texts = |doc: &Document| doc.blocks.iter().map(|b| b.kind.text().map(Text::to_string))
+            .collect::<Vec<_>>();
+        prop_assert_eq!(texts(&again), texts(doc));
+    }
+
+    #[test]
+    fn sec_10_any_bytes_are_read_or_refused(bytes in prop::collection::vec(any::<u8>(), 0..300)) {
+        prop_assert!(read(&bytes).is_err());
+    }
+}

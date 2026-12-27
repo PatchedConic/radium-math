@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T7
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T8
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -428,7 +428,7 @@ radium-math/
       units/              rational, dimension, registry, conversion
       calc/               scope, evaluator, change detection, results
       numfmt.rs
-      format/             JSON schema, migrations, zip
+      format/             JSON schema, migrations, zip container
     layout/src/
       block.rs            one block: layout_block and Positions
       text.rs, math.rs    text and math to Typst content
@@ -445,6 +445,7 @@ radium-math/
       files.rs, calc_thread.rs
   tests/
     golden/               reference documents and expected results, run by core/tests/golden.rs
+    golden/files/         one saved document of each file version
     malicious/            hostile files
   fuzz/                   cargo-fuzz targets
   docs/plan.md
@@ -744,6 +745,14 @@ example.rmath
   assets/<sha256>.png
 ```
 
+- **Our own zip code** (`format/archive.rs`), on bytes in memory. Nothing is compressed, so a small file can never unpack into a huge one (SEC-11, zip limits). The reader accepts only a file that is byte for byte what the writer gives, so other programs can open a document but not repack it.
+  - **Decision, 2026-12-26:** write this instead of using the `zip` crate.
+  - **Rationale:** `zip` 8.6.0 has 8 security advisories that are fixed only in 9.x, and 9.x brings crates into core that call the operating system. Our code could not reach those faults, but the audit check would have needed 8 exceptions. The format needs only about 100 lines.
+  - **Revisit if** documents with images become too large without compression (M5-T1).
+- **The manifest comes first,** uncompressed, in every version. An older app can then always read the version, whatever follows it (FIL-02).
+- **Limits.** 100 MB for a file, 32 MB for `document.json`, and 100,000 blocks.
+- **All or nothing** (SEC-10). The file is read into its structs, and every rule of the document model is checked, before the open document is replaced. An unknown field is an error.
+- **Not in version 1 yet:** `assets/`, which comes with images (M5-T1).
 - **Readable math.** Math is stored in its text syntax, so diffs are readable.
 - **Separate structs.** The file has its own structs, apart from the in-memory model, so the model can change without changing the format.
 - **Versioning** (FIL-02). Each schema change adds one migration function with a golden test (a stored reference with a known correct result). Newer versions are refused with a message.
@@ -769,13 +778,13 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Image clipboard | arboard | MIT or Apache-2.0 | app |
 | Atomic saves | tempfile | MIT or Apache-2.0 | app |
 | JSON | serde, serde_json | MIT or Apache-2.0 | core |
-| Zip | zip | MIT | core |
 | Asset names | sha2 | MIT or Apache-2.0 | core |
 | Exact fractions | num-rational 0.4.2, without its default features. It uses num-integer and num-traits | MIT or Apache-2.0 | core |
 | Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core |
 | Pasted Markdown | pulldown-cmark | MIT | core |
 | Property tests (dev) | proptest | MIT or Apache-2.0 | core |
 
+- **Crates used by these** are listed one by one for core, in `crates/core/deny.toml`. The user approved those of serde, serde_json and pulldown-cmark on 2026-12-26.
 - **Versions** are the latest on crates.io on 2026-12-24 where shown. egui 0.38.1 needs Rust 1.95 or later; `rust-toolchain.toml` pins 1.101.0.
 - **egui drawing:** `wgpu`, egui's default, which uses DirectX 12, Metal or Vulkan. Revisit if graphics defects or slow startup appear; the alternative is `glow` (OpenGL).
 - **Tools:** rustfmt, clippy, cargo-deny, cargo-audit, cargo-llvm-cov (coverage), cargo-fuzz.
@@ -930,12 +939,12 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [x] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [x] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
-- [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
+- [x] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T6 are done.
+**State on 2026-12-26.** T1 to T7 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Does not work yet:** links cannot be set or opened until T10.
@@ -944,8 +953,6 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 **Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T7, files:** use `zip` 8.6.0, not 9.x. Version 9 brings `libc`, `nix`, `getrandom` and `windows-sys` into core; 8.6.0 needs only `crc32fast`, `indexmap`, `memchr` and `typed-path`. Store entries uncompressed and refuse compressed ones, which rules out zip bombs (SEC-11, zip limits).
-- **T7, core's allow-list:** on 2026-12-26 the user approved the crates that serde, serde_json, zip and pulldown-cmark use. Add those for T7 to `crates/core/deny.toml`: serde_core, serde_derive, proc-macro2, quote, syn, unicode-ident, itoa, zmij, crc32fast, cfg-if, indexmap, equivalent, hashbrown and typed-path.
 - **T8, saving:** read the temporary file back and check it before it replaces the document.
 - **T9, recovery:** find the data folder from environment variables, which needs no new crate. A file lock shows whether another running copy of the app owns a recovery file. Test with a real `kill -9`.
 - **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.
@@ -997,3 +1004,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Reviewed M2. Fixed four defects: results too small for an `f64` shown as zero, an old value left in use after some failed redefinitions, mixed temperature kinds in `min` and `max`, and long expressions that could not be read back. Added a tolerance to floor and ceil, and recorded cos(90°) as an accepted gap (both in Section 15). Added a stack size to M3-T5. M2 closes once CI passes.
 - 2026-12-25: Started M3. The user settled Q14 (allow `zenity`, which changes SEC-09), Q16 (break wide equations at operators) and the 30 s autosave interval in Q9, and put off the Fedora Wayland test. The reasons are in Sections 13.5 and 17.
 - 2026-12-25: Stopped M3 after T3. Its section records what works, what is untested, and the planned approach for T4 to T10.
+- 2026-12-26: Continued M3. The file format uses our own zip code instead of the `zip` crate, because of security advisories (Section 17). D8 (one zip file) is unchanged.

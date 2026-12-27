@@ -597,7 +597,7 @@ fn any_caret() -> impl Strategy<Value = Caret> {
     (0..7usize, prop_oneof![text, math]).prop_map(|(block, place)| Caret { block, place })
 }
 
-pub(super) fn any_action() -> impl Strategy<Value = Action> {
+pub(crate) fn any_action() -> impl Strategy<Value = Action> {
     // Text that joins with its neighbors in different ways.
     let text = prop::sample::select(vec![
         "a",
