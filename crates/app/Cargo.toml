@@ -9,6 +9,8 @@ publish.workspace = true
 eframe.workspace = true
 radium-core = { path = "../core" }
 radium-layout = { path = "../layout" }
+rfd.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

@@ -194,6 +194,16 @@ impl Canvas {
         }
     }
 
+    /// Forgets everything about the document, to show another one.
+    pub fn reset(&mut self) {
+        let clip = self.clip.take();
+        *self = Canvas {
+            clip,
+            scroll_to: Some(0.0),
+            ..Canvas::new()
+        };
+    }
+
     pub fn id() -> Id {
         Id::unique("canvas")
     }
@@ -206,6 +216,13 @@ impl Canvas {
     /// Gives the canvas the keyboard in the next frame.
     pub fn take_focus(&mut self) {
         self.wants_focus = true;
+    }
+
+    /// Gives up the keyboard, for a question in front of the document.
+    pub fn leave_focus(&mut self, ui: &egui::Ui) {
+        self.wants_focus = false;
+        self.preedit = None;
+        ui.memory_mut(|memory| memory.surrender_focus(Self::id()));
     }
 
     /// Commands that were asked for since the last call.
@@ -292,8 +309,13 @@ impl Canvas {
                 self.cut(history);
                 return true;
             }
-            // Only the window can ask for the clipboard.
-            Command::Paste => return false,
+            // Only the window can ask for the clipboard and for files.
+            Command::Paste
+            | Command::New
+            | Command::Open
+            | Command::Save
+            | Command::SaveAs
+            | Command::Quit => return false,
             Command::SelectAll => Action::SelectAll,
             Command::Mark(mark) => Action::ToggleMark(mark),
             Command::Kind(kind) => Action::SetTextKind(kind),
@@ -382,7 +404,15 @@ impl Canvas {
     /// Turns the keyboard input of this frame into actions, if the canvas has the
     /// focus.
     pub fn handle_input(&mut self, ui: &egui::Ui, history: &mut History, outcomes: &Outcomes) {
-        if std::mem::take(&mut self.wants_focus) {
+        if self.wants_focus {
+            let layer = ui.layer_id();
+            // For one more frame after a question is answered, egui gives nothing
+            // behind it the keyboard.
+            self.wants_focus = !ui.memory(|memory| memory.allows_interaction(layer));
+            if self.wants_focus {
+                ui.ctx().request_repaint();
+                return;
+            }
             ui.memory_mut(|memory| memory.request_focus(Self::id()));
         }
         if !ui.memory(|memory| memory.has_focus(Self::id())) {

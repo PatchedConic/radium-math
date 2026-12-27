@@ -7,6 +7,11 @@ use radium_core::edit::{Mark, TextKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Command {
+    New,
+    Open,
+    Save,
+    SaveAs,
+    Quit,
     Undo,
     Redo,
     Cut,
@@ -49,7 +54,21 @@ const fn entry(command: Command, name: &'static str, modifiers: Modifiers, key: 
 
 use Command as C;
 
-pub const MENUS: [Menu; 3] = [
+pub const MENUS: [Menu; 4] = [
+    Menu {
+        title: "File",
+        groups: &[
+            &[
+                entry(C::New, "New", CTRL, Key::N),
+                entry(C::Open, "Open…", CTRL, Key::O),
+            ],
+            &[
+                entry(C::Save, "Save", CTRL, Key::S),
+                entry(C::SaveAs, "Save as…", CTRL_SHIFT, Key::S),
+            ],
+            &[entry(C::Quit, "Quit", CTRL, Key::Q)],
+        ],
+    },
     Menu {
         title: "Edit",
         groups: &[
@@ -162,7 +181,7 @@ const SECOND_REDO: Entry = entry(C::Redo, "Redo", CTRL, Key::Y);
 
 /// Every entry with a shortcut.
 pub fn entries() -> impl Iterator<Item = &'static Entry> {
-    static MENUS: [Menu; 3] = self::MENUS;
+    static MENUS: [Menu; 4] = self::MENUS;
     let entries = MENUS
         .iter()
         .flat_map(|menu| menu.groups.iter().copied().flatten());

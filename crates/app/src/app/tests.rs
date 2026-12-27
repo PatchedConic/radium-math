@@ -1,7 +1,10 @@
 //! Runs the whole window without a screen: events go in, and the tests look at
 //! the document and at what was drawn.
 
-use eframe::egui::{Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+use eframe::egui::{
+    Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportEvent,
+    ViewportId, ViewportInfo, vec2,
+};
 use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place};
@@ -22,8 +25,9 @@ impl Window {
             None => BlockKind::Paragraph(Text::plain(text)),
         });
         let context = egui::Context::default();
-        let mut app = RadiumApp::new(&context);
+        let mut app = RadiumApp::new(&context, None);
         let document = Document::new(Settings::default(), kinds);
+        app.session = Session::new(&document, Box::new(|_, _, _| panic!("no dialog expected")));
         app.history = History::new(State::new(document));
         let mut window = Window {
             context,
@@ -36,16 +40,34 @@ impl Window {
     }
 
     fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
+        self.frame_with(events, vec![])
+    }
+
+    /// The user clicks the X of the window.
+    fn close(&mut self) -> egui::FullOutput {
+        self.frame_with(vec![], vec![ViewportEvent::Close])
+    }
+
+    fn frame_with(
+        &mut self,
+        events: Vec<Event>,
+        window_events: Vec<ViewportEvent>,
+    ) -> egui::FullOutput {
+        let info = ViewportInfo {
+            events: window_events,
+            ..ViewportInfo::default()
+        };
         self.time += 1.0;
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 600.0))),
             time: Some(self.time),
             events,
             focused: true,
+            viewports: [(ViewportId::ROOT, info)].into_iter().collect(),
             ..RawInput::default()
         };
         let app = &mut self.app;
-        let mut output = self.context.run_ui(input, |ui| app.show(ui));
+        let mut output = self.context.run_ui(input, |ui| app.show(ui, None));
         // There is no screen to send pictures to.
         output.textures_delta.clear();
         output
@@ -98,6 +120,23 @@ impl Window {
             std::thread::sleep(std::time::Duration::from_millis(1));
             self.frame(vec![]);
         }
+    }
+
+    /// Gives these answers to the next file dialogs, `None` for cancel.
+    fn answers(&mut self, paths: Vec<Option<PathBuf>>) {
+        let mut paths = paths.into_iter();
+        let picker = move |_, _: &egui::Context, _: Option<&eframe::Frame>| {
+            let (sender, answer) = std::sync::mpsc::channel();
+            sender
+                .send(paths.next().expect("one dialog too many"))
+                .unwrap();
+            answer
+        };
+        self.app.session.set_picker(Box::new(picker));
+    }
+
+    fn is_modified(&self) -> bool {
+        self.app.session.is_modified(&self.app.history.state().doc)
     }
 
     fn focus(&self) -> Caret {
@@ -294,4 +333,147 @@ fn edt_04_text_that_does_not_fit_gives_a_message() {
     assert!(window.app.canvas.notice().is_some());
     window.text("y");
     assert_eq!(window.app.canvas.notice(), None);
+}
+
+/// Whether the app has told the window to close, or not to.
+fn closes(output: &egui::FullOutput) -> Option<bool> {
+    let commands = &output.viewport_output[&ViewportId::ROOT].commands;
+    commands.iter().rev().find_map(|command| match command {
+        ViewportCommand::Close => Some(true),
+        ViewportCommand::CancelClose => Some(false),
+        _ => None,
+    })
+}
+
+#[test]
+fn edt_01_a_document_is_saved_and_opened_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.rmath");
+    let mut window = Window::new(&["one"]);
+    assert!(!window.is_modified());
+    window.text("X");
+    assert!(window.is_modified());
+    window.answers(vec![Some(folder.path().join("a")), Some(path.clone())]);
+    window.key(CTRL, Key::S);
+    window.frame(vec![]);
+    assert!(!window.is_modified());
+    // The second time there is no dialog.
+    window.text("Y");
+    window.key(CTRL, Key::S);
+    assert!(!window.is_modified());
+    window.key(CTRL, Key::N);
+    assert_eq!(window.lines(), [""]);
+    window.key(CTRL, Key::O);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["XYone"]);
+    assert_eq!(window.app.canvas.notice(), None);
+    window.text("Z");
+    assert_eq!(window.lines(), ["ZXYone"]);
+}
+
+#[test]
+fn edt_01_unsaved_changes_are_not_lost_without_asking() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.rmath");
+    let mut window = Window::new(&["one"]);
+    window.text("X");
+    // Escape keeps the document, and typing goes on.
+    window.key(CTRL, Key::N);
+    window.frame(vec![]);
+    window.text("not for the document");
+    window.key(Modifiers::NONE, Key::Escape);
+    window.frame(vec![]);
+    window.text("Y");
+    assert_eq!(window.lines(), ["XYone"]);
+    // The first button saves. A cancelled dialog stops everything.
+    window.answers(vec![None, Some(path.clone())]);
+    window.key(CTRL, Key::N);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["XYone"]);
+    let notice = window.app.canvas.notice().unwrap();
+    assert!(notice.contains("No file dialog appeared"), "{notice}");
+    window.key(CTRL, Key::N);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), [""]);
+    assert!(crate::files::open(&path).is_ok());
+    // The second one does not save.
+    window.text("Z");
+    window.key(CTRL, Key::N);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), [""]);
+}
+
+#[test]
+fn edt_01_closing_the_window_asks_about_changes() {
+    let mut window = Window::new(&["one"]);
+    assert_eq!(closes(&window.close()), None);
+    window.text("X");
+    assert_eq!(closes(&window.close()), Some(false));
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Enter);
+    assert_eq!(closes(&window.frame(vec![])), Some(true));
+}
+
+#[test]
+fn rel_01_a_problem_with_a_file_changes_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let taken = folder.path().join("a.rmath");
+    std::fs::write(&taken, "not a document").unwrap();
+    let mut window = Window::new(&["one"]);
+    window.answers(vec![
+        Some(taken.clone()),
+        Some(folder.path().join("a")),
+        Some(folder.path().join("missing/b.rmath")),
+    ]);
+    for (key, message) in [
+        (Key::O, "was not opened"),
+        (Key::S, "already exists"),
+        (Key::S, "was not saved"),
+    ] {
+        window.key(CTRL, key);
+        window.frame(vec![]);
+        let notice = window.app.canvas.notice().unwrap();
+        assert!(notice.contains(message), "{notice}");
+        assert_eq!(window.lines(), ["one"]);
+    }
+    assert_eq!(std::fs::read(&taken).unwrap(), b"not a document");
+}
+
+#[test]
+fn edt_01_there_is_one_file_dialog_at_a_time() {
+    let mut window = Window::new(&["one"]);
+    let mut senders = Vec::new();
+    let (keep, kept) = std::sync::mpsc::channel();
+    let picker = move |_, _: &egui::Context, _: Option<&eframe::Frame>| {
+        let (sender, answer) = std::sync::mpsc::channel();
+        keep.send(sender).unwrap();
+        answer
+    };
+    window.app.session.set_picker(Box::new(picker));
+    window.key(CTRL, Key::S);
+    // The document can still be edited.
+    window.text("X");
+    window.key(CTRL, Key::S);
+    let notice = window.app.canvas.notice().unwrap();
+    assert!(notice.contains("already open"), "{notice}");
+    senders.extend(kept.try_iter());
+    assert_eq!(senders.len(), 1);
+    // A dialog that ends without an answer counts as cancelled.
+    senders.clear();
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["Xone"]);
+    window.key(CTRL, Key::S);
+    window.frame(vec![]);
+    assert_eq!(kept.try_iter().count(), 1);
 }

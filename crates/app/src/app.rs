@@ -1,5 +1,7 @@
 //! The window: menus, the document, and what connects them.
 
+use std::path::PathBuf;
+
 use eframe::egui::{self, Button, CentralPanel, Frame, Panel, Theme, ViewportCommand};
 use radium_core::doc::Document;
 use radium_core::edit::{History, State};
@@ -7,23 +9,43 @@ use radium_core::edit::{History, State};
 use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
 use crate::commands::{Command, MENUS};
+use crate::dialogs;
+use crate::session::{Session, Update};
 
 pub struct RadiumApp {
     context: egui::Context,
     history: History,
     canvas: Canvas,
     calculation: CalcThread,
+    session: Session,
 }
 
 impl RadiumApp {
-    pub fn new(context: &egui::Context) -> RadiumApp {
+    /// Starts with a new document, or with `file`.
+    pub fn new(context: &egui::Context, file: Option<PathBuf>) -> RadiumApp {
         // The document is dark text on white paper, so the controls match it.
         context.set_theme(Theme::Light);
-        RadiumApp {
+        let doc = Document::default();
+        let mut app = RadiumApp {
             context: context.clone(),
-            history: History::new(State::new(Document::default())),
+            session: Session::new(&doc, Box::new(dialogs::show)),
+            history: History::new(State::new(doc)),
             canvas: Canvas::new(),
             calculation: CalcThread::new(context),
+        };
+        if let Some(file) = file {
+            let update = app.session.open_path(file, &mut app.history);
+            app.apply(update);
+        }
+        app
+    }
+
+    fn apply(&mut self, update: Update) {
+        if update.is_replaced {
+            self.canvas.reset();
+        }
+        if let Some(message) = update.message {
+            self.canvas.notify(message);
         }
     }
 
@@ -32,11 +54,35 @@ impl RadiumApp {
         if self.canvas.run(&mut self.history, command) {
             return;
         }
-        if command == Command::Paste {
-            // The text arrives as an event in the next frame.
-            self.context
-                .send_viewport_cmd(ViewportCommand::RequestPaste);
-        }
+        let history = &mut self.history;
+        let update = match command {
+            Command::New => self.session.new_document(history),
+            Command::Open => self.session.open(history),
+            Command::Save => self.session.save(&history.state().doc),
+            Command::SaveAs => self.session.save_as(),
+            Command::Quit => self.session.quit(history),
+            Command::Paste => {
+                // The text arrives as an event in the next frame.
+                let request = ViewportCommand::RequestPaste;
+                self.context.send_viewport_cmd(request);
+                Update::default()
+            }
+            // The canvas has done these.
+            Command::Undo
+            | Command::Redo
+            | Command::Cut
+            | Command::Copy
+            | Command::SelectAll
+            | Command::Mark(_)
+            | Command::Kind(_)
+            | Command::Indent { .. }
+            | Command::InsertMath
+            | Command::MoveBlocks { .. }
+            | Command::DeleteBlocks => Update::default(),
+        };
+        self.apply(update);
+        // The session works on the next frame.
+        self.context.request_repaint();
     }
 
     fn is_enabled(&self, command: Command) -> bool {
@@ -44,7 +90,12 @@ impl RadiumApp {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
             Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
-            Command::Paste
+            Command::New
+            | Command::Open
+            | Command::Save
+            | Command::SaveAs
+            | Command::Quit
+            | Command::Paste
             | Command::SelectAll
             | Command::Mark(_)
             | Command::Kind(_)
@@ -84,14 +135,20 @@ impl RadiumApp {
 }
 
 impl eframe::App for RadiumApp {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.show(ui);
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.show(ui, Some(frame));
     }
 }
 
 impl RadiumApp {
     /// Shows everything in the window. Tests call this without a window.
-    fn show(&mut self, ui: &mut egui::Ui) {
+    fn show(&mut self, ui: &mut egui::Ui, frame: Option<&eframe::Frame>) {
+        let was_asking = self.session.is_asking();
+        let update = self.session.update(&self.context, frame, &mut self.history);
+        self.apply(update);
+        if was_asking && !self.session.is_asking() {
+            self.canvas.take_focus();
+        }
         let chosen = Panel::top("menus").show(ui, |ui| self.show_menus(ui)).inner;
         if let Some(command) = chosen {
             self.run(command);
@@ -107,8 +164,12 @@ impl RadiumApp {
             });
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
-            self.canvas
-                .handle_input(ui, &mut self.history, self.calculation.outcomes());
+            if self.session.is_asking() {
+                self.canvas.leave_focus(ui);
+            } else {
+                self.canvas
+                    .handle_input(ui, &mut self.history, self.calculation.outcomes());
+            }
             for command in self.canvas.take_requests() {
                 self.run(command);
             }

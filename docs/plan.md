@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T8
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T9
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -756,7 +756,9 @@ example.rmath
 - **Readable math.** Math is stored in its text syntax, so diffs are readable.
 - **Separate structs.** The file has its own structs, apart from the in-memory model, so the model can change without changing the format.
 - **Versioning** (FIL-02). Each schema change adds one migration function with a golden test (a stored reference with a known correct result). Newer versions are refused with a message.
-- **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, then renames it over the target.
+- **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, reads it back to check it, then renames it over the target. It keeps the permissions of the old file, and follows a link to the file it stands for. A read-only file is not replaced.
+- **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark.
+- **Opening with the app.** The first argument on the command line is a file to open. Operating systems open a double-clicked document this way, except macOS (M6-T5 packaging).
 - **Autosave** (EDT-05). A recovery copy goes to the app's data folder. One found at launch is offered for restore.
   - **Decision, 2026-12-25 (was part of Q9):** every 30 s while there are unsaved changes.
   - **Rationale:** a crash then costs at most about 30 s of work, for very little disk use.
@@ -764,6 +766,7 @@ example.rmath
 - **File dialogs on Linux.** `rfd` asks the desktop's dialog service first, and starts the separate program `zenity` if that service is missing.
   - **Decision, 2026-12-25 (was Q14):** allow `zenity` as a named exception to SEC-09 (no other processes).
   - **Rationale:** it only picks a path and never receives document content. The alternative, `rfd`'s GTK backend, adds the GTK library to the AppImage.
+  - **No dialog.** `rfd` reports a missing dialog like a cancelled one. The app takes it as missing if its window never lost the keyboard meanwhile, and says so.
   - **Revisit if** `rfd` drops `zenity`, or it is found to be missing on Fedora or Ubuntu.
 
 ## 18. Toolchain, testing and packaging
@@ -776,7 +779,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image clipboard | arboard | MIT or Apache-2.0 | app |
-| Atomic saves | tempfile | MIT or Apache-2.0 | app |
+| Atomic saves | tempfile 3.27.0 | MIT or Apache-2.0 | app |
 | JSON | serde, serde_json | MIT or Apache-2.0 | core |
 | Asset names | sha2 | MIT or Apache-2.0 | core |
 | Exact fractions | num-rational 0.4.2, without its default features. It uses num-integer and num-traits | MIT or Apache-2.0 | core |
@@ -940,11 +943,11 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
 - [x] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [x] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
-- [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
+- [x] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T7 are done.
+**State on 2026-12-26.** T1 to T8 are done.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Does not work yet:** links cannot be set or opened until T10.
@@ -953,7 +956,6 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 **Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T8, saving:** read the temporary file back and check it before it replaces the document.
 - **T9, recovery:** find the data folder from environment variables, which needs no new crate. A file lock shows whether another running copy of the app owns a recovery file. Test with a real `kill -9`.
 - **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.
 

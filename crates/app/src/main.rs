@@ -12,6 +12,9 @@ mod app;
 mod calc_thread;
 mod canvas;
 mod commands;
+mod dialogs;
+mod files;
+mod session;
 mod strip;
 mod unit_menu;
 
@@ -20,6 +23,9 @@ use eframe::egui;
 use app::RadiumApp;
 
 fn main() -> eframe::Result {
+    // A document can be named on the command line, which is also how the operating
+    // system opens a file with this app.
+    let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 800.0]),
         ..eframe::NativeOptions::default()
@@ -27,6 +33,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Radium Math",
         options,
-        Box::new(|creation| Ok(Box::new(RadiumApp::new(&creation.egui_ctx)))),
+        Box::new(|creation| Ok(Box::new(RadiumApp::new(&creation.egui_ctx, file)))),
     )
 }
