@@ -636,6 +636,8 @@ pub(super) fn any_action() -> impl Strategy<Value = Action> {
         ]).prop_map(Action::SetTextKind),
         1 => any::<bool>().prop_map(|deeper| Action::Indent { deeper }),
         1 => any::<bool>().prop_map(|forward| Action::NextSlot { forward }),
+        1 => prop::sample::select(vec!["a", "# h\n- i", "$$x$$", "b\n$$y$$\nc", "$$/$$", ""])
+            .prop_map(|text| Action::Paste(crate::markdown::read(text))),
         1 => prop::sample::select(vec![Template::Fraction, Template::Sum, Template::Unit])
             .prop_map(Action::InsertTemplate),
     ]
@@ -711,4 +713,153 @@ fn edt_03_math_edits_can_be_undone() {
     assert_eq!(lines(history.state()), ["$"]);
     history.redo();
     assert_eq!(lines(history.state()), ["$x/2"]);
+}
+
+/// Types one character at a time.
+fn type_keys(history: &mut History, text: &str) {
+    for c in text.chars() {
+        history.act(typed(&c.to_string()));
+    }
+}
+
+#[test]
+fn txt_05_typed_prefixes_change_the_block() {
+    for (keys, expected) in [
+        ("# a", "# a"),
+        ("- a", "- a"),
+        ("* a", "- a"),
+        ("1. a", "1. a"),
+        ("12. a", "1. a"),
+        ("##### a", "##### a"),
+        ("a - b", "a - b"),
+        ("-a", "-a"),
+    ] {
+        let mut history = History::new(at(&[""], t(0, 0)));
+        type_keys(&mut history, keys);
+        assert_eq!(lines(history.state()), [expected], "{keys}");
+    }
+    let mut history = History::new(at(&[""], t(0, 0)));
+    type_keys(&mut history, "### ");
+    assert_eq!(
+        TextKind::of(history.state().focus_kind()),
+        Some(TextKind::Heading(3))
+    );
+    // One Undo brings back what was typed, and typing goes on from there.
+    history.undo();
+    assert_eq!(lines(history.state()), ["### "]);
+    type_keys(&mut history, "a");
+    assert_eq!(lines(history.state()), ["### a"]);
+    // Only in a paragraph.
+    let mut history = History::new(at(&["# "], t(0, 0)));
+    type_keys(&mut history, "- a");
+    assert_eq!(lines(history.state()), ["# - a"]);
+}
+
+#[test]
+fn txt_05_typed_marks_change_the_format() {
+    let written = |keys: &str| {
+        let mut history = History::new(at(&[""], t(0, 0)));
+        type_keys(&mut history, keys);
+        let blocks = &history.state().doc.blocks;
+        let text = blocks[0].kind.text().unwrap();
+        let runs = text.runs().iter().map(|run| {
+            let marks = ALL_MARKS.iter().filter(|mark| mark.is_on(&run.format));
+            let marks: Vec<_> = marks.map(|mark| format!("{mark:?}")).collect();
+            let link = run.format.link.clone().unwrap_or_default();
+            format!("{}{link}:{}", marks.join("+"), run.text)
+        });
+        runs.collect::<Vec<_>>().join("|")
+    };
+    assert_eq!(written("a **b c** d"), ":a |Bold:b c|: d");
+    assert_eq!(written("a *b* c"), ":a |Italic:b|: c");
+    assert_eq!(
+        written("*a **b** c* d"),
+        "Italic:a |Bold+Italic:b|Italic: c|: d"
+    );
+    assert_eq!(written("`a*b*` c"), "Code:a*b*|: c");
+    assert_eq!(written("[a](https://b.c) d"), "https://b.c:a|: d");
+    // Not Markdown.
+    for keys in [
+        "2*3*4",
+        "a * b*",
+        "**",
+        "****",
+        "* a*b",
+        "[a](ftp://b)",
+        "[](https://b.c)",
+        "f(x)",
+    ] {
+        let expected = keys.strip_prefix("* ").unwrap_or(keys);
+        assert_eq!(written(keys), format!(":{expected}"), "{keys}");
+    }
+}
+
+#[test]
+fn edt_04_copied_blocks_are_pasted_unchanged() {
+    let doc = ["# one", "two", "$x/2", "- three"];
+    let whole = apply(&at(&doc, t(0, 0)), Action::SelectAll);
+    let clip = whole.copied().unwrap();
+    assert_eq!(clip.text, "# one\n\ntwo\n\n$$x/2$$\n\n- three");
+    let paste = |state: &State, clip: &Clip| {
+        let read = state.read_clip(&clip.text).unwrap();
+        assert_eq!(read, clip.blocks);
+        lines(&apply(state, Action::Paste(read)))
+    };
+    assert_eq!(paste(&at(&[""], t(0, 0)), &clip), doc);
+    assert_eq!(paste(&whole, &clip), doc);
+    // In the middle of text, the first and last join what is there.
+    let middle = paste(&at(&["ab"], t(0, 1)), &clip);
+    assert_eq!(middle, ["aone", "two", "$x/2", "- threeb"]);
+    // Parts of blocks are paragraphs.
+    let clip = state(&doc, t(0, 1), t(1, 1)).copied().unwrap();
+    assert_eq!(clip.text, "ne\n\nt");
+    assert_eq!(at(&doc, t(0, 1)).copied(), None);
+}
+
+#[test]
+fn edt_04_text_is_pasted_at_the_caret() {
+    let paste = |state: State, text: &str, expected: &[&str], caret| {
+        let read = state.read_clip(text).unwrap();
+        check(state, Action::Paste(read), expected, caret);
+    };
+    paste(at(&["ab"], t(0, 1)), "X", &["aXb"], t(0, 2));
+    paste(at(&["# "], t(0, 0)), "X", &["# X"], t(0, 1));
+    paste(at(&["ab"], t(0, 1)), "X\n\nY", &["aX", "Yb"], t(1, 1));
+    paste(at(&["ab"], t(0, 1)), "$$x$$", &["a", "$x", "b"], m(1, 1));
+    paste(at(&["", "c"], t(0, 0)), "$$x$$", &["$x", "c"], m(0, 1));
+    paste(
+        state(&["ab", "cd"], t(0, 1), t(1, 1)),
+        "X",
+        &["aXd"],
+        t(0, 2),
+    );
+    paste(at(&["ab"], t(0, 1)), "", &["ab"], t(0, 1));
+    // Other programs get plain text as it is, without backslashes.
+    let clip = state(&["a*b*c"], t(0, 0), t(0, 4)).copied().unwrap();
+    assert_eq!(clip.text, "a*b*");
+}
+
+#[test]
+fn edt_04_math_is_pasted_into_math() {
+    let paste = |state: State, text: &str, expected: &[&str], caret| {
+        let read = state.read_clip(text).unwrap();
+        check(state, Action::Paste(read), expected, caret);
+    };
+    let clip = state(&["$a+b/c"], m(0, 2), m(0, 3)).copied().unwrap();
+    assert_eq!(clip.text, "b/c");
+    paste(at(&["$x="], m(0, 0)), &clip.text, &["$b/(c)x="], m(0, 1));
+    paste(at(&["$x="], m(0, 1)), "$$+1$$", &["$x+1="], m(0, 3));
+    paste(at(&["$x="], m(0, 2)), "a\n\nb", &["$x=", "a", "b"], t(2, 1));
+    paste(at(&["$"], m(0, 0)), "a\n\nb", &["a", "b"], t(1, 1));
+    let error = at(&["$x="], m(0, 0)).read_clip("not math").unwrap_err();
+    assert!(error.contains("cannot be pasted into math"), "{error}");
+}
+
+#[test]
+fn sec_05_a_paste_cannot_pass_the_limits() {
+    let start = at(&["$x"], m(0, 1));
+    let long = "1".repeat(crate::math::tree::MAX_NODES);
+    let read = start.read_clip(&long).unwrap();
+    assert_eq!(apply(&start, Action::Paste(read)), start);
+    assert!(start.read_clip(&"a".repeat(MAX_PASTE + 1)).is_err());
 }

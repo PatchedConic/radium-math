@@ -266,3 +266,32 @@ fn mth_03_typing_an_equation_shows_its_result() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn edt_04_cut_and_paste_keep_every_format() {
+    use eframe::egui::OutputCommand;
+    let mut window = Window::new(&["one", "$x/2", "two"]);
+    window.key(CTRL, Key::A);
+    window.key(CTRL, Key::U);
+    let output = window.frame(vec![Event::Cut]);
+    let commands = output.platform_output.commands;
+    let [OutputCommand::CopyText(text)] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(text, "<u>one</u>\n\n$$x/2$$\n\n<u>two</u>");
+    assert_eq!(window.lines(), [""]);
+    // Windows changes the line ends.
+    let text = text.replace('\n', "\r\n");
+    window.frame(vec![Event::Paste(text)]);
+    assert_eq!(window.lines(), ["one", "$x/2", "two"]);
+}
+
+#[test]
+fn edt_04_text_that_does_not_fit_gives_a_message() {
+    let mut window = Window::new(&["$x"]);
+    window.frame(vec![Event::Paste("not math".into())]);
+    assert_eq!(window.lines(), ["$x"]);
+    assert!(window.app.canvas.notice().is_some());
+    window.text("y");
+    assert_eq!(window.app.canvas.notice(), None);
+}

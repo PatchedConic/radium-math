@@ -9,6 +9,9 @@ use radium_core::edit::{Mark, TextKind};
 pub enum Command {
     Undo,
     Redo,
+    Cut,
+    Copy,
+    Paste,
     SelectAll,
     Mark(Mark),
     Kind(TextKind),
@@ -53,6 +56,11 @@ pub const MENUS: [Menu; 3] = [
             &[
                 entry(C::Undo, "Undo", CTRL, Key::Z),
                 entry(C::Redo, "Redo", CTRL_SHIFT, Key::Z),
+            ],
+            &[
+                entry(C::Cut, "Cut", CTRL, Key::X),
+                entry(C::Copy, "Copy", CTRL, Key::C),
+                entry(C::Paste, "Paste", CTRL, Key::V),
             ],
             &[entry(C::SelectAll, "Select all", CTRL, Key::A)],
             &[

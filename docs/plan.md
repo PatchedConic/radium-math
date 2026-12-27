@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T6
+Dec 25, 2026 · Isaiah Ware · Status: M3 in progress · Next task: M3-T7
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -422,6 +422,7 @@ radium-math/
     core/deny.toml        the only crates core may use
     core/src/
       doc.rs              Document, Block, Text, settings
+      markdown.rs         blocks to and from clipboard text
       edit/               Caret, Selection, Action, apply, undo
       math/               editing tree, text syntax, parser, Expr
       units/              rational, dimension, registry, conversion
@@ -632,7 +633,10 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 
 ### 13.7 Markdown and links
 
-- **Markdown** (TXT-05, Markdown converts as you type). Typed shortcuts are rules in `edit`. Pasted Markdown is converted to blocks, and anything the model has no type for is dropped (SEC-12, paste reduced to the model).
+- **Typed Markdown** (TXT-05, Markdown converts as you type). The rules are in `edit/shortcut.rs`. Each conversion is an undo step of its own, so one Undo brings back the typed characters. A `*` directly after a letter or digit is not Markdown, so `2*3*4` stays as typed.
+- **The clipboard holds Markdown** (EDT-04, copy and paste), with two extensions: a math block is a line `$$…$$` in the math text syntax, and `<u>`, `<sub>` and `<sup>` mark underline and scripts. Copying within one block of plain text gives exactly those characters.
+- **Pasting.** The app remembers what it copied last, so pasting it back loses nothing. Any other text is read as Markdown: as in standard Markdown, single line breaks join lines, and a blank line starts a new block. Content without a type in the model becomes plain text or is dropped (SEC-12, paste reduced to the model). Text over 4 MB is refused.
+- **Pasting into math.** A single line must be math in the text syntax. Otherwise nothing changes, and a message says why.
 - **Links** (SEC-09, no other processes except the browser). A clicked link shows its address before it opens in the default browser, and only http, https and mailto links open.
 
 ## 14. Evaluation engine
@@ -925,24 +929,23 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T3 Block layout, position map, canvas and the closed Typst environment (`world.rs`) with the fonts from Section 18, from the spike's findings (PRF-03 typing latency; SEC-01 text never reaches Typst as code; SEC-07 no network; REL-02 layout failures contained). Includes breaking wide equations (Section 13.5).
 - [x] M3-T4 Math editing: tree navigation, templates, unit slot with autocomplete (MTH-01 natural-notation entry; UNT-01 numbers carry units). A click anywhere in an empty box must put the caret inside it (M1 review).
 - [x] M3-T5 Calculation thread; results and errors drawn beside regions (MTH-03 result beside expression; MTH-06 automatic recompute; MTH-12 errors shown; PRF-04 UI never blocked). Set the thread's stack size explicitly, for example 8 MB: the deepest allowed expression needs up to 1.75 MB in a debug build, close to the 2 MB default (M2 review).
-- [ ] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
+- [x] M3-T6 Typed Markdown shortcuts; copy and paste of text, Markdown and blocks (TXT-05 Markdown as you type; EDT-04 copy and paste; SEC-12 paste reduced to the model).
 - [ ] M3-T7 File format: write, read, limits, migrations (FIL-01 to FIL-05 file format; SEC-10 validate before use; SEC-11 zip limits).
 - [ ] M3-T8 New, open, save, save-as, close; atomic saves (EDT-01 open and save; REL-01 atomic saves; SEC-09 only user-chosen files).
 - [ ] M3-T9 Autosave and recovery (EDT-05).
 - [ ] M3-T10 Menus, toolbar and keyboard access (EDT-06 everything reachable by keyboard).
 
-**State on 2026-12-26.** T1 to T5 are done.
+**State on 2026-12-26.** T1 to T6 are done.
 
-- **Works in the window:** typing, math entry with live results, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
+- **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Does not work yet:** links cannot be set or opened until T10.
 - **Not measured:** typing latency (PRF-03, ≤ 50 ms) on the new canvas. Measure a release build before closing M3.
 - **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
 
 **Planned approach for the remaining tasks.** These are proposals, not decisions; each can change when its task starts.
 
-- **T6, Markdown:** a typed shortcut converts as its own undo step, so one undo brings back the typed characters. Math is copied as `$$…$$`.
 - **T7, files:** use `zip` 8.6.0, not 9.x. Version 9 brings `libc`, `nix`, `getrandom` and `windows-sys` into core; 8.6.0 needs only `crc32fast`, `indexmap`, `memchr` and `typed-path`. Store entries uncompressed and refuse compressed ones, which rules out zip bombs (SEC-11, zip limits).
-- **T6 and T7, core's allow-list:** the approved crates serde, serde_json, zip and pulldown-cmark use further crates, which must be added to `crates/core/deny.toml`. List them for the user's approval.
+- **T7, core's allow-list:** on 2026-12-26 the user approved the crates that serde, serde_json, zip and pulldown-cmark use. Add those for T7 to `crates/core/deny.toml`: serde_core, serde_derive, proc-macro2, quote, syn, unicode-ident, itoa, zmij, crc32fast, cfg-if, indexmap, equivalent, hashbrown and typed-path.
 - **T8, saving:** read the temporary file back and check it before it replaces the document.
 - **T9, recovery:** find the data folder from environment variables, which needs no new crate. A file lock shows whether another running copy of the app owns a recovery file. Test with a real `kill -9`.
 - **T10, menus:** the menus and shortcuts for what works so far exist (`commands.rs`). Still needed: the toolbar, File menu, link dialog, unit system setting, and showing a link's address before opening it.

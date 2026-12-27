@@ -1,6 +1,6 @@
 //! The window: menus, the document, and what connects them.
 
-use eframe::egui::{self, Button, CentralPanel, Frame, Panel, Theme};
+use eframe::egui::{self, Button, CentralPanel, Frame, Panel, Theme, ViewportCommand};
 use radium_core::doc::Document;
 use radium_core::edit::{History, State};
 
@@ -9,6 +9,7 @@ use crate::canvas::Canvas;
 use crate::commands::{Command, MENUS};
 
 pub struct RadiumApp {
+    context: egui::Context,
     history: History,
     canvas: Canvas,
     calculation: CalcThread,
@@ -19,6 +20,7 @@ impl RadiumApp {
         // The document is dark text on white paper, so the controls match it.
         context.set_theme(Theme::Light);
         RadiumApp {
+            context: context.clone(),
             history: History::new(State::new(Document::default())),
             canvas: Canvas::new(),
             calculation: CalcThread::new(context),
@@ -26,15 +28,24 @@ impl RadiumApp {
     }
 
     fn run(&mut self, command: Command) {
-        self.canvas.run(&mut self.history, command);
         self.canvas.take_focus();
+        if self.canvas.run(&mut self.history, command) {
+            return;
+        }
+        if command == Command::Paste {
+            // The text arrives as an event in the next frame.
+            self.context
+                .send_viewport_cmd(ViewportCommand::RequestPaste);
+        }
     }
 
     fn is_enabled(&self, command: Command) -> bool {
         match command {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
-            Command::SelectAll
+            Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
+            Command::Paste
+            | Command::SelectAll
             | Command::Mark(_)
             | Command::Kind(_)
             | Command::Indent { .. }
@@ -84,6 +95,16 @@ impl RadiumApp {
         let chosen = Panel::top("menus").show(ui, |ui| self.show_menus(ui)).inner;
         if let Some(command) = chosen {
             self.run(command);
+        }
+        if let Some(message) = self.canvas.notice().map(str::to_owned) {
+            Panel::bottom("notice").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Dismiss").clicked() {
+                        self.canvas.dismiss_notice();
+                    }
+                    ui.label(message);
+                });
+            });
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             self.canvas

@@ -4,6 +4,7 @@
 
 use std::collections::VecDeque;
 
+use super::shortcut::converted;
 use super::{Action, State, apply};
 
 /// Older steps are forgotten.
@@ -68,10 +69,18 @@ impl History {
             }
             _ => false,
         };
+        let typed = match &action {
+            Action::Type(text) => Some(text.clone()),
+            _ => None,
+        };
         let next = apply(&self.present, action);
         let changed = self.replace(next, joins);
         // Without a step of its own, there is nothing for the next edit to join.
         self.group = if changed { group } else { Group::Alone };
+        if let Some(next) = typed.and_then(|typed| converted(&self.present, &typed)) {
+            self.replace(next, false);
+            self.group = Group::Alone;
+        }
     }
 
     /// Moves to a new state. Only a change of the document is a step to undo.

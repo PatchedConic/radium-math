@@ -4,14 +4,17 @@
 //! arrive as [`Action::Select`].
 
 mod blocks;
+mod clip;
 mod format;
 mod history;
 mod math;
+mod shortcut;
 mod text;
 
 use std::ops::Range;
 use std::sync::Arc;
 
+pub use clip::{Clip, MAX_PASTE};
 pub use format::{Mark, TextKind};
 pub use history::History;
 pub use text::boundaries;
@@ -170,6 +173,8 @@ pub struct State {
 pub enum Action {
     /// Typed text, which replaces the selection.
     Type(String),
+    /// Puts blocks in place of the selection.
+    Paste(Vec<BlockKind>),
     /// The Enter key: ends the block and starts the next.
     Enter,
     /// Backspace, or the Delete key if `forward`.
@@ -235,6 +240,7 @@ pub fn apply(state: &State, action: Action) -> State {
     }
     match action {
         Action::Type(text) => state.type_text(&text),
+        Action::Paste(kinds) => state.paste(kinds),
         Action::Enter => state.enter(),
         Action::Delete { forward, word } => {
             if state.selection.is_empty() {

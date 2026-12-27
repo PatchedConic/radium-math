@@ -15,4 +15,8 @@ allow = [
   { crate = "num-traits" }, # used by num-rational
   { crate = "autocfg" }, # build script of num-traits
   { crate = "unicode-segmentation" }, # caret steps over whole characters
+  { crate = "pulldown-cmark" }, # pasted Markdown
+  { crate = "bitflags" }, # used by pulldown-cmark
+  { crate = "memchr" }, # used by pulldown-cmark
+  { crate = "unicase" }, # used by pulldown-cmark
 ]

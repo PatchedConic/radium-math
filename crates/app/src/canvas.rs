@@ -18,7 +18,7 @@ use eframe::egui::{
 use radium_core::calc::Outcome;
 use radium_core::doc::{Block, BlockId, BlockKind, Text};
 use radium_core::edit::{
-    Action, Caret, Covered, History, Selection, State, TextKind, with_preedit,
+    Action, Caret, Clip, Covered, History, Selection, State, TextKind, with_preedit,
 };
 use radium_core::math::MathRow;
 use radium_layout::{
@@ -162,6 +162,13 @@ pub struct Canvas {
     drag: Option<Drag>,
     wants_focus: bool,
     unit_menu: UnitMenu,
+    /// What was copied last. Text is only its form for other programs, which loses
+    /// some detail.
+    clip: Option<Clip>,
+    /// Text to put on the clipboard in this frame.
+    to_clipboard: Option<String>,
+    /// A message to the user, until the next action.
+    notice: Option<String>,
     /// Commands from the keyboard that the canvas cannot carry out itself.
     requests: Vec<Command>,
 }
@@ -180,6 +187,9 @@ impl Canvas {
             drag: None,
             wants_focus: true,
             unit_menu: UnitMenu::default(),
+            clip: None,
+            to_clipboard: None,
+            notice: None,
             requests: Vec::new(),
         }
     }
@@ -203,10 +213,53 @@ impl Canvas {
         std::mem::take(&mut self.requests)
     }
 
+    pub fn notify(&mut self, message: String) {
+        self.notice = Some(message);
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn dismiss_notice(&mut self) {
+        self.notice = None;
+    }
+
+    fn copy(&mut self, state: &State) {
+        if let Some(clip) = state.copied() {
+            self.to_clipboard = Some(clip.text.clone());
+            self.clip = Some(clip);
+        }
+    }
+
+    fn cut(&mut self, history: &mut History) {
+        self.copy(history.state());
+        if !history.state().selection.is_empty() {
+            let (forward, word) = (true, false);
+            self.act(history, Action::Delete { forward, word });
+        }
+    }
+
+    fn paste(&mut self, history: &mut History, text: &str) {
+        // Windows changes the line ends.
+        let text = text.replace("\r\n", "\n");
+        // If this is what was copied here, nothing is lost.
+        let own = self.clip.as_ref().filter(|clip| clip.text == text);
+        let blocks = match own {
+            Some(clip) => Ok(clip.blocks.clone()),
+            None => history.state().read_clip(&text),
+        };
+        match blocks {
+            Ok(blocks) => self.act(history, Action::Paste(blocks)),
+            Err(message) => self.notify(message),
+        }
+    }
+
     pub fn act(&mut self, history: &mut History, action: Action) {
         let was_typing = matches!(action, Action::Type(_) | Action::Delete { .. });
         history.act(action);
         self.unit_menu.update(was_typing, history.state());
+        self.notice = None;
         self.goal_x = None;
         self.reveal = REVEAL_FRAMES;
     }
@@ -231,6 +284,16 @@ impl Canvas {
                 self.travel(history, History::redo);
                 return true;
             }
+            Command::Copy => {
+                self.copy(history.state());
+                return true;
+            }
+            Command::Cut => {
+                self.cut(history);
+                return true;
+            }
+            // Only the window can ask for the clipboard.
+            Command::Paste => return false,
             Command::SelectAll => Action::SelectAll,
             Command::Mark(mark) => Action::ToggleMark(mark),
             Command::Kind(kind) => Action::SetTextKind(kind),
@@ -355,6 +418,9 @@ impl Canvas {
             Event::Ime(event) => self.on_ime(event, history),
             // While composing, the keys belong to the input method.
             _ if self.preedit.is_some() => {}
+            Event::Copy => self.copy(history.state()),
+            Event::Cut => self.cut(history),
+            Event::Paste(text) => self.paste(history, text),
             Event::Text(text) => self.act(history, Action::Type(text.clone())),
             Event::Key {
                 key,
@@ -527,6 +593,9 @@ impl Canvas {
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, history: &mut History, outcomes: &Outcomes) {
+        if let Some(text) = self.to_clipboard.take() {
+            ui.ctx().copy_text(text);
+        }
         ui.painter().rect_filled(ui.max_rect(), 0.0, DESK_COLOR);
         self.window_height = ui.available_height();
         let mut area = ScrollArea::vertical().auto_shrink(false).animated(false);

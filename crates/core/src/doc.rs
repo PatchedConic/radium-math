@@ -275,6 +275,11 @@ impl Text {
         self.0.is_empty()
     }
 
+    /// True without any format.
+    pub fn is_plain(&self) -> bool {
+        self.0.iter().all(|run| run.format == Format::default())
+    }
+
     /// The part of the text inside a range of bytes.
     pub fn slice(&self, range: Range<usize>) -> Text {
         let mut start = 0;

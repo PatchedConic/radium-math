@@ -7,6 +7,7 @@ pub mod calc;
 pub mod doc;
 pub mod edit;
 pub mod error;
+pub mod markdown;
 pub mod math;
 pub mod numfmt;
 pub mod units;
