@@ -34,6 +34,8 @@ pub enum Command {
     Units(UnitSystem),
     /// Asks for the number format of the document.
     Numbers,
+    /// Shows or hides the substituted values of the selected math.
+    ShowWork,
     /// Asks for the number format of the selected math.
     BlockNumbers,
     MoveBlocks {
@@ -218,12 +220,15 @@ pub const MENUS: [Menu; 5] = [
                     Key::OpenBracket,
                 ),
             ],
-            &[entry(
-                C::BlockNumbers,
-                "Number format of this math…",
-                CTRL_SHIFT,
-                Key::F,
-            )],
+            &[
+                entry(C::ShowWork, "Show work of this math", CTRL_ALT, Key::W),
+                entry(
+                    C::BlockNumbers,
+                    "Number format of this math…",
+                    CTRL_SHIFT,
+                    Key::F,
+                ),
+            ],
         ],
     },
     Menu {

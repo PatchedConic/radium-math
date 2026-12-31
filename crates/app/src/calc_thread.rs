@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use radium_core::calc::{Calculator, Control, MathBlock, Outcome, REGION_TIME_LIMIT, outcome};
+use radium_core::calc::{Calculator, Control, MathBlock, Outcome, REGION_TIME_LIMIT, outcomes};
 use radium_core::doc::{Block, BlockId, Document, Settings};
 
 /// What to show with each math block.
@@ -236,16 +236,10 @@ fn calculate(
         cancelled: is_old,
     };
     let calculation = calculator.calculate(&blocks, control).ok()?;
-    let results = calculation.results.iter().zip(&calculation.units);
-    let blocks = input.blocks.iter().zip(&blocks);
-    let shown = blocks.zip(results).map(|((block, math), (result, unit))| {
-        let Settings { units, numbers } = input.settings;
-        let style = block.kind.math_style().copied().unwrap_or_default();
-        let numbers = style.numbers.unwrap_or(numbers);
-        let shown = outcome(math.row, result, unit.as_ref(), units, numbers);
-        (block.id, shown)
-    });
-    Some(shown.collect())
+    let style = |block: &Arc<Block>| block.kind.math_style().copied();
+    let styles: Vec<_> = input.blocks.iter().filter_map(style).collect();
+    let shown = outcomes(&blocks, &styles, &calculation, input.settings);
+    Some(blocks.iter().map(|block| block.id).zip(shown).collect())
 }
 
 #[cfg(test)]

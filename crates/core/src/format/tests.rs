@@ -60,6 +60,9 @@ fn fil_01_a_written_document_is_read_back() {
     };
     let numbers = crate::edit::Action::SetBlockNumbers(Some(numbers));
     own_format = crate::edit::apply(&own_format, numbers);
+    own_format = crate::edit::apply(&own_format, crate::edit::Action::SetShowWork(true));
+    let bytes = write(&own_format.doc).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains(r#""showWork": true"#));
     assert_ne!(own_format.doc, sample());
     for doc in [Document::default(), sample(), shown, own_format.doc] {
         let bytes = write(&doc).unwrap();

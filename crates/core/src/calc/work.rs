@@ -1,0 +1,319 @@
+//! Show-work: the expression of a region with every name replaced by its value
+//! (MTH-10).
+//!
+//! A value that the author typed is shown exactly as typed. A calculated one is
+//! shown the way its own definition shows it, in the same unit and number format.
+//! π and e stay as they are, and so do functions and the variables of sums,
+//! integrals and roots.
+
+use super::show::{Outcome, Shown, outcome, show};
+use super::walk::{Calculation, MathBlock, RegionResult};
+use crate::doc::{MathStyle, Settings};
+use crate::math::parse::{definition_value, expression_range};
+use crate::math::{Expr, MathNode, MathRow, Name, Part, Region, parse_region};
+
+/// Standard gravity is a built-in constant, but few readers know its value.
+const GRAVITY: (&str, &str) = ("g_0", "9.80665{m/(s^2)}");
+
+/// What to show with every region. `styles` belong to `blocks`, one for each.
+pub fn outcomes(
+    blocks: &[MathBlock],
+    styles: &[MathStyle],
+    calculation: &Calculation,
+    settings: Settings,
+) -> Vec<Outcome> {
+    let numbers = |index: usize| {
+        let own = styles.get(index).and_then(|style| style.numbers);
+        own.unwrap_or(settings.numbers)
+    };
+    // The value of the definition at `index`, as it appears where it is used.
+    let written = |index: usize| {
+        let row = blocks.get(index)?.row;
+        if let Some(typed) = typed_value(row) {
+            return Some(typed);
+        }
+        let RegionResult::Value(value) = calculation.results.get(index)? else {
+            return None;
+        };
+        // A unit that does not fit is reported at the definition.
+        let unit = calculation.units.get(index)?.as_ref();
+        let unit = unit.and_then(|unit| unit.as_ref().ok());
+        let show = |unit| show(value, unit, settings.units, numbers(index));
+        let shown = show(unit).or_else(|_| show(None)).ok()?;
+        shown_as_math(&shown)
+    };
+    let mut all = Vec::new();
+    for (index, block) in blocks.iter().enumerate() {
+        let (result, unit) = (&calculation.results[index], &calculation.units[index]);
+        let format = numbers(index);
+        let mut shown = outcome(block.row, result, unit.as_ref(), settings.units, format);
+        if styles.get(index).is_some_and(|style| style.show_work) {
+            let sources = &calculation.sources[index];
+            let find = |name: &str| match sources.iter().find(|(source, _)| source == name) {
+                Some((_, at)) => written(*at),
+                None if name == GRAVITY.0 => GRAVITY.1.parse().ok(),
+                None => None,
+            };
+            match &mut shown {
+                Outcome::Value(Shown { work, .. }) | Outcome::Check { work, .. } => {
+                    *work = substituted(block.row, &find);
+                }
+                Outcome::Nothing
+                | Outcome::Incomplete(_)
+                | Outcome::Error(_)
+                | Outcome::Pending => {}
+            }
+        }
+        all.push(shown);
+    }
+    all
+}
+
+/// The right side of a definition that is a single number, with or without a
+/// unit.
+fn typed_value(row: &MathRow) -> Option<MathRow> {
+    let Ok(Region::Definition { expr, .. }) = parse_region(row).region else {
+        return None;
+    };
+    let is_number = match &expr {
+        Expr::Number { .. } => true,
+        Expr::WithUnit { value, .. } => matches!(**value, Expr::Number { .. }),
+        _ => false,
+    };
+    is_number.then(|| MathRow(definition_value(row).unwrap_or_default().to_vec()))
+}
+
+fn shown_as_math(shown: &Shown) -> Option<MathRow> {
+    let characters = |text: &str| text.chars().map(MathNode::Char).collect::<Vec<_>>();
+    let mut nodes = characters(&shown.number.digits);
+    if let Some(exponent) = shown.number.exponent {
+        nodes.extend(characters("×10"));
+        nodes.push(MathNode::Script {
+            sup: Some(MathRow(characters(&exponent.to_string()))),
+            sub: None,
+        });
+    }
+    if !shown.unit.0.is_empty() {
+        nodes.push(MathNode::Unit(shown.unit.to_string().parse().ok()?));
+    }
+    Some(MathRow(nodes))
+}
+
+/// The expression of `row` with values in place of names. `None` if there is no
+/// name to replace, or if the result would be too large.
+fn substituted(row: &MathRow, find: &dyn Fn(&str) -> Option<MathRow>) -> Option<MathRow> {
+    let mut work = Substitution {
+        find,
+        bound: Vec::new(),
+        count: 0,
+    };
+    let result = MathRow(work.nodes(&row.0[expression_range(row)]));
+    (work.count > 0 && result.check_limits().is_ok()).then_some(result)
+}
+
+struct Substitution<'a> {
+    find: &'a dyn Fn(&str) -> Option<MathRow>,
+    /// The variables of the sums, integrals and roots around this place.
+    bound: Vec<Name>,
+    count: usize,
+}
+
+impl Substitution<'_> {
+    fn nodes(&mut self, nodes: &[MathNode]) -> Vec<MathNode> {
+        let mut result = Vec::new();
+        let mut at = 0;
+        while let Some(node) = nodes.get(at) {
+            if node.word_char().is_none() {
+                result.push(self.inside(node));
+                at += 1;
+                continue;
+            }
+            let length = |rest: &[MathNode]| {
+                let letters = rest.iter().take_while(|node| node.word_char().is_some());
+                letters.count()
+            };
+            let end = at + length(&nodes[at..]);
+            let word = &nodes[at..end];
+            let mut name: String = word.iter().filter_map(MathNode::char).collect();
+            at = end;
+            // A subscript belongs to the name, but a power that shares its
+            // structure does not.
+            let mut power = None;
+            let mut script = None;
+            if let Some(node @ MathNode::Script { sup, sub }) = nodes.get(at) {
+                if let Some(sub) = sub {
+                    let letters = sub.0.iter().filter_map(MathNode::char);
+                    name = format!("{name}_{}", letters.collect::<String>());
+                    script = Some(node);
+                    at += 1;
+                }
+                power = sup.as_ref();
+            }
+            if let Some(MathNode::Paren(args)) = nodes.get(at) {
+                // The name of a function.
+                result.extend(word.iter().cloned());
+                result.extend(script.map(|node| self.inside(node)));
+                let is_root = name == "root";
+                let variable = args.0.split(|node| node.is_char(',')).nth(1);
+                let depth = self.bound.len();
+                if let Some(variable) = variable.filter(|_| is_root) {
+                    let letters = MathRow(variable.to_vec()).to_string();
+                    self.bound.push(letters);
+                }
+                result.push(MathNode::Paren(MathRow(self.nodes(&args.0))));
+                self.bound.truncate(depth);
+                at += 1;
+                continue;
+            }
+            let value = if self.bound.contains(&name) {
+                None
+            } else {
+                (self.find)(&name)
+            };
+            let Some(value) = value else {
+                result.extend(word.iter().cloned());
+                result.extend(script.map(|node| self.inside(node)));
+                continue;
+            };
+            self.count += 1;
+            let is_alone = word.len() + usize::from(script.is_some()) == nodes.len();
+            let is_plain = value
+                .0
+                .iter()
+                .all(|node| matches!(node, MathNode::Unit(_)) || node.word_char().is_some());
+            let is_single = value.0.iter().all(|node| node.word_char().is_some());
+            // Without parentheses, 5 mm² could mean (5 mm)² too.
+            if (power.is_some() && !(is_single && is_plain)) || !(is_plain || is_alone) {
+                result.push(MathNode::Paren(value));
+            } else {
+                result.extend(value.0);
+            }
+            if let (Some(_), Some(power)) = (script, power) {
+                let sup = Some(MathRow(self.nodes(&power.0)));
+                result.push(MathNode::Script { sup, sub: None });
+            }
+        }
+        result
+    }
+
+    /// The same structure, with the values in its parts.
+    fn inside(&mut self, node: &MathNode) -> MathNode {
+        let mut result = node.clone();
+        for (part, row) in node.parts() {
+            // These hold names or units, and no expression.
+            if let Part::Unit | Part::Sub | Part::Var = part {
+                continue;
+            }
+            let variable = match node {
+                MathNode::Big { var, .. } if part == Part::Body => Some(var.to_string()),
+                _ => None,
+            };
+            let depth = self.bound.len();
+            self.bound.extend(variable);
+            let new = self.nodes(&row.0);
+            self.bound.truncate(depth);
+            if let Some(row) = result.part_mut(part) {
+                row.0 = new;
+            }
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::calc::{Calculator, Control};
+    use crate::doc::BlockId;
+    use crate::numfmt::{Digits, Notation, NumberFormat};
+    use std::time::Duration;
+
+    /// The substituted values and the result of the last line.
+    fn work_with(lines: &[&str], style: MathStyle) -> (Option<String>, String) {
+        let rows: Vec<MathRow> = lines.iter().map(|line| line.parse().unwrap()).collect();
+        let block = |(id, row)| MathBlock {
+            id: BlockId(id),
+            row,
+        };
+        let blocks: Vec<_> = (0..).zip(&rows).map(block).collect();
+        let control = Control {
+            time: &|| Duration::ZERO,
+            limit: Duration::from_secs(1),
+            cancelled: &|| false,
+        };
+        let calculation = Calculator::default().calculate(&blocks, control).unwrap();
+        let mut styles = vec![MathStyle::default(); lines.len()];
+        styles[0] = style;
+        if let Some(last) = styles.last_mut() {
+            last.show_work = true;
+        }
+        let shown = outcomes(&blocks, &styles, &calculation, Settings::default());
+        let text = |work: &Option<MathRow>| work.as_ref().map(MathRow::to_string);
+        match shown.last() {
+            Some(Outcome::Value(shown)) => (text(&shown.work), shown.to_string()),
+            Some(Outcome::Check { pass, work }) => (text(work), pass.to_string()),
+            other => (None, format!("{other:?}")),
+        }
+    }
+
+    fn work(lines: &[&str]) -> Option<String> {
+        work_with(lines, MathStyle::default()).0
+    }
+
+    #[test]
+    fn mth_10_names_are_replaced_by_their_values() {
+        for (lines, expected) in [
+            // Typed values stay as typed, whatever the number format.
+            (
+                &["F:=12345{lbf}", "A:=2.50{in^2}", "σ:=F/A={ksi}"][..],
+                "(12345{lbf})/(2.50{in^2})",
+            ),
+            // Calculated ones appear as at their definition.
+            (&["a:=2{m}", "b:=a*3={mm}", "a+b="], "2{m}+6000{mm}"),
+            (&["a:=2", "b:=a/3", "b*2="], "0.6667*2"),
+            // The nearest definition above counts.
+            (&["a:=2", "a:=3", "a+1="], "3+1"),
+            // Parentheses, where the meaning would change without them.
+            (&["a:=2{m}", "a^2="], "(2{m})^2"),
+            (&["a_1:=2{m}", "a_1^2="], "(2{m})^2"),
+            (&["a:=3", "a^2="], "3^2"),
+            (&["a:=-3", "2*a="], "2*(-3)"),
+            // These only group: they are not on screen.
+            (&["a:=-3", "a/2="], "(-3)/2"),
+            (&["a:=2{MPa}", "b:=a*1", "b*2="], "(2.000×10^6{Pa})*2"),
+            // Inside structures.
+            (&["n:=2", "x:=3", "√(x)+x^n="], "√(3)+3^2"),
+            // Functions, constants and variables of a sum stay.
+            (&["x:=1", "sin(x)+π="], "sin(1)+π"),
+            (&["i:=9", "k:=2", "∑(i;1;k;i*k)+i="], "∑(i;1;2;i*2)+9"),
+            (&["x:=9", "c:=4", "root(x-c,x,0,x)="], "root(x-4,x,0,x)"),
+            (&["m:=2{kg}", "m*g_0="], "2{kg}*9.80665{m/(s^2)}"),
+            (&["a:=1", "a<2"], "1<2"),
+        ] {
+            assert_eq!(work(lines).as_deref(), Some(expected), "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn mth_10_nothing_is_shown_without_a_name_to_replace() {
+        for lines in [&["2+3="][..], &["2*π="], &["a:=2", "b:=5="], &["b="]] {
+            assert_eq!(work(lines), None, "{lines:?}");
+        }
+    }
+
+    #[test]
+    fn mth_10_a_value_keeps_the_number_format_of_its_definition() {
+        let numbers = Some(NumberFormat {
+            digits: Digits::Decimals(1),
+            notation: Notation::Fixed,
+        });
+        let style = MathStyle {
+            numbers,
+            ..MathStyle::default()
+        };
+        let (work, result) = work_with(&["a:=2/3", "a*3="], style);
+        assert_eq!(work.as_deref(), Some("0.7*3"));
+        // Rounding is only on screen (ACC-01).
+        assert_eq!(result, "2.000");
+    }
+}

@@ -908,3 +908,30 @@ fn mth_11_math_keeps_its_number_format_while_it_is_edited() {
     let none = apply(&all, Action::SetBlockNumbers(None));
     assert_eq!(own(&none), [None; 3]);
 }
+
+#[test]
+fn mth_10_showing_work_adds_the_equals_sign_it_needs() {
+    for (text, expected) in [
+        ("σ:=F/A", "σ:=F/A="),
+        ("σ:=F/A={MPa}", "σ:=F/A={MPa}"),
+        ("F/A=", "F/A="),
+        ("a<b", "a<b"),
+        ("f(x):=x", "f(x):=x"),
+        ("1{ply}:=0.005{in}", "1{ply}:=0.005{in}"),
+        ("a+", "a+"),
+    ] {
+        let kind = BlockKind::from(text.parse::<MathRow>().unwrap());
+        let before = State::new(Document::new(Default::default(), [kind]));
+        let after = apply(&before, Action::SetShowWork(true));
+        let BlockKind::Math { row, style } = &after.doc.blocks[0].kind else {
+            panic!("not math");
+        };
+        assert_eq!(row.to_string(), expected);
+        assert!(style.show_work);
+        // Hiding it leaves the text alone.
+        let hidden = apply(&after, Action::SetShowWork(false));
+        assert!(!hidden.math_style().unwrap().show_work);
+        let row = hidden.doc.blocks[0].kind.math().map(MathRow::to_string);
+        assert_eq!(row.as_deref(), Some(expected));
+    }
+}

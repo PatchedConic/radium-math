@@ -302,11 +302,21 @@ impl Builder {
         };
         match outcome {
             Outcome::Value(value) => Some(self.value(value, before_slot)),
-            Outcome::Check(true) => word("pass", PASS_COLOR),
-            Outcome::Check(false) => word("fail", ERROR_COLOR),
+            Outcome::Check { pass: true, .. } => word("pass", PASS_COLOR),
+            Outcome::Check { pass: false, .. } => word("fail", ERROR_COLOR),
             Outcome::Pending => word("…", QUIET_COLOR),
             Outcome::Nothing | Outcome::Incomplete(_) | Outcome::Error(_) => None,
         }
+    }
+}
+
+/// The expression with values in place of names, which stands between the
+/// expression and its result (MTH-10).
+fn work_of(outcome: &Outcome) -> Option<&MathRow> {
+    match outcome {
+        Outcome::Value(shown) => shown.work.as_ref(),
+        Outcome::Check { work, .. } => work.as_ref(),
+        Outcome::Nothing | Outcome::Incomplete(_) | Outcome::Error(_) | Outcome::Pending => None,
     }
 }
 
@@ -388,7 +398,8 @@ fn break_points(row: &MathRow) -> Vec<usize> {
 /// A place where a line may break.
 #[derive(Clone, Copy)]
 struct Edge {
-    node: usize,
+    /// Its position in the list of places.
+    place: usize,
     x: f64,
     /// Before a multiplication, which holds its factors closer together than
     /// other operators.
@@ -413,7 +424,7 @@ fn choose_breaks(edges: &[Edge], left: f64, right: f64, width: f64) -> Vec<usize
         let Some(edge) = best.or_else(|| later.clone().next()) else {
             break;
         };
-        breaks.push(edge.node);
+        breaks.push(edge.place);
         start = edge.x;
         room = width - LATER_LINE_INDENT;
     }
@@ -854,7 +865,7 @@ fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String
     let message = match outcome {
         Outcome::Error(message) => Some((message, ERROR_COLOR)),
         Outcome::Incomplete(message) => Some((message, QUIET_COLOR)),
-        Outcome::Nothing | Outcome::Value(_) | Outcome::Check(_) | Outcome::Pending => None,
+        Outcome::Nothing | Outcome::Value(_) | Outcome::Check { .. } | Outcome::Pending => None,
     };
     let message = message.map(|(message, color)| {
         // Literal text again (SEC-01): a message can quote the document.
@@ -873,22 +884,63 @@ fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String
 /// The size of error messages, in points.
 const MESSAGE_SIZE: f64 = 9.0;
 
+/// A place where a new line begins, as an index into a row. The number of nodes in
+/// the row stands for the end, where the result follows.
+#[derive(Clone, Copy, PartialEq)]
+enum Break {
+    Row(usize),
+    /// In the work, which has no carets.
+    Work(usize),
+}
+
+struct Drawn {
+    page: Page,
+    positions: MathPositions,
+    /// Where the nodes of the work are.
+    work: Option<MathPositions>,
+}
+
 /// Builds and draws the equation with the given line breaks.
-fn draw(
-    row: &MathRow,
-    outcome: &Outcome,
-    width: f64,
-    breaks: Vec<usize>,
-) -> Result<(Page, MathPositions), String> {
+fn draw(row: &MathRow, outcome: &Outcome, width: f64, breaks: &[Break]) -> Result<Drawn, String> {
     let mut builder = Builder::default();
     let slot = result_slot(row);
     let mut beside = builder.beside(outcome, slot.is_some());
+    let in_work: Vec<usize> = breaks
+        .iter()
+        .filter_map(|at| match at {
+            Break::Work(at) => Some(*at),
+            Break::Row(_) => None,
+        })
+        .collect();
+    let work = work_of(outcome).map(|work| {
+        let (content, drawn) = builder.row(work, &in_work, None);
+        let mut parts = vec![content];
+        if let Outcome::Value(_) = outcome {
+            if in_work.contains(&work.0.len()) {
+                parts.extend(line_break());
+            }
+            parts.push(builder.symbol("=").0);
+        } else {
+            // A check has no equals sign before its work.
+            parts.insert(0, gap(CHECK_GAP));
+        }
+        parts.extend(beside.take());
+        beside = Some(Content::sequence(parts));
+        drawn
+    });
     // The number of a result stands between the = and the slot for its unit.
     let number = slot.and_then(|slot| Some((slot, beside.take()?)));
-    let (mut content, drawn) = builder.row(row, &breaks, number);
+    let mut in_row: Vec<usize> = breaks
+        .iter()
+        .filter_map(|at| match at {
+            Break::Row(at) => Some(*at),
+            Break::Work(_) => None,
+        })
+        .collect();
+    let (mut content, drawn) = builder.row(row, &in_row, number);
     if let Some(beside) = beside {
         let mut parts = vec![content];
-        if breaks.last() == Some(&row.0.len()) {
+        if in_row.last() == Some(&row.0.len()) {
             parts.extend(line_break());
         }
         parts.push(beside);
@@ -901,19 +953,32 @@ fn draw(
     let page = page(content, outcome, width)?;
     let mut inks = vec![None; builder.spans];
     collect(&page.frame, 0.0, 0.0, &mut inks);
-    let mut mapper = Mapper {
-        inks: &inks,
-        path: Vec::new(),
-        positions: MathPositions {
-            stops: Vec::new(),
-            nodes: Vec::new(),
-            boxes: Vec::new(),
-            // A result on a line of its own has no caret.
-            breaks: breaks.into_iter().filter(|b| *b < row.0.len()).collect(),
-        },
+    // A result on a line of its own has no caret.
+    in_row.retain(|at| *at < row.0.len());
+    // If the work has several lines, the slot after it is on the last one.
+    in_row.extend(slot.filter(|_| !in_work.is_empty()));
+    let map = |row: &Row, breaks: Vec<usize>| {
+        let mut mapper = Mapper {
+            inks: &inks,
+            path: Vec::new(),
+            positions: MathPositions {
+                stops: Vec::new(),
+                nodes: Vec::new(),
+                boxes: Vec::new(),
+                breaks,
+            },
+        };
+        mapper.row(row).map(|_| mapper.positions)
     };
-    mapper.row(&drawn)?;
-    Ok((page, mapper.positions))
+    let positions = map(&drawn, in_row)?;
+    let in_work = in_work.into_iter().filter(|at| *at > 0);
+    let in_work = in_work.filter(|at| work_of(outcome).is_some_and(|work| *at < work.0.len()));
+    let work = work.map(|work| map(&work, in_work.collect())).transpose()?;
+    Ok(Drawn {
+        page,
+        positions,
+        work,
+    })
 }
 
 /// Lays out an expression and its outcome. One that is wider than `width`, in
@@ -923,36 +988,49 @@ pub(crate) fn layout(
     outcome: &Outcome,
     width: f64,
 ) -> Result<(Page, MathPositions), String> {
-    let (page, positions) = draw(row, outcome, width, Vec::new())?;
-    let right = page.frame.width().to_pt() - MARGIN;
+    let drawn = draw(row, outcome, width, &[])?;
+    let right = drawn.page.frame.width().to_pt() - MARGIN;
     if right <= width - MARGIN {
-        return Ok((page, positions));
+        return Ok((drawn.page, drawn.positions));
     }
-    let edge = |node: usize| {
-        let at = MathCaret {
-            path: Vec::new(),
-            index: node,
+    let result = matches!(
+        outcome,
+        Outcome::Value(_) | Outcome::Check { .. } | Outcome::Pending
+    );
+    let mut places: Vec<Break> = break_points(row).into_iter().map(Break::Row).collect();
+    if let Some(work) = work_of(outcome) {
+        let inside = break_points(work);
+        let end = matches!(outcome, Outcome::Value(_)).then_some(work.0.len());
+        let all = [0].into_iter().chain(inside).chain(end);
+        places.extend(all.map(Break::Work));
+    } else {
+        let after_all = (result && !row.0.is_empty()).then_some(row.0.len());
+        places.extend(result_slot(row).or(after_all).map(Break::Row));
+    }
+    let edge = |(place, at): (usize, &Break)| {
+        let (map, row, index) = match *at {
+            Break::Row(index) => (Some(&drawn.positions), Some(row), index),
+            Break::Work(index) => (drawn.work.as_ref(), work_of(outcome), index),
         };
-        let operator = row.0.get(node).and_then(MathNode::char);
+        let caret = MathCaret {
+            path: Vec::new(),
+            index,
+        };
+        let operator = row?.0.get(index).and_then(MathNode::char);
         Some(Edge {
-            node,
-            x: positions.caret_rect(&at)?.x,
+            place,
+            x: map?.caret_rect(&caret)?.x,
             is_product: operator.is_some_and(|c| "*·×".contains(c)),
         })
     };
-    let result = matches!(
-        outcome,
-        Outcome::Value(_) | Outcome::Check(_) | Outcome::Pending
-    );
-    let after_all = (result && !row.0.is_empty()).then_some(row.0.len());
-    let before_result = result_slot(row).or(after_all);
-    let places = break_points(row).into_iter().chain(before_result);
-    let edges: Vec<_> = places.filter_map(edge).collect();
-    let breaks = choose_breaks(&edges, MARGIN, right, width - 2.0 * MARGIN);
+    let edges: Vec<_> = places.iter().enumerate().filter_map(edge).collect();
+    let chosen = choose_breaks(&edges, MARGIN, right, width - 2.0 * MARGIN);
+    let breaks: Vec<_> = chosen.into_iter().map(|place| places[place]).collect();
     if breaks.is_empty() {
-        return Ok((page, positions));
+        return Ok((drawn.page, drawn.positions));
     }
-    draw(row, outcome, width, breaks)
+    let drawn = draw(row, outcome, width, &breaks)?;
+    Ok((drawn.page, drawn.positions))
 }
 
 #[cfg(test)]

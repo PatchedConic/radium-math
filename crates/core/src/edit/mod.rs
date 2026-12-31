@@ -211,6 +211,8 @@ pub enum Action {
     SetNumbers(NumberFormat),
     /// Sets it for the selected math blocks. `None` goes back to the document's.
     SetBlockNumbers(Option<NumberFormat>),
+    /// Shows or hides the work of the selected math blocks (MTH-10).
+    SetShowWork(bool),
     /// Changes the kind of the selected blocks, or back to paragraphs.
     SetTextKind(TextKind),
     /// Moves list items one level in or out.
@@ -294,7 +296,8 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::SetLink(address) => state.set_link(address),
         Action::SetUnits(units) => state.doc.settings.units = units,
         Action::SetNumbers(numbers) => state.doc.settings.numbers = numbers,
-        Action::SetBlockNumbers(numbers) => state.restyle_math(|style| style.numbers = numbers),
+        Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
+        Action::SetShowWork(show) => state.set_show_work(show),
         Action::SetTextKind(kind) => state.set_text_kind(kind),
         Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),

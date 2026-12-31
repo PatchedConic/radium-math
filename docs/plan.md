@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T5
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T6
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -68,7 +68,7 @@ flowchart TB
 | M1 Editor spike | A go or fall-back decision on the editor | None |
 | M2 Calculation | Correct answers with units, checked against 10 worked problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
 | M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | None left |
-| M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention) |
+| M4 Engineering completeness | One of your past analyses, rewritten in the app | None |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
 | M6 Release | v1.0.0, portable on all three operating systems | Q9 (reference machine), Q10 (macOS versions) |
 | v2 | Plots, spreadsheet tables, vectors and matrices, equation systems and optimization, parameter sweeps, shared libraries, CSV and Excel import | To be planned after v1 |
@@ -336,7 +336,6 @@ These questions are still open. The change log (Section 23) records when each of
 
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
-| Q6 | Show-work convention | Which values are substituted (inputs only, or intermediates too), and whether units show at each step | Decide from your own reports | M4-T5 |
 | Q9 | Reference machine for speed targets | Which computer the PRF numbers are judged on | To be chosen | M6-T2 |
 | Q10 | macOS coverage | Which versions | Apple Silicon, current plus previous two | M6-T5 |
 
@@ -469,7 +468,10 @@ enum BlockKind {
     Math { row: MathRow, style: MathStyle },
 }
 
-struct MathStyle { numbers: Option<NumberFormat> }   // None: as the document
+struct MathStyle {
+    numbers: Option<NumberFormat>,       // None: as the document
+    show_work: bool,
+}
 
 struct Text(Vec<Run>);                   // no empty run, and neighbors differ in format
 struct Run { text: String, format: Format }
@@ -646,6 +648,18 @@ An equation wider than the text breaks onto further lines, because Typst alone w
   - **Decision, 2026-12-26:** start the browser through the system's own launcher (`xdg-open` on Linux, `open` on macOS, `rundll32` on Windows), without a shell and without a new crate.
   - **Rationale:** a crate for this would do the same. The address is checked again just before.
   - **Revisit if** a supported system has no such launcher.
+
+### 13.7 Show-work
+
+`calc/work.rs` in core turns the expression into another math row with values in place of names. Layout draws it between the expression and the result, so spacing and line breaks are those of ordinary math.
+
+- **Decision, 2026-12-30 (was Q6):** every name is replaced once, by its value with units. A value that the author typed, such as `A := 2.50 in²`, appears exactly as typed. A calculated one appears as at its own definition, in the same unit and number format.
+- **Rationale:** a reader can check each line from the lines above it, and sees the same digits in both places.
+- **Not replaced:** π, e, function names, and the variables of sums, integrals and roots.
+- **Rounded on screen only.** The result comes from the full values (ACC-01), so the last digit can differ from what the shown values give.
+- **Parentheses** are added around a value where the meaning would change without them, as in `(2 m)²`.
+- **Per region:** Ctrl+Alt+W, or the Format menu. A definition that does not show its value yet gets an `=` at its end.
+- **Revisit if** the past analysis that closes M4 is written differently.
 
 ## 14. Evaluation engine
 
@@ -989,7 +1003,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [x] M4-T3 User-defined functions (MTH-08).
 - [x] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Q13 (tolerance) is settled in Section 14.
-- [ ] M4-T5 Settle Q6, then implement show-work (MTH-10 formula, substituted values, result).
+- [x] M4-T5 Settle Q6 (Section 13.7), then implement show-work (MTH-10 formula, substituted values, result).
 - [ ] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [ ] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 
@@ -1036,3 +1050,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user approved the plan for M4 and its commits in advance, task by task. M4-T1 defines units in the document as `1 ply := 0.005 in`, and adds the built-in units t, oz, lbmol, Torr, mmHg, inHg, eV to GeV, ha, acre, gpm and cfm.
 - 2026-12-30: File format version 2 covers all of M4, because it only adds optional fields. The rule in Section 17 now asks for a migration function only when older files change their meaning. Approved with the plan for M4.
 - 2026-12-30: Settled Q13 (convergence tolerance): 1e-12, with roots measured against the root itself (Section 14).
+- 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.7).

@@ -193,8 +193,14 @@ fn mth_03_the_result_stands_beside_the_expression() {
         assert!(with_result.0 > bare.0 + 3.0, "{text}");
     }
     for outcome in [
-        Outcome::Check(true),
-        Outcome::Check(false),
+        Outcome::Check {
+            pass: true,
+            work: None,
+        },
+        Outcome::Check {
+            pass: false,
+            work: None,
+        },
         Outcome::Pending,
     ] {
         assert!(width(&outcome).0 > bare.0 + 3.0);
@@ -305,8 +311,8 @@ fn exp_02_lines_do_not_break_inside_a_number_or_definition() {
     assert_eq!(points("-a"), [0; 0]);
     assert_eq!(points("a≥-b"), [1]);
     // Each line takes what fits, and one place too far is taken if none fits.
-    let edge = |node, x, is_product| Edge {
-        node,
+    let edge = |place, x, is_product| Edge {
+        place,
         x,
         is_product,
     };
@@ -338,4 +344,62 @@ fn sec_05_the_deepest_expression_lays_out() {
 fn sec_01_typst_code_in_a_message_stays_literal() {
     let message = Outcome::Error("#panic() $x$ *a*".into());
     assert!(layout(&row("a"), &message, 480.0).is_ok());
+}
+
+/// A value with the expression that led to it.
+fn with_work(result: &str, work: &str) -> Outcome {
+    match value(result) {
+        Outcome::Value(shown) => Outcome::Value(Shown {
+            work: Some(row(work)),
+            ..shown
+        }),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn mth_10_the_work_stands_between_the_expression_and_the_result() {
+    for text in ["σ:=F/A=", "σ:=F/A={MPa}"] {
+        let expression = row(text);
+        let (plain, _) = layout(&expression, &value("5{MPa}"), WIDE).unwrap();
+        let outcome = with_work("5{MPa}", "(10{N})/(2{mm^2})");
+        let (page, positions) = layout(&expression, &outcome, WIDE).unwrap();
+        assert!(page.frame.width() > plain.frame.width(), "{text}");
+        // On the same line, though the values can be a little taller.
+        let taller = page.frame.height() - plain.frame.height();
+        assert!(taller.to_pt().abs() < 3.0, "{text}");
+        // The caret cannot stand in it.
+        assert_eq!(positions.stops.len(), expression.carets().len());
+    }
+    let check = Outcome::Check {
+        pass: true,
+        work: Some(row("5{MPa}<250{MPa}")),
+    };
+    let bare = Outcome::Check {
+        pass: true,
+        work: None,
+    };
+    let width = |outcome| layout(&row("σ<F"), outcome, WIDE).unwrap().0.frame.width();
+    assert!(width(&check) > width(&bare));
+}
+
+#[test]
+fn mth_10_wide_work_breaks_at_operators() {
+    let sum = |name: &str| (0..12).map(|_| name).collect::<Vec<_>>().join("+");
+    for text in [
+        format!("y:={}=", sum("a*b")),
+        format!("y:={}={{MPa}}", sum("a*b")),
+    ] {
+        let expression = row(&text);
+        for width in (200..600).step_by(40).map(f64::from) {
+            let outcome = with_work("5{MPa}", &sum("12.5{MPa}*3.25"));
+            let (page, positions) = layout(&expression, &outcome, width).unwrap();
+            assert!(page.frame.width().to_pt() <= width + 0.01, "{width}");
+            assert_eq!(positions.stops.len(), expression.carets().len());
+            for Stop { caret, rect } in &positions.stops {
+                let y = (rect.top + rect.bottom) / 2.0;
+                assert_eq!(positions.hit(Point { x: rect.x, y }), *caret, "{width}");
+            }
+        }
+    }
 }

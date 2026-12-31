@@ -331,6 +331,10 @@ impl Canvas {
             Command::InsertMath => Action::InsertBlock(BlockKind::from(MathRow::default())),
             Command::InsertTemplate(template) => Action::InsertTemplate(template),
             Command::Units(units) => Action::SetUnits(units),
+            Command::ShowWork => {
+                let style = history.state().math_style();
+                Action::SetShowWork(!style.is_some_and(|style| style.show_work))
+            }
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
             Command::DeleteBlocks => Action::DeleteBlocks,
         };

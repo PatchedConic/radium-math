@@ -3,7 +3,10 @@
 
 use super::{BlockKind, Caret, Place, State};
 use crate::doc::MathStyle;
-use crate::math::{MathEdit, MathRow, Symbol, Template, defined_symbol};
+use crate::math::{
+    MathEdit, MathNode, MathRow, Region, Symbol, Template, defined_symbol, parse_region,
+    shows_result,
+};
 use crate::units::suggest;
 
 impl State {
@@ -48,16 +51,29 @@ impl State {
     }
 
     /// Changes the style of every selected math block.
-    pub(super) fn restyle_math(&mut self, change: impl Fn(&mut MathStyle)) {
+    pub(super) fn restyle_math(&mut self, change: impl Fn(&mut MathRow, &mut MathStyle)) {
         let (first, last) = self.selection.blocks();
         for block in first..=last {
             // Looks first, because `kind_mut` makes a new copy of a shared block.
             if self.doc.blocks[block].kind.math_style().is_some()
-                && let BlockKind::Math { style, .. } = self.kind_mut(block)
+                && let BlockKind::Math { row, style } = self.kind_mut(block)
             {
-                change(style);
+                change(row, style);
             }
         }
+    }
+
+    /// Work leads to a result, so a definition that does not show its value yet gets
+    /// an = at its end.
+    pub(super) fn set_show_work(&mut self, show: bool) {
+        self.restyle_math(|row, style| {
+            style.show_work = show;
+            let defines_value =
+                matches!(parse_region(row).region, Ok(Region::Definition { params, .. }) if params.is_empty());
+            if show && defines_value && !shows_result(row) {
+                row.0.push(MathNode::Char('='));
+            }
+        });
     }
 
     /// The letters of the unit being typed. `None` anywhere else, or with a

@@ -4,6 +4,8 @@
 //! multiplication must be typed, and a power may not follow a unit slot or a
 //! fraction without parentheses, because its reach would not show on screen.
 
+use std::ops::Range;
+
 use num_rational::Ratio;
 
 use super::expr::{Comparison, Expr, Name, Region, Symbol, Term};
@@ -91,6 +93,20 @@ pub(super) fn definition_sign(nodes: &[MathNode]) -> Option<usize> {
 fn split_definition(row: &MathRow) -> Option<(&[MathNode], &[MathNode])> {
     let at = definition_sign(&row.0)?;
     Some((&row.0[..at], &row.0[at + 2..]))
+}
+
+/// The right side of a definition, without the = that shows its value.
+pub fn definition_value(row: &MathRow) -> Option<&[MathNode]> {
+    let (_, value) = split_definition(row)?;
+    Some(split_result(value).0)
+}
+
+/// The nodes of the expression itself: what comes after := and before the = at the
+/// end.
+pub fn expression_range(row: &MathRow) -> Range<usize> {
+    let start = definition_sign(&row.0).map_or(0, |sign| sign + 2);
+    let (value, _) = split_result(&row.0[start..]);
+    start..start + value.len()
 }
 
 /// Where the unit slot for the result is: at the end, after the = that shows the

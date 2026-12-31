@@ -26,6 +26,8 @@ pub struct Shown {
     pub number: FormattedNumber,
     /// Empty for a plain number.
     pub unit: UnitExpr,
+    /// The expression with values in place of names, if it is to be shown (MTH-10).
+    pub work: Option<MathRow>,
 }
 
 /// What to show with a math region.
@@ -34,7 +36,11 @@ pub enum Outcome {
     /// A definition without `=` at the end, which needs no result.
     Nothing,
     Value(Shown),
-    Check(bool),
+    Check {
+        pass: bool,
+        /// As in `Shown`.
+        work: Option<MathRow>,
+    },
     /// Something is still missing, as while typing.
     Incomplete(String),
     Error(String),
@@ -174,6 +180,7 @@ pub fn show(
     Ok(Shown {
         number: format_number(number, format),
         unit,
+        work: None,
     })
 }
 
@@ -204,7 +211,10 @@ pub fn outcome(
             }
         }
         RegionResult::Function(_) => Outcome::Nothing,
-        RegionResult::Check(pass) => Outcome::Check(*pass),
+        RegionResult::Check(pass) => Outcome::Check {
+            pass: *pass,
+            work: None,
+        },
         RegionResult::Error(error) => failed(error),
         RegionResult::Blocked { by: _, name } => {
             Outcome::Error(format!("{name} has no value, because of an error above."))
@@ -426,7 +436,8 @@ mod tests {
         assert_eq!(show("x:=2", value()), Outcome::Nothing);
         assert!(matches!(show("2=", value()), Outcome::Value(_)));
         assert!(matches!(show("x:=2=", value()), Outcome::Value(_)));
-        assert_eq!(show("1<2", RegionResult::Check(true)), Outcome::Check(true));
+        let check = show("1<2", RegionResult::Check(true));
+        assert!(matches!(check, Outcome::Check { pass: true, .. }));
         let error = |code| RegionResult::Error(MathError::new(code, "why"));
         let incomplete = show("2", error(ErrorCode::Incomplete));
         assert_eq!(incomplete, Outcome::Incomplete("why".into()));

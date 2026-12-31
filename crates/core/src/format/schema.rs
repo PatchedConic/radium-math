@@ -62,7 +62,12 @@ struct Numbers {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 enum Block {
     Heading {
         id: u64,
@@ -86,6 +91,9 @@ enum Block {
         /// Left out when the format of the document applies. Since version 2.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         numbers: Option<Numbers>,
+        /// Since version 2.
+        #[serde(default, skip_serializing_if = "is_off")]
+        show_work: bool,
     },
 }
 
@@ -197,6 +205,7 @@ fn write_block(block: &doc::Block) -> Block {
             id,
             math: row.to_string(),
             numbers: style.numbers.map(write_numbers),
+            show_work: style.show_work,
         },
     }
 }
@@ -275,12 +284,17 @@ fn read_block(block: Block) -> Result<doc::Block, FileError> {
             };
             (id, kind)
         }
-        Block::Math { id, math, numbers } => {
+        Block::Math {
+            id,
+            math,
+            numbers,
+            show_work,
+        } => {
             let row: MathRow = math.parse().map_err(|error| {
                 FileError::Damaged(format!("the math in block {id} is not valid ({error})"))
             })?;
             let numbers = numbers.map(read_numbers).transpose()?;
-            let style = MathStyle { numbers };
+            let style = MathStyle { numbers, show_work };
             (id, BlockKind::Math { row, style })
         }
     };

@@ -63,6 +63,8 @@ pub enum BlockKind {
 pub struct MathStyle {
     /// Instead of the format of the document (MTH-11).
     pub numbers: Option<NumberFormat>,
+    /// Whether to show the expression with values in place of names (MTH-10).
+    pub show_work: bool,
 }
 
 impl From<MathRow> for BlockKind {

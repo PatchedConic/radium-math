@@ -115,6 +115,7 @@ impl RadiumApp {
             | Command::InsertMath
             | Command::InsertTemplate(_)
             | Command::Units(_)
+            | Command::ShowWork
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => Update::default(),
         };
@@ -130,7 +131,9 @@ impl RadiumApp {
             Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
             Command::EditLink => self.history.state().focus_kind().text().is_some(),
             Command::OpenLink => self.history.state().link().is_some(),
-            Command::BlockNumbers => self.history.state().math_style().is_some(),
+            Command::BlockNumbers | Command::ShowWork => {
+                self.history.state().math_style().is_some()
+            }
             Command::New
             | Command::Open
             | Command::Save
@@ -159,6 +162,7 @@ impl RadiumApp {
             Command::Kind(kind) => TextKind::of(state.focus_kind()) == Some(kind),
             Command::EditLink => state.link().is_some(),
             Command::Units(units) => state.doc.settings.units == units,
+            Command::ShowWork => state.math_style().is_some_and(|style| style.show_work),
             Command::BlockNumbers => state
                 .math_style()
                 .is_some_and(|style| style.numbers.is_some()),

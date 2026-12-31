@@ -835,3 +835,23 @@ fn mth_11_the_number_format_of_some_math_is_its_own() {
     window.key(CTRL, Key::Z);
     assert_eq!(shown(&mut window), ["0.6667", "0.6667"]);
 }
+
+#[test]
+fn mth_10_the_work_of_some_math_can_be_shown() {
+    let mut window = Window::new(&["$b:=a*3", "$a:=2{m}"]);
+    window.app.history.act(Action::MoveBlocks { down: true });
+    let work = |window: &mut Window| {
+        window.settle();
+        let state = window.app.history.state();
+        let block = state.doc.blocks.last().unwrap();
+        match &window.app.calculation.outcomes()[&block.id] {
+            Outcome::Value(shown) => shown.work.as_ref().map(ToString::to_string),
+            _ => None,
+        }
+    };
+    assert_eq!(work(&mut window), None);
+    window.key(CTRL.plus(Modifiers::ALT), Key::W);
+    assert_eq!(work(&mut window).as_deref(), Some("2{m}*3"));
+    window.key(CTRL.plus(Modifiers::ALT), Key::W);
+    assert_eq!(work(&mut window), None);
+}

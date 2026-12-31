@@ -80,6 +80,9 @@ pub struct Calculation {
     /// The unit that the author chose for each result, if any (UNT-03). A mistake
     /// in it leaves the result itself alone.
     pub units: Vec<Option<Result<UnitExpr, MathError>>>,
+    /// For each block, the names it uses that have a value, and the position of the
+    /// block that defines each.
+    pub sources: Vec<Vec<(Name, usize)>>,
     /// The blocks that had to be evaluated again.
     pub evaluated: Vec<BlockId>,
 }
@@ -146,6 +149,8 @@ fn walk(
     let mut scope = Scope::new();
     let mut results = Vec::new();
     let mut units = Vec::new();
+    let mut sources = Vec::new();
+    let mut defined_at: HashMap<Symbol, usize> = HashMap::new();
     let mut evaluated = Vec::new();
     for (i, (block, entry)) in blocks.iter().zip(entries).enumerate() {
         if (control.cancelled)() {
@@ -187,7 +192,15 @@ fn walk(
             let unit = unit.as_ref().map_err(Clone::clone)?;
             written_unit(unit, &mut lookup).map(Cow::into_owned)
         }));
+        let source = |(symbol, found): &(Symbol, Read)| match (symbol, found) {
+            (Symbol::Name(name), Read::Bound(Binding::Value(_))) => {
+                Some((name.clone(), *defined_at.get(symbol)?))
+            }
+            _ => None,
+        };
+        sources.push(entry.reads.iter().filter_map(source).collect());
         if let Some(name) = &entry.parsed.defines {
+            defined_at.insert(name.clone(), i);
             let binding = match &result {
                 RegionResult::Value(value) => Binding::Value(*value),
                 RegionResult::Function(function) => Binding::Function(Arc::clone(function)),
@@ -201,6 +214,7 @@ fn walk(
     Ok(Calculation {
         results,
         units,
+        sources,
         evaluated,
     })
 }
