@@ -1059,3 +1059,44 @@ fn plt_02_an_empty_preedit_does_not_stop_scrolling() {
     let moved = before - window.caret().top();
     assert!(moved > 900.0, "scrolled by {moved}");
 }
+
+#[test]
+fn edt_06_tab_works_in_text_and_can_be_undone() {
+    let mut window = Window::new(&["ab"]);
+    let start = window.caret().left();
+    window.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(window.lines(), ["\tab"]);
+    assert!(window.caret().left() > start + 10.0);
+    window.key(CTRL, Key::Z);
+    assert_eq!(window.lines(), ["ab"]);
+    window.key(Modifiers::NONE, Key::End);
+    let end = window.caret().left();
+    window.key(Modifiers::NONE, Key::Tab);
+    assert!(window.caret().left() > end + 10.0);
+    window.key(SHIFT, Key::Tab);
+    assert_eq!(window.lines(), ["ab"]);
+}
+
+#[test]
+fn edt_06_tab_still_indents_list_items_and_moves_in_math() {
+    let mut window = Window::new(&["", "$"]);
+    window.text("-");
+    window.text(" ");
+    window.text("one");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.text("two");
+    let depth = |window: &Window| match window.app.history.state().focus_kind() {
+        BlockKind::ListItem { depth, .. } => *depth,
+        other => panic!("{other:?}"),
+    };
+    window.key(Modifiers::NONE, Key::Tab);
+    assert_eq!(depth(&window), 1);
+    window.key(SHIFT, Key::Tab);
+    assert_eq!(depth(&window), 0);
+    assert_eq!(window.lines(), ["one", "two", "$"]);
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.text("a/b");
+    window.key(Modifiers::NONE, Key::Tab);
+    window.text("+c");
+    assert_eq!(window.lines(), ["one", "two", "$a/b+c"]);
+}

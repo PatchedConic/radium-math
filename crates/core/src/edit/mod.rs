@@ -226,6 +226,11 @@ pub enum Action {
     InsertTemplate(Template),
     /// Replaces the letters of the unit being typed by a suggested one.
     CompleteUnit(String),
+    /// The Tab key in a paragraph or heading: types a tab, or removes the one before
+    /// the caret. Changes nothing if several blocks are selected.
+    Tab {
+        forward: bool,
+    },
     /// The Tab key in math: to the next or previous empty part, or out of the
     /// structure around the caret.
     NextSlot {
@@ -309,6 +314,7 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::CompleteUnit(symbol) => {
             state.edit_math(|edit| edit.with_unit_word(&symbol));
         }
+        Action::Tab { forward } => state.tab(forward),
         Action::NextSlot { forward } => {
             state.edit_math(|edit| edit.next_slot(forward));
         }
@@ -510,6 +516,25 @@ impl State {
     }
 
     /// Replaces the selection with typed text.
+    fn tab(&mut self, forward: bool) {
+        let (first, last) = self.selection.blocks();
+        let Place::Text(at) = self.selection.focus.place else {
+            return;
+        };
+        // Typing would replace all of the selected blocks.
+        if first != last {
+            return;
+        }
+        if forward {
+            return self.type_text("\t");
+        }
+        let text = self.focus_kind().text().map(Text::to_string);
+        let before = text.as_deref().and_then(|text| text.get(..at.byte));
+        if self.selection.is_empty() && before.is_some_and(|before| before.ends_with('\t')) {
+            self.delete_next(false, false);
+        }
+    }
+
     fn type_text(&mut self, typed: &str) {
         let format = self.format_for_typing();
         self.typing = None;

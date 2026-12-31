@@ -15,7 +15,7 @@ use typst::visualize::Geometry;
 
 use crate::math::{CARET_ABOVE_BASELINE, CARET_BELOW_BASELINE};
 use crate::page::MARGIN;
-use crate::text::Pieces;
+use crate::text::{Pieces, TAB_WIDTH};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -475,7 +475,9 @@ fn collect_text(item: &TextItem, position: TypstPoint, pieces: &Pieces, lines: &
         };
         let trimmed_space =
             glyph.x_advance.is_zero() && item.text[glyph.range()].chars().all(char::is_whitespace);
-        let advance: Abs = if trimmed_space {
+        let advance: Abs = if trimmed_space && pieces.is_tab(glyph.span.0) {
+            Abs::pt(TAB_WIDTH)
+        } else if trimmed_space {
             let natural = item.font.x_advance(glyph.id).unwrap_or(glyph.x_advance);
             natural.at(item.size)
         } else {
@@ -581,6 +583,10 @@ mod tests {
             " ",
             "   start",
             "many       spaces       wrap",
+            "\t",
+            "\t\tstart",
+            "end\t",
+            "a\tb \t c\t\t\td",
         ] {
             for width in [40.0, 80.0, 400.0] {
                 assert_round_trip(&[run(text, false)], width);
@@ -595,6 +601,20 @@ mod tests {
         let x = |byte| map.caret_rect(at(byte, Side::LineStart)).unwrap().x;
         assert!(x(4) > x(3) + 1.0);
         assert!(x(5) > x(4) + 1.0);
+    }
+
+    #[test]
+    fn edt_06_every_tab_has_the_same_width() {
+        for text in ["\t", "\t\ta", "ab\t", "a\tb", "a \t\t"] {
+            for bold in [false, true] {
+                let map = map(&[run(text, bold)], 400.0);
+                let x = |byte| map.caret_rect(at(byte, Side::LineStart)).unwrap().x;
+                for (byte, _) in text.match_indices('\t') {
+                    let width = x(byte + 1) - x(byte);
+                    assert!((width - TAB_WIDTH).abs() < 0.01, "{text:?}: {width}");
+                }
+            }
+        }
     }
 
     #[test]

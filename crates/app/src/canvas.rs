@@ -563,7 +563,9 @@ impl Canvas {
             Key::Enter => Action::Enter,
             Key::Tab => match TextKind::of(history.state().focus_kind()) {
                 Some(TextKind::List { .. }) => Action::Indent { deeper: !extend },
-                Some(TextKind::Paragraph | TextKind::Heading(_)) => return,
+                Some(TextKind::Paragraph | TextKind::Heading(_)) => {
+                    Action::Tab { forward: !extend }
+                }
                 None => Action::NextSlot { forward: !extend },
             },
             Key::Backspace | Key::Delete => {

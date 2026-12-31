@@ -33,6 +33,10 @@ const CODE_SIZE: f64 = 9.0;
 /// How far each list level is indented, in points.
 const LIST_INDENT: f64 = 20.0;
 
+/// The width of a tab, in points. The text of a paragraph that starts with one lines
+/// up with the text of a list.
+pub(crate) const TAB_WIDTH: f64 = LIST_INDENT;
+
 /// The space between a list marker and the text, in points.
 const MARKER_GAP: f64 = 6.0;
 
@@ -44,6 +48,8 @@ pub(crate) struct Pieces {
     starts: Vec<usize>,
     /// The pieces that stand for one character, `OBJECT`: math and live values.
     objects: Vec<usize>,
+    /// The pieces that consist of tabs.
+    tabs: Vec<usize>,
     /// The span of the character that keeps the line open in a block where
     /// nothing else is drawn.
     placeholder: Option<usize>,
@@ -62,6 +68,10 @@ impl Pieces {
         Some((piece, *self.starts.get(piece)?))
     }
 
+    pub(crate) fn is_tab(&self, span: Span) -> bool {
+        part_index(span).is_some_and(|piece| self.tabs.binary_search(&piece).is_ok())
+    }
+
     /// True for a glyph on whose line the caret can stand.
     pub(crate) fn holds_caret(&self, glyph: (Span, u16)) -> bool {
         self.byte(glyph).is_some()
@@ -73,6 +83,7 @@ impl Pieces {
 fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
     let mut starts = Vec::new();
     let mut objects = Vec::new();
+    let mut tabs = Vec::new();
     let mut parts = Vec::new();
     let mut byte = 0;
     for run in text.runs() {
@@ -88,8 +99,20 @@ fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
         }
         let mut rest = run.text.as_str();
         while !rest.is_empty() {
-            let (piece, tail) = rest.split_at(rest.floor_char_boundary(MAX_PIECE_BYTES));
-            let text = TextElem::packed(piece).spanned(span(starts.len()));
+            // Tabs are pieces of their own.
+            let is_tab = rest.starts_with('\t');
+            let end = rest.find(|c| (c == '\t') != is_tab).unwrap_or(rest.len());
+            let end = rest.floor_char_boundary(end.min(MAX_PIECE_BYTES));
+            let (piece, tail) = rest.split_at(end);
+            let text = if is_tab {
+                // Typst has no tabs. A wide space takes up as many bytes.
+                tabs.push(starts.len());
+                let spaces = TextElem::packed(" ".repeat(piece.len()));
+                let spaces = spaces.spanned(span(starts.len()));
+                spaces.set(TextElem::spacing, Abs::pt(TAB_WIDTH).into())
+            } else {
+                TextElem::packed(piece).spanned(span(starts.len()))
+            };
             parts.push(formatted(text, &run.format));
             starts.push(byte);
             byte += piece.len();
@@ -107,6 +130,7 @@ fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
     let pieces = Pieces {
         starts,
         objects,
+        tabs,
         placeholder,
     };
     (Content::sequence(parts), pieces)
@@ -281,7 +305,8 @@ pub(crate) mod tests {
                             continue;
                         };
                         let drawn = &item.text[glyph.range()];
-                        assert_eq!(&text[start..start + drawn.len()], drawn);
+                        let source = text[start..start + drawn.len()].replace('\t', " ");
+                        assert_eq!(source, drawn);
                         covered[start..start + drawn.len()].fill(true);
                     }
                 }
@@ -313,7 +338,7 @@ pub(crate) mod tests {
                 &[],
             ),
             ("Italic, ", &[Mark::Italic]),
-            ("both ", &[Mark::Italic, Mark::Bold]),
+            ("both\t\tand tabs\t", &[Mark::Italic, Mark::Bold]),
             ("underlined ", &[Mark::Underline]),
             ("code() ", &[Mark::Code]),
             ("x", &[]),

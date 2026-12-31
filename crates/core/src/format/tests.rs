@@ -76,6 +76,16 @@ fn txt_03_inline_math_and_values_are_saved() {
 }
 
 #[test]
+fn edt_06_tabs_in_text_are_saved() {
+    use crate::edit::{Action, apply};
+    let state = apply(&State::new(sample()), Action::Tab { forward: true });
+    assert_ne!(state.doc, sample());
+    let text = state.doc.blocks[0].kind.text().unwrap().to_string();
+    assert_eq!(text, "\tBracket");
+    assert_eq!(read(&write(&state.doc).unwrap()), Ok(state.doc));
+}
+
+#[test]
 fn fil_01_a_written_document_is_read_back() {
     // A definition that shows its value in a chosen unit (UNT-03).
     let shown = crate::markdown::read("$$x:=2{m}={mm}$$");

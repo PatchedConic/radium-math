@@ -609,6 +609,7 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         "🔧",
         "🇯",
         "\n",
+        "\t",
         "",
         "/",
         "^",
@@ -639,6 +640,7 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         ]).prop_map(Action::SetTextKind),
         1 => any::<bool>().prop_map(|deeper| Action::Indent { deeper }),
         1 => any::<bool>().prop_map(|forward| Action::NextSlot { forward }),
+        1 => any::<bool>().prop_map(|forward| Action::Tab { forward }),
         1 => prop::sample::select(vec!["a", "# h\n- i", "$$x$$", "b\n$$y$$\nc", "$$/$$", ""])
             .prop_map(|text| Action::Paste(crate::markdown::read(text))),
         1 => prop::sample::select(vec![Template::Fraction, Template::Sum, Template::Unit])
@@ -1034,4 +1036,24 @@ fn txt_03_inline_math_is_edited_like_one_letter() {
     // Math has none inside.
     let math = at(&["$x"], m(0, 1));
     assert_eq!(apply(&math, inline("y")), math);
+}
+
+#[test]
+fn edt_06_tab_types_a_tab_and_shift_tab_removes_it() {
+    let tab = Action::Tab { forward: true };
+    let back = Action::Tab { forward: false };
+    for (before, after) in [("ab", "a\tb"), ("# ab", "# a\tb")] {
+        let start = at(&[before], t(0, 1));
+        check(start.clone(), tab.clone(), &[after], t(0, 2));
+        check(at(&[after], t(0, 2)), back.clone(), &[before], t(0, 1));
+        // Only a tab right before the caret is removed.
+        check(start, back.clone(), &[before], t(0, 1));
+    }
+    // It replaces selected text, but not whole blocks.
+    let selected = state(&["abc"], t(0, 1), t(0, 2));
+    assert_eq!(lines(&apply(&selected, tab.clone())), ["a\tc"]);
+    let blocks = state(&["abc", "def"], t(0, 1), t(1, 2));
+    for action in [tab, back] {
+        assert_eq!(apply(&blocks, action), blocks);
+    }
 }

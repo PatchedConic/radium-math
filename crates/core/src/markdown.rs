@@ -389,7 +389,15 @@ fn write_plain(text: &str, start: usize, out: &mut String) {
         let before = written.chars().next_back();
         let rest = &text[at + c.len_utf8()..];
         let after = rest.chars().next();
-        let is_space = |c: Option<char>| c.is_none_or(char::is_whitespace);
+        // A tab may be written as `&#9;`, which is not a space to Markdown.
+        let is_space = |c: Option<char>| c.is_none_or(|c| c != '\t' && c.is_whitespace());
+        if c == '\t' {
+            // Markdown drops spaces and tabs at the edges of a block, or reads code.
+            let is_inside = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace());
+            let is_plain = is_inside(before) && is_inside(after);
+            out.push_str(if is_plain { "\t" } else { "&#9;" });
+            continue;
+        }
         // Digits at the start of a block, as in `1. `.
         let after_number =
             !written.is_empty() && written.chars().all(|digit| digit.is_ascii_digit());
@@ -575,7 +583,7 @@ mod tests {
             inline: None,
         });
         let format = prop_oneof![Just(Format::default()), format];
-        let run = ("[a1*_`#. <>&;$~+()\\[\\]\\\\é=-]{1,8}", format)
+        let run = ("[a1*_`#. \t<>&;$~+()\\[\\]\\\\é=-]{1,8}", format)
             .prop_map(|(text, format)| Run { text, format });
         let math = prop::sample::select(vec!["σ=F/A", "x_1*y_2^(a+b)", "2{kN}<3"]);
         let math = (math, any::<bool>()).prop_map(|(math, bold)| Run {

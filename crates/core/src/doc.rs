@@ -295,8 +295,8 @@ pub struct Run {
 }
 
 /// Formatted text on one line: no run is empty, neighbors differ in format, there
-/// are no control characters such as line breaks, and `OBJECT` stands exactly where
-/// there is something inline.
+/// are no control characters except tabs, so no line breaks either, and `OBJECT`
+/// stands exactly where there is something inline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Text(Vec<Run>);
 
@@ -306,7 +306,7 @@ impl Text {
         for mut run in runs {
             let is_inline = run.format.inline.is_some();
             run.text
-                .retain(|c| !c.is_control() && (c == OBJECT) == is_inline);
+                .retain(|c| (c == '\t' || !c.is_control()) && (c == OBJECT) == is_inline);
             match result.last_mut() {
                 Some(last) if last.format == run.format => last.text.push_str(&run.text),
                 Some(_) | None if run.text.is_empty() => {}

@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T9
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: closing M4
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -584,6 +584,11 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 - **Undo.** `History` keeps up to 1,000 earlier states. Typing is undone word by word, and moving the caret is not a step.
 
 - **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret. A link grows only when typing inside it. Switching a mark such as bold with nothing selected applies to the text typed next.
+- **Tab in paragraphs and headings** types a tab character, the only control character that text can hold. It replaces selected text, but does nothing while several blocks are selected, because typing would replace them all. In lists and math, Tab keeps its other meanings.
+  - **Decision, 2026-12-30:** every tab is 20 pt wide, the same as a list level. Shift+Tab removes a tab right before the caret, and otherwise does nothing.
+  - **Rationale:** Typst has no tab stops. With this width, a paragraph that starts with a tab lines up with the text of a list.
+  - **Accepted gap:** tabs do not line up columns after texts of different lengths.
+  - **Revisit if** documents need columns before tables exist.
 - **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo. Wayland repeats the preedit, even an empty one, whenever the caret moves on screen, so only a changed preedit scrolls to the caret.
 
 ### 13.3 Layout side
@@ -606,7 +611,7 @@ impl Positions {
 `number` is the number of a list item, and `outcome` is what the calculation says about a math block: a result, a check, an error, or that it is still pending. `Picture` holds the typeset block and draws any range of its pixel rows.
 
 - **Containment** (REL-02, a failure stays in its block): `layout_block` and `Picture::draw` catch a Typst error or panic and return it as a message. The canvas shows the message in place of the block, and the block can still be edited.
-- **Gaps to fill.** Some places need explicit handling. An empty paragraph, or one with only invisible characters, gets a no-break space, which draws nothing but gives the caret a line. Spaces at a line end keep their glyphs but have zero width, so their width comes from the font. Empty math slots are drawn as small boxes.
+- **Gaps to fill.** Some places need explicit handling. An empty paragraph, or one with only invisible characters, gets a no-break space, which draws nothing but gives the caret a line. Spaces at a line end keep their glyphs but have zero width, so their width comes from the font. A tab is drawn as a space of fixed width, which gives it a glyph like any letter. Empty math slots are drawn as small boxes.
 - **Neighboring math positions** can fall on the same spot, for example after the last symbol under a root and after the root itself. A gap of 1.5 pt after roots, units and integrals keeps them apart, so that a click can reach both.
 - **Line wraps.** The position at a wrap has two places on screen, so `TextCaret` also records a side: line end or line start.
 - **Vertical movement** (Up, Down, Home, End) depends on line breaks, so `app` asks the positions for the target and sends core a `Select` action.
@@ -1021,11 +1026,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [x] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 - [x] M4-T8 `=` goes to the end of the entry, wherever the caret is (MTH-01 natural-notation entry). Asked for by the user before the M4 review.
-- [ ] M4-T9 Tab works in text (EDT-06 keyboard access). Reported by the user before the M4 review.
-  - **Now:** Tab does nothing in a paragraph or heading, because `on_key` in `crates/app/src/canvas.rs` ignores it there. It already indents list items and moves between the parts of an equation.
-  - **Decision, 2026-12-30:** Tab inserts a tab character. This needs a change in core, because `doc.rs` removes control characters from text, and a tab width in the layout.
-  - **To settle in the proposal:** the tab width, and what Shift+Tab does.
-  - **Done when:** Tab has a visible effect in paragraphs and headings that undo reverses and that survives save and reopen, Tab in lists, equations and the unit menu is unchanged, and tests cover each case.
+- [x] M4-T9 Tab works in text (EDT-06 keyboard access). Section 13.2 has the rules. Reported by the user before the M4 review.
 
 **Closing M4:**
 
@@ -1081,3 +1082,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.8).
 - 2026-12-30: The user added M4-T8 to M4 before its review: `=` typed in a math block goes to the end of the entry (Section 13.6).
 - 2026-12-30: The user added M4-T9 to M4 before its review: Tab does nothing in paragraphs and headings.
+- 2026-12-30: Finished M4-T9. Text can now hold tabs, so file format version 2 allows them too. The tab width and Shift+Tab were settled during the work, after the user asked to proceed with the rest of M4 (Section 13.2).
