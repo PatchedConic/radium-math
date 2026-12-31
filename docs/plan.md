@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: closing M4
+Dec 30, 2026 · Isaiah Ware · Status: M4 done · Next task: M5-T1
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -1050,7 +1050,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] **A look at the new features in a real window.** So far they have been tested without a screen, and show-work and math in text also as rendered pictures.
   - **Seen on 2026-12-30** in a window under X11 on Fedora, from parts of the tutorial: tabs, number formats, show-work, own units and functions, sums, integrals, roots, math in text, errors and a failed check. All were drawn correctly.
   - **Tried by the user** on 2026-12-30, who found no problems.
-- [ ] **CI** on all three systems, after a push.
+- [x] **CI** on all three systems. Passed on 2026-12-30 for `d9f0487`.
 - [x] **Review** in a fresh session. Done on 2026-12-30.
   - **Fixed:** M3 files with U+FFFC in their text were refused; a wrong redefinition of a unit left the old one in use; show-work and live values repeated a value in a unit that had changed; show-work could take gigabytes of memory; roots of steep functions were refused as jumps; integrals of functions with few correct digits did not converge; constants had no live value; an unknown unit in a function was reported only at its calls.
   - **Decided afterwards:** ∫ exp(−x²) dx from 0 to 50 was an error, because the function is too small for an `f64` far from its peak. M4-T11 fixed it.
@@ -1108,3 +1108,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Reviewed M4 and fixed the gaps listed in its section. An integral of a function that is itself inexact may now have an estimated error of up to 1e-9 instead of 1e-12 (Section 14). No decision in Section 2 changed. M4 stays open.
 - 2026-12-30: The user added M4-T10 to M4 after its review: an application icon, and "Radium Notebook" as the displayed name. Embedding the icon in the Windows and macOS files is left to M6-T5. No decision in Section 2 changed.
 - 2026-12-30: The user added M4-T11 to M4, which settles the last open decision of its review: values too small for an `f64` count as zero in integrals and sums if they provably do not matter (Section 14). The user's Maxwell coupling analysis meets the exit criterion of M4. No decision in Section 2 changed.
+- 2026-12-30: Closed M4. All its exit conditions are met, and CI passes on all three systems. No decision in Section 2 changed.
