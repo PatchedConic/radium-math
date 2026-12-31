@@ -10,6 +10,15 @@ use radium_core::format::{self, MAX_FILE_SIZE};
 
 pub const EXTENSION: &str = "rmath";
 
+/// The tutorial is part of the program, so it needs no file at run time.
+const TUTORIAL: &[u8] = include_bytes!("../../../examples/feature-tour.rmath");
+
+/// The tutorial as it was when the app was built. The error is a message for the
+/// user.
+pub fn tutorial() -> Result<Document, String> {
+    format::read(TUTORIAL).map_err(|error| format!("The tutorial was not opened. {error}"))
+}
+
 /// The name of a file, for messages and the window title.
 pub fn name(path: &Path) -> String {
     let name = path.file_name().unwrap_or(path.as_os_str());

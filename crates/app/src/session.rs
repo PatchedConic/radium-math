@@ -1,5 +1,6 @@
 //! Which file the document belongs to, and the steps of opening, saving and
-//! closing it (EDT-01). Nothing here loses changes without asking.
+//! closing it (EDT-01). Nothing here loses changes without asking, except those to
+//! the tutorial, which are not kept.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -17,6 +18,7 @@ use crate::recovery::Restored;
 enum Next {
     New,
     Open,
+    Tutorial,
     Quit,
 }
 
@@ -39,6 +41,9 @@ pub struct Session {
     suggested: Option<String>,
     /// The document as it is in the file. `None` if it is in no file as it is.
     saved: Option<Document>,
+    /// Whether this is the tutorial. It can be edited, but its changes do not count
+    /// as unsaved work. Once saved to a file, it is a document like any other.
+    is_tutorial: bool,
     picker: Picker,
     /// A dialog to show in the next frame.
     wanted: Option<Ask>,
@@ -67,6 +72,7 @@ impl Session {
             path: None,
             suggested: None,
             saved: Some(doc.clone()),
+            is_tutorial: false,
             picker,
             wanted: None,
             dialog: None,
@@ -79,7 +85,7 @@ impl Session {
     }
 
     pub fn is_modified(&self, doc: &Document) -> bool {
-        self.saved.as_ref() != Some(doc)
+        !self.is_tutorial && self.saved.as_ref() != Some(doc)
     }
 
     /// True while a question is shown. The document then gets no input.
@@ -119,6 +125,11 @@ impl Session {
         self.go_or_ask(Next::Open, history)
     }
 
+    /// Shows a fresh copy of the tutorial.
+    pub fn tutorial(&mut self, history: &mut History) -> Update {
+        self.go_or_ask(Next::Tutorial, history)
+    }
+
     pub fn quit(&mut self, history: &mut History) -> Update {
         self.go_or_ask(Next::Quit, history)
     }
@@ -155,6 +166,7 @@ impl Session {
         self.path = path;
         self.suggested = None;
         self.saved = Some(doc.clone());
+        self.is_tutorial = false;
         *history = History::new(State::new(doc));
         Update {
             is_replaced: true,
@@ -176,6 +188,18 @@ impl Session {
         match next {
             Next::New => self.replace(None, Document::default(), history),
             Next::Open => self.ask(Ask::Open),
+            Next::Tutorial => match files::tutorial() {
+                Ok(doc) => {
+                    let update = self.replace(None, doc, history);
+                    self.suggested = Some("Tutorial".into());
+                    self.is_tutorial = true;
+                    update
+                }
+                Err(message) => Update {
+                    message: Some(message),
+                    is_replaced: false,
+                },
+            },
             Next::Quit => {
                 self.may_quit = true;
                 Update::default()
@@ -201,6 +225,7 @@ impl Session {
             Ok(()) => {
                 self.path = Some(path);
                 self.saved = Some(doc.clone());
+                self.is_tutorial = false;
                 Update::default()
             }
             Err(message) => {

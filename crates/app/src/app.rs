@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 
 use eframe::egui::{
-    self, Button, CentralPanel, ComboBox, Frame, Panel, RichText, Theme, ViewportCommand,
+    self, Align, Button, CentralPanel, ComboBox, Frame, Layout, Panel, RichText, Theme,
+    ViewportCommand,
 };
 use radium_core::calc::Outcome;
 use radium_core::doc::{Document, Inline};
@@ -12,7 +13,7 @@ use radium_core::edit::{Action, History, Mark, State, TextKind};
 use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
 use crate::check_list;
-use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, entry_for};
+use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, TOOLBAR_END, entry_for};
 use crate::dialogs;
 use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
@@ -84,6 +85,7 @@ impl RadiumApp {
             Command::Open => self.session.open(history),
             Command::Save => self.session.save(&history.state().doc),
             Command::SaveAs => self.session.save_as(),
+            Command::Tutorial => self.session.tutorial(history),
             Command::Quit => self.session.quit(history),
             Command::EditLink => {
                 self.link_dialog = Some(LinkDialog::new(history.state().link()));
@@ -159,6 +161,7 @@ impl RadiumApp {
             | Command::Open
             | Command::Save
             | Command::SaveAs
+            | Command::Tutorial
             | Command::Quit
             | Command::Paste
             | Command::SelectAll
@@ -193,6 +196,7 @@ impl RadiumApp {
             | Command::Open
             | Command::Save
             | Command::SaveAs
+            | Command::Tutorial
             | Command::Quit
             | Command::Undo
             | Command::Redo
@@ -241,19 +245,30 @@ impl RadiumApp {
                     } else if *command == Command::Mark(Mark::Underline) {
                         label = label.underline();
                     }
-                    let button = Button::selectable(self.is_on(*command), label);
-                    let mut response = ui.add_enabled(self.is_enabled(*command), button);
-                    if let Some(entry) = entry_for(*command) {
-                        let keys = keys_for(ui, entry);
-                        response = response.on_hover_text(format!("{} ({keys})", entry.name));
-                    }
-                    if response.clicked() {
+                    if self.show_button(ui, *command, label) {
                         chosen = Some(*command);
                     }
                 }
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let (command, label) = TOOLBAR_END;
+                if self.show_button(ui, command, label.into()) {
+                    chosen = Some(command);
+                }
+            });
         });
         chosen
+    }
+
+    /// A button of the toolbar. True if it was clicked.
+    fn show_button(&self, ui: &mut egui::Ui, command: Command, label: RichText) -> bool {
+        let button = Button::selectable(self.is_on(command), label);
+        let mut response = ui.add_enabled(self.is_enabled(command), button);
+        if let Some(entry) = entry_for(command) {
+            let keys = keys_for(ui, entry);
+            response = response.on_hover_text(format!("{} ({keys})", entry.name));
+        }
+        response.clicked()
     }
 
     /// The address of the link at the caret, so that the user sees it before

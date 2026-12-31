@@ -579,6 +579,55 @@ fn edt_01_closing_the_window_asks_about_changes() {
 }
 
 #[test]
+fn edt_01_the_tutorial_can_be_edited_but_is_not_kept() {
+    let mut window = Window::new(&["one"]);
+    let output = window.frame(vec![]);
+    let button = find_text(&output, "Tutorial").expect("no button");
+    // The window of the tests is 960 wide.
+    assert!(button.right() > 940.0, "{button:?}");
+    window.click(button.center());
+    window.frame(vec![]);
+    let original = window.lines();
+    assert_eq!(original[0], "Radium Math feature tour");
+    window.text("X");
+    assert_eq!(window.lines()[0], "XRadium Math feature tour");
+    assert!(!window.is_modified());
+    // Neither the button nor closing the window asks, and the changes are gone.
+    window.key(Modifiers::NONE, Key::F1);
+    assert_eq!(window.lines(), original);
+    window.text("X");
+    assert_eq!(closes(&window.close()), None);
+    // A copy that the user saves is a document like any other.
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.rmath");
+    window.answers(vec![Some(path.clone())]);
+    window.key(CTRL, Key::S);
+    window.frame(vec![]);
+    assert!(crate::files::open(&path).is_ok());
+    window.text("Y");
+    assert!(window.is_modified());
+}
+
+#[test]
+fn edt_01_the_tutorial_does_not_replace_unsaved_work() {
+    let mut window = Window::new(&["one"]);
+    window.text("X");
+    window.key(Modifiers::NONE, Key::F1);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["Xone"]);
+    window.key(Modifiers::NONE, Key::Escape);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["Xone"]);
+    // The second button is "Don't save".
+    window.key(Modifiers::NONE, Key::F1);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert_eq!(window.lines()[0], "Radium Math feature tour");
+}
+
+#[test]
 fn rel_01_a_problem_with_a_file_changes_nothing() {
     let folder = tempfile::tempdir().unwrap();
     let taken = folder.path().join("a.rmath");

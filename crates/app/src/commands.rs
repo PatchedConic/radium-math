@@ -13,6 +13,8 @@ pub enum Command {
     Open,
     Save,
     SaveAs,
+    /// Opens the document that teaches the app.
+    Tutorial,
     Quit,
     Undo,
     Redo,
@@ -100,6 +102,7 @@ pub const MENUS: [Menu; 5] = [
                 entry(C::Save, "Save", CTRL, Key::S),
                 entry(C::SaveAs, "Save as…", CTRL_SHIFT, Key::S),
             ],
+            &[entry(C::Tutorial, "Tutorial", Modifiers::NONE, Key::F1)],
             &[entry(C::Quit, "Quit", CTRL, Key::Q)],
         ],
     },
@@ -277,6 +280,9 @@ pub const TOOLBAR: &[&[(Command, &str)]] = &[
     ],
 ];
 
+/// The button at the right edge of the toolbar.
+pub const TOOLBAR_END: (Command, &str) = (C::Tutorial, "Tutorial");
+
 /// The kinds of text in the list of the toolbar.
 pub const KINDS: [TextKind; 5] = [
     TextKind::Paragraph,
@@ -336,6 +342,7 @@ mod tests {
             .iter()
             .copied()
             .flatten()
+            .chain([&TOOLBAR_END])
             .map(|(command, _)| *command);
         for command in buttons.chain(KINDS.map(Command::Kind)) {
             assert!(entry_for(command).is_some(), "{command:?} is in no menu");

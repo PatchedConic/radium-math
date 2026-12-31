@@ -330,6 +330,7 @@ impl Canvas {
             | Command::Open
             | Command::Save
             | Command::SaveAs
+            | Command::Tutorial
             | Command::Quit => return false,
             Command::SelectAll => Action::SelectAll,
             Command::Mark(mark) => Action::ToggleMark(mark),
