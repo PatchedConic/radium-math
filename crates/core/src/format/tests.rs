@@ -33,7 +33,7 @@ fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 const GOOD_MANIFEST: &str =
-    r#"{ "format": "radium-math", "schemaVersion": 1, "appVersion": "0.1.0" }"#;
+    r#"{ "format": "radium-math", "schemaVersion": 2, "appVersion": "0.1.0" }"#;
 
 fn with_document(json: &str) -> Vec<u8> {
     zip_of(&[(MANIFEST, GOOD_MANIFEST), (DOCUMENT, json)])
@@ -119,6 +119,32 @@ fn fil_02_a_file_of_version_1_still_opens() {
     // The manifest changes with every version of the app.
     let document = |bytes: &[u8]| archive::read(bytes, 2).unwrap()[1].content.to_vec();
     assert_eq!(document(&write(&sample()).unwrap()), document(bytes));
+}
+
+/// Version 1 allowed U+FFFC anywhere in text, and pasted text can hold it.
+#[test]
+fn fil_02_version_1_text_can_hold_the_character_of_inline_math() {
+    let document = |text: &str| {
+        let block = format!(r#"{{ "type": "paragraph", "id": 1, "text": [{text}] }}"#);
+        json(&block)
+    };
+    let text = r#"{ "text": "a\uFFFC" }, { "text": "\uFFFC", "bold": true }, { "text": "b" },
+                  { "text": "c", "bold": true }"#;
+    let old_manifest = r#"{ "format": "radium-math", "schemaVersion": 1, "appVersion": "0.1.0" }"#;
+    let old = |text: &str| {
+        read(&zip_of(&[
+            (MANIFEST, old_manifest),
+            (DOCUMENT, &document(text)),
+        ]))
+    };
+    let doc = old(text).unwrap();
+    let runs = doc.blocks[0].kind.text().unwrap().runs();
+    let texts: Vec<_> = runs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["ab", "c"]);
+    assert_eq!(read(&write(&doc).unwrap()), Ok(doc));
+    // In version 2 the character needs its math, and other damage is still refused.
+    assert!(read(&with_document(&document(text))).is_err());
+    assert!(old(r#"{ "text": "a\nb" }"#).is_err());
 }
 
 /// Everything that version 2 added.

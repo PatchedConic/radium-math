@@ -8,7 +8,7 @@ use super::{FileError, damaged};
 use crate::calc::UnitSystem;
 use crate::doc::{
     self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
-    is_link_address,
+    OBJECT, is_link_address,
 };
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::{self, MAX_DIGITS, NumberFormat};
@@ -99,7 +99,7 @@ enum Block {
 }
 
 /// Marks that are off are left out.
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Run {
     text: String,
@@ -123,7 +123,7 @@ struct Run {
     value: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Script {
     Sub,
@@ -239,6 +239,47 @@ fn write_text(text: &doc::Text) -> Vec<Run> {
         },
     };
     text.runs().iter().map(run).collect()
+}
+
+impl Document {
+    /// The same document as one of version 2. In version 1, U+FFFC was a character
+    /// like any other, for example in text pasted from other programs. Now it stands
+    /// for inline math, so it is removed.
+    pub fn upgraded_from_1(mut self) -> Document {
+        for block in &mut self.blocks {
+            match block {
+                Block::Heading { text, .. }
+                | Block::Paragraph { text, .. }
+                | Block::ListItem { text, .. } => remove_objects(text),
+                Block::Math { .. } => {}
+            }
+        }
+        self
+    }
+}
+
+fn remove_objects(runs: &mut Vec<Run>) {
+    // Any other text stays as it is, so that a damaged file is still refused.
+    if !runs.iter().any(|run| run.text.contains(OBJECT)) {
+        return;
+    }
+    for run in runs.iter_mut() {
+        run.text.retain(|c| c != OBJECT);
+    }
+    runs.retain(|run| !run.text.is_empty());
+    // Two runs that are neighbors only now can have the same format.
+    runs.dedup_by(|run, before| {
+        let text = std::mem::take(&mut run.text);
+        let text_before = std::mem::take(&mut before.text);
+        let is_same = run == before;
+        before.text = text_before;
+        if is_same {
+            before.text.push_str(&text);
+        } else {
+            run.text = text;
+        }
+        is_same
+    });
 }
 
 impl TryFrom<Document> for doc::Document {

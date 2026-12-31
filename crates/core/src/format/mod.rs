@@ -16,7 +16,7 @@ use self::archive::Entry;
 use crate::doc::{Document, MAX_BLOCKS};
 
 /// The version of the layout and schema that this app writes. Version 2 came with
-/// M4, and only adds optional fields to version 1.
+/// M4. It adds optional fields to version 1, and gives one character a meaning.
 const SCHEMA_VERSION: u32 = 2;
 
 const FORMAT_NAME: &str = "radium-math";
@@ -114,10 +114,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
     if manifest.format != FORMAT_NAME {
         return Err(FileError::NotRadium);
     }
-    // Every document of version 1 is one of version 2 too, so the same structs read
-    // both. A later version adds its case here, and a function that turns the
-    // structs of version 2 into its own.
-    match manifest.schema_version {
+    // The same structs read versions 1 and 2. A later version adds its case here, and
+    // a function that turns the structs of version 2 into its own.
+    let version = manifest.schema_version;
+    match version {
         1 | SCHEMA_VERSION => {}
         newer if newer > SCHEMA_VERSION => {
             // It ends up in a message, so it must look like a version.
@@ -143,6 +143,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
     }
     let document: schema::Document = serde_json::from_slice(document.content)
         .map_err(|error| FileError::Damaged(format!("{DOCUMENT} is not valid ({error})")))?;
+    let document = if version == 1 {
+        document.upgraded_from_1()
+    } else {
+        document
+    };
     document.try_into()
 }
 
