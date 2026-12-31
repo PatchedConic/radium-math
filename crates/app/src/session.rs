@@ -359,7 +359,7 @@ impl Session {
 
     fn show_title(&mut self, context: &egui::Context, doc: &Document) {
         let mark = if self.is_modified(doc) { "*" } else { "" };
-        let title = format!("{}{mark} - Radium Math", self.name());
+        let title = format!("{}{mark} - {}", self.name(), crate::APP_NAME);
         if title != self.title {
             context.send_viewport_cmd(ViewportCommand::Title(title.clone()));
             self.title = title;

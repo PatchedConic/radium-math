@@ -588,9 +588,9 @@ fn edt_01_the_tutorial_can_be_edited_but_is_not_kept() {
     window.click(button.center());
     window.frame(vec![]);
     let original = window.lines();
-    assert_eq!(original[0], "Radium Math Notebook");
+    assert_eq!(original[0], "Radium Notebook");
     window.text("X");
-    assert_eq!(window.lines()[0], "XRadium Math Notebook");
+    assert_eq!(window.lines()[0], "XRadium Notebook");
     assert!(!window.is_modified());
     // Neither the button nor closing the window asks, and the changes are gone.
     window.key(Modifiers::NONE, Key::F1);
@@ -624,7 +624,7 @@ fn edt_01_the_tutorial_does_not_replace_unsaved_work() {
     window.key(Modifiers::NONE, Key::Tab);
     window.key(Modifiers::NONE, Key::Enter);
     window.frame(vec![]);
-    assert_eq!(window.lines()[0], "Radium Math Notebook");
+    assert_eq!(window.lines()[0], "Radium Notebook");
 }
 
 #[test]

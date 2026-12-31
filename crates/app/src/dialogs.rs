@@ -52,7 +52,7 @@ pub fn show(
     context: &egui::Context,
     parent: Option<&eframe::Frame>,
 ) -> Receiver<Option<PathBuf>> {
-    let mut dialog = AsyncFileDialog::new().add_filter("Radium Math document", &[EXTENSION]);
+    let mut dialog = AsyncFileDialog::new().add_filter("Radium Notebook document", &[EXTENSION]);
     if let Some(parent) = parent {
         dialog = dialog.set_parent(parent);
     }

@@ -158,7 +158,7 @@ impl Recovery {
             .and_then(|time| SystemTime::now().duration_since(time).ok())
             .map_or(String::new(), |age| format!(", from {} ago", in_words(age)));
         let text = format!(
-            "Radium Math ended before the changes to {name} were saved. There is a copy{age}. \
+            "Radium Notebook ended before the changes to {name} were saved. There is a copy{age}. \
              A restored copy is not saved until you save it."
         );
         match ask(

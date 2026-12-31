@@ -47,13 +47,15 @@ pub enum FileError {
 impl fmt::Display for FileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FileError::NotRadium => f.write_str("This is not a Radium Math document."),
+            FileError::NotRadium => f.write_str("This is not a Radium Notebook document."),
             FileError::Newer { app_version } => write!(
                 f,
-                "This document was made with a newer version of Radium Math ({app_version}). \
+                "This document was made with a newer version of Radium Notebook ({app_version}). \
                  Update the app to open it."
             ),
-            FileError::TooLarge => f.write_str("This document is larger than Radium Math allows."),
+            FileError::TooLarge => {
+                f.write_str("This document is larger than Radium Notebook allows.")
+            }
             FileError::Damaged(problem) => write!(f, "This document is damaged: {problem}."),
         }
     }
@@ -129,7 +131,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
         _ => return damaged("its version is not valid"),
     }
     let Some(entries) = archive::read(bytes, MAX_ENTRIES) else {
-        return damaged("some of it is missing or was changed outside Radium Math");
+        return damaged("some of it is missing or was changed outside Radium Notebook");
     };
     // Only names from the fixed layout, so no name can lead anywhere else.
     let [_, document] = entries.as_slice() else {

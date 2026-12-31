@@ -1,4 +1,4 @@
-# Radium Math
+# Radium Notebook
 
 Desktop app for engineering calculation documents: formatted text, images, and live math with units, evaluated top to bottom, exported to PDF. Native Rust: egui window, Typst typesetting, and our own editor, evaluator and units layer.
 
@@ -25,6 +25,7 @@ Run from the repository root.
 | Command | What it does | Works from |
 | --- | --- | --- |
 | `cargo run -p radium-app` | Run the app | M0-T2 |
+| `assets/linux/install-dev.sh` | On Linux, add the app and its icon to the launcher for the current user. It starts `target/debug/radium-app`, or the binary given as an argument | M4-T10 |
 | `cargo test --workspace` | All tests | M0-T2 |
 | `cargo test -p radium-core units` | Core tests whose path contains `units` | M0-T2 |
 | `cargo fmt --all --check` | Formatting check (without `--check`, rewrites files) | M0-T2 |

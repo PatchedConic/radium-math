@@ -194,7 +194,7 @@ mod tests {
         assert!(open(&path).unwrap_err().contains("a.rmath was not opened"));
         fs::write(&path, "text").unwrap();
         let error = open(&path).unwrap_err();
-        assert!(error.contains("not a Radium Math document"), "{error}");
+        assert!(error.contains("not a Radium Notebook document"), "{error}");
         assert!(open(folder.path()).is_err());
     }
 

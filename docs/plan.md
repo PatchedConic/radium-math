@@ -1,8 +1,8 @@
-# Radium Math: Project Plan
+# Radium Notebook: Project Plan
 
 Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: closing M4
 
-**Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
+**Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
 The app is written in Rust as three separate parts: the calculation and document logic, page layout using the Typst typesetting library, and a native window using the egui interface library. Documents are treated as data and never as code, so opening someone else's file is safe.
 
@@ -81,7 +81,7 @@ Exit criteria are in Section 20, tasks in Section 21, and the full list of defer
 
 ## 1. Purpose and scope
 
-Radium Math v1 is a cross-platform desktop app for writing engineering calculation documents: formatted text, captioned images, and live natural-notation math with units, evaluated top to bottom, with show-work display and PDF export. It runs on Windows, macOS and Linux with no installer and never uses the network. Plots and spreadsheet tables follow in v2 (Section 7).
+Radium Notebook v1 is a cross-platform desktop app for writing engineering calculation documents: formatted text, captioned images, and live natural-notation math with units, evaluated top to bottom, with show-work display and PDF export. It runs on Windows, macOS and Linux with no installer and never uses the network. Plots and spreadsheet tables follow in v2 (Section 7).
 
 **Goals**
 
@@ -441,6 +441,9 @@ radium-math/
       unit_menu.rs        units offered while typing one
       commands.rs         names and shortcuts of all commands
       files.rs, calc_thread.rs
+  assets/
+    icon/                 the icon as SVG, PNG, ICO and ICNS
+    linux/                .desktop file, and a script that installs it for development
   tests/
     golden/               reference documents and expected results, run by core/tests/golden.rs
     golden/files/         one saved document of each file version
@@ -902,7 +905,7 @@ M3 is the first version you can use. M2 is the same whichever way M1 turns out.
 | M1 Editor spike | Throwaway editor prototype | It passes, or the fallback is chosen |
 | M2 Calculation | Math and units, no UI | 10 worked problems, approved by the user, give the right answers |
 | M3 Editor and files | The real editor, with live math and saving | Write, save and reopen a document; recover one after a forced crash |
-| M4 Engineering completeness | All units, functions, integrals, show-work, checks | One of your past analyses is rewritten in Radium Math |
+| M4 Engineering completeness | All units, functions, integrals, show-work, checks | One of your past analyses is rewritten in Radium Notebook |
 | M5 Report quality | Images, themes, page layout, PDF export | That analysis exports to a PDF fit to hand to a checker |
 | M6 Release | Hardening, performance, portable builds | Release checklist passes on Windows, macOS, Fedora (Wayland) and Ubuntu (X11) |
 
@@ -1031,6 +1034,11 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 - [x] M4-T8 `=` goes to the end of the entry, wherever the caret is (MTH-01 natural-notation entry). Asked for by the user before the M4 review.
 - [x] M4-T9 Tab works in text (EDT-06 keyboard access). Section 13.2 has the rules. Reported by the user before the M4 review.
+- [x] M4-T10 Application icon and displayed name (PLT-01 platforms). Asked for by the user after the M4 review.
+  - **Name:** the app is shown as "Radium Notebook", and its Linux application ID and icon name are `radium-notebook`. The crates, the binary, the `.rmath` extension and the repository keep their names. So do the format name `radium-math` in saved files, because older documents would be refused otherwise, and the recovery folder, because existing copies would be lost.
+  - **On Wayland** the desktop finds the icon through the `.desktop` file, whose name must match the application ID. The icon built into the app is used on X11, Windows and macOS.
+  - **For development,** `assets/linux/install-dev.sh` installs the `.desktop` file and the icons for the current user.
+  - **Checked by the user** on COSMIC under Wayland: the icon shows in the dock, the app launcher and the window switcher.
 
 **Closing M4:**
 
@@ -1062,6 +1070,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [ ] M6-T3 Security review against SEC-01 to SEC-15 (all security requirements).
 - [ ] M6-T4 Verification suite to 20 problems (ACC-02).
 - [ ] M6-T5 Settle Q10 (macOS versions); portable builds in CI (PLT-01 platforms; PLT-03 no installer or admin rights).
+  - **Icons** (from M4-T10): put `assets/icon/windows/radium-notebook.ico` into the `.exe` as a resource. This probably needs a build crate, such as `winresource`; check its license and ask first. Put `assets/icon/macos/radium-notebook.icns` into the `.app`, named in its `Info.plist`. The AppImage uses `assets/linux/radium-notebook.desktop`.
+  - **Names:** decide whether the files in Section 18 and the CI artifact `radium-math-windows` take the name Radium Notebook.
 - [ ] M6-T6 Release checklist on every OS, then tag v1.0.0.
 
 ## 22. Backlog
@@ -1093,3 +1103,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user added M4-T9 to M4 before its review: Tab does nothing in paragraphs and headings.
 - 2026-12-30: Finished M4-T9. Text can now hold tabs, so file format version 2 allows them too. The tab width and Shift+Tab were settled during the work, after the user asked to proceed with the rest of M4 (Section 13.2).
 - 2026-12-30: Reviewed M4 and fixed the gaps listed in its section. An integral of a function that is itself inexact may now have an estimated error of up to 1e-9 instead of 1e-12 (Section 14). No decision in Section 2 changed. M4 stays open.
+- 2026-12-30: The user added M4-T10 to M4 after its review: an application icon, and "Radium Notebook" as the displayed name. Embedding the icon in the Windows and macOS files is left to M6-T5. No decision in Section 2 changed.

@@ -247,7 +247,7 @@ pub(super) fn contain<T>(f: impl FnOnce() -> T) -> Result<T, MathError> {
     // `f` only fills values that are dropped after a panic, so none is seen half
     // changed.
     catch_unwind(AssertUnwindSafe(f)).map_err(|_| {
-        let message = "Radium Math failed on this expression. This is a fault in the app.";
+        let message = "Radium Notebook failed on this expression. This is a fault in the app.";
         MathError::new(ErrorCode::Internal, message)
     })
 }

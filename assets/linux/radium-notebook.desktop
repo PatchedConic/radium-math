@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Radium Notebook
+Comment=Write engineering calculations with units
+Exec=radium-app %f
+Icon=radium-notebook
+Terminal=false
+StartupNotify=true
+StartupWMClass=radium-notebook
+Categories=Education;Math;

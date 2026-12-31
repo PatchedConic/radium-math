@@ -1,4 +1,4 @@
-# Radium Math
+# Radium Notebook
 
 A desktop app for writing engineering calculation documents: formatted text, captioned images, and live natural-notation math with units, evaluated top to bottom and exported to PDF.
 
