@@ -11,6 +11,13 @@ use crate::error::{ErrorCode, MathError};
 /// same (ACC-02).
 const TOLERANCE: f64 = 1e-12;
 
+/// The largest relative error of an integral whose function is itself inexact.
+/// 1-cos(x) at x = 0.001 has only 10 correct digits, and no method can give more.
+const ROUNDED_TOLERANCE: f64 = 1e-9;
+
+/// So many halvings without a smaller error show that what is left is rounding.
+const MAX_USELESS_HALVINGS: usize = 10;
+
 /// An integral starts with this many equal parts, so that a narrow peak is not
 /// missed so easily.
 const FIRST_PARTS: u32 = 8;
@@ -115,6 +122,9 @@ impl Part {
 /// The integral of `f` from `from` to `to`. The part with the largest error is
 /// halved until the sum of all errors is small beside the integral of |f|. An
 /// integral that is zero because its parts cancel then converges too.
+///
+/// If halving no longer helps, the error comes from rounding inside `f`, and a small
+/// one is accepted.
 pub fn integral(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> {
     let step = |i: u32| {
         if i == FIRST_PARTS {
@@ -127,10 +137,12 @@ pub fn integral(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> 
     for i in 0..FIRST_PARTS {
         parts.push(Part::new(f, step(i), step(i + 1))?);
     }
+    let mut useless_halvings = 0;
     loop {
         let size: f64 = parts.iter().map(|part| part.size).sum();
         let error: f64 = parts.iter().map(|part| part.error).sum();
-        if error <= TOLERANCE * size {
+        let is_rounding = useless_halvings >= MAX_USELESS_HALVINGS;
+        if error <= TOLERANCE * size || (is_rounding && error <= ROUNDED_TOLERANCE * size) {
             return Ok(compensated_sum(parts.iter().map(|part| part.value)));
         }
         let by_error = |a: &(usize, &Part), b: &(usize, &Part)| a.1.error.total_cmp(&b.1.error);
@@ -142,13 +154,19 @@ pub fn integral(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> 
                  between the limits.",
             );
         };
-        let Part { from, to, .. } = parts.swap_remove(worst);
+        let old = parts.swap_remove(worst);
+        let Part { from, to, .. } = old;
         let middle = f64::midpoint(from, to);
         if middle == from || middle == to {
             return failed("This integral does not converge, because of one place in it.");
         }
-        parts.push(Part::new(f, from, middle)?);
-        parts.push(Part::new(f, middle, to)?);
+        let halves = [Part::new(f, from, middle)?, Part::new(f, middle, to)?];
+        let [left, right] = &halves;
+        let moved = (left.value + right.value - old.value).abs();
+        if left.error + right.error >= 0.99 * old.error && moved <= ROUNDED_TOLERANCE * old.size {
+            useless_halvings += 1;
+        }
+        parts.extend(halves);
     }
 }
 
@@ -358,6 +376,35 @@ mod tests {
         assert_eq!(lost.code, ErrorCode::Undefined);
     }
 
+    /// Subtracting nearly equal numbers leaves few correct digits. The exact values
+    /// are from the power series.
+    #[test]
+    fn mth_16_integrals_of_inexact_functions_converge() {
+        let h: f64 = 1e-3;
+        for (f, exact) in [
+            (
+                (|x| 1.0 - x.cos()) as fn(f64) -> f64,
+                h.powi(3) / 6.0 - h.powi(5) / 120.0,
+            ),
+            (
+                |x| x.exp() - 1.0 - x,
+                h.powi(3) / 6.0 + h.powi(4) / 24.0 + h.powi(5) / 120.0,
+            ),
+        ] {
+            let mut calls = 0;
+            let count = &mut |x| {
+                calls += 1;
+                Ok(f(x))
+            };
+            let value = integral(count, 0.0, h).unwrap();
+            assert!((value / exact - 1.0).abs() < 1e-9, "{value} {exact}");
+            assert!(calls < 10_000, "{calls}");
+        }
+        // With too few correct digits left, it is still an error.
+        let lost = integral(&mut |x: f64| Ok(1.0 - x.cos()), 0.0, 1e-6);
+        assert_eq!(lost.unwrap_err().code, ErrorCode::NoConvergence);
+    }
+
     #[test]
     fn mth_16_an_integral_of_zero_converges() {
         assert_eq!(integrate(|_| 0.0, 0.0, 1.0), 0.0);
@@ -371,6 +418,8 @@ mod tests {
             (|x| 1.0 / x, -1.0, 2.0),
             (|x| 1.0 / (x * x), -1.0, 1.0),
             (|x| (1e7 * x).sin().signum(), 0.0, 1.0),
+            (|x| x.powf(-0.999), 0.0, 1.0),
+            (|x| x.powf(-1.001), 0.0, 1.0),
         ];
         for (index, (f, from, to)) in all.into_iter().enumerate() {
             let result = integral(&mut |x| Ok(f(x)), from, to);
