@@ -111,7 +111,10 @@ struct Info {
     date: String,
     header: [String; 3],
     footer: [String; 3],
-    title_block: bool,
+    /// Not used yet (STY-06). It was in the files of some builds before M5 ended, which
+    /// must still open.
+    #[serde(default, rename = "titleBlock", skip_serializing)]
+    _title_block: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -319,7 +322,6 @@ fn write_info(info: &info::Info) -> Info {
         date,
         header,
         footer,
-        has_title_block,
     } = info.clone();
     Info {
         title,
@@ -330,7 +332,7 @@ fn write_info(info: &info::Info) -> Info {
         date,
         header,
         footer,
-        title_block: has_title_block,
+        _title_block: false,
     }
 }
 
@@ -344,7 +346,7 @@ fn read_info(info: Info) -> info::Info {
         date,
         header,
         footer,
-        title_block,
+        _title_block: _,
     } = info;
     info::Info {
         title,
@@ -355,7 +357,6 @@ fn read_info(info: Info) -> info::Info {
         date,
         header,
         footer,
-        has_title_block: title_block,
     }
 }
 

@@ -217,7 +217,7 @@ The app shall meet the following requirements, grouped by area.
 | STY-03 | Headers and footers with fields: title, document number, revision, date, page n of N. | Must |
 | STY-04 | Auto-numbered equations and sections, with cross-references that update. Equation numbers are switched for the whole document, and can be off for single equations. | Should |
 | STY-05 | Regions can be collapsed in the editor and excluded from export. | Should |
-| STY-06 | Title block from document metadata: title, number, revision, author, checker, date. | Should |
+| STY-06 | Title block from document metadata: title, number, revision, author, checker, date. In the Backlog (Section 22). | Should |
 | STY-07 | Editing is continuous, with page-break markers showing where pages end; a paged preview matches export. | Should |
 | STY-08 | An equation can have a comment, such as a reference or a remark, shown with it and its number. | Should |
 
@@ -438,7 +438,7 @@ radium-math/
       positions.rs        caret places in text
       picture.rs          a typeset block and its pixels
       paged.rs            typeset blocks on pages, PDF
-      surround.rs         headers, footers and the title block
+      surround.rs         headers and footers
       world.rs            Typst's environment: bundled fonts, no files
     layout/fonts/         bundled fonts and their licenses
     app/src/
@@ -500,7 +500,7 @@ enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **An image keeps the bytes of its file** (IMG-04), shared by all its copies and undo steps. `ImageStyle` is its width, in percent of the text width, and its side.
 - **`Design` is how the document looks:** its paper and margins (STY-01) and its theme (STY-02). It is apart from `Settings`, on which results depend, so a new theme calculates nothing again. Margins are whole micrometers and font sizes whole half points, so they are saved exactly.
-- **`Info` is what the document says about itself:** the fields of the title block (STY-06), and the headers and footers (STY-03). Each text is one line of at most 200 characters.
+- **`Info` is what the document says about itself:** its title, number, revision, author, checker and date, and the headers and footers that show them (STY-03). Each text is one line of at most 200 characters.
 - **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
@@ -1086,7 +1086,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Changed in M5-T5:** we make the pages ourselves from blocks that Typst has typeset (Section 13.4), and not with Typst's page layout as in this trial.
 - **Pages and PDF** come from one layout, so the preview and the export cannot differ (EXP-02). "Page n of N" is added after layout, when N is known.
 - **Equation numbers** (STY-04) are switched on or off for the whole document, and can be switched off for single math blocks. Section numbers are a setting of the document too. All are off by default.
-- **The date** in headers and the title block is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
+- **The date** in headers is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
 - **Theme fonts:** the present one and New Computer Modern Sans, whose license allows it.
 - **Before an export,** the app says how many errors, failed checks and excluded regions the document has.
 - **Before closing M5,** save a golden file of version 3 with everything M5 adds, as for versions 1 and 2 (FIL-02).
@@ -1099,10 +1099,11 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Themes:** Standard, Modern (sans) and Compact are starting points. Fonts, sizes, line spacing, colors and heading styles can then be changed for the document.
   - **On screen** the text is as wide as on the page, and a page wider than the window scrolls sideways. The other margins show once there are pages (M5-T5).
   - **Accepted gaps:** math has one font and black ink in every theme. A theme belongs to its document and cannot be saved for others.
-- [x] M5-T3 Headers, footers and title block (STY-03 header and footer fields; STY-06 title block).
+- [x] M5-T3 Headers and footers (STY-03 header and footer fields).
   - **Header and footer** have a left, middle and right part. Each is typed text with fields such as `{title}` or `{page}`. They stand in the margins, and shrink if they are too long.
-  - **The title block** is a table at the top of the first page. An empty field stays, to be filled in by hand. The PDF has the title and author in its properties too.
-  - **Accepted gaps:** headers and the title block show in the preview and the PDF, but not on the canvas. All pages have the same header.
+  - **The PDF** has the title and author in its properties too.
+  - **The title block** (STY-06) was built and then taken out again, as the user decided on 2026-12-30. It is in the Backlog.
+  - **Accepted gaps:** headers show in the preview and the PDF, but not on the canvas. All pages have the same header.
 - [ ] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).
 - [x] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).
   - **Speed,** in a release build: in a document of about 40 pages, the pages follow 3 ms after a keystroke. The longest keystroke takes 10 ms with this running beside it (PRF-03, ≤ 50 ms).
@@ -1132,6 +1133,7 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 
 - Command-line tool to check a document or export its PDF.
 - Screen-reader support for the document area.
+- Title block on the first page (STY-06): a table with title, document number, revision, author, checker and date. To be put in a later milestone. A working version is in commit `3060fc1`, and the dialog and the file already have its fields.
 
 ## 23. Change log
 
@@ -1160,3 +1162,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Closed M4. All its exit conditions are met, and CI passes on all three systems. No decision in Section 2 changed.
 - 2026-12-30: Planned M5 and approved its commits in advance. Images in a file are named after their block instead of a hash, which drops `sha2` and the 8 crates it brings into core. `image` replaces `arboard` on the approved list, because egui already delivers pasted images. Added M5-T8 and STY-08 (equation comments), asked for by the user. No decision in Section 2 changed.
 - 2026-12-30: M5-T5 puts typeset blocks on pages with our own code instead of Typst's page layout (Section 13.4). D10 is unchanged: Typst still typesets everything. A page break is a mark on a block and not a block of its own.
+- 2026-12-30: The user took the title block (STY-06) out of M5 and put it in the Backlog, for a later milestone. Headers and footers (STY-03) stay.

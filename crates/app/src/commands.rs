@@ -50,7 +50,7 @@ pub enum Command {
     Preview,
     /// Asks for the paper and the margins.
     PageSetup,
-    /// The title block, headers and footers.
+    /// The title and other metadata, headers and footers.
     Info,
     /// Asks for the look of the whole document.
     Theme,

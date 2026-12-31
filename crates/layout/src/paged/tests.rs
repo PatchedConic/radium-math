@@ -337,7 +337,6 @@ fn full_info() -> Info {
             "mid".into(),
             "Page {page} of {pages}".into(),
         ],
-        has_title_block: true,
     }
 }
 
@@ -363,8 +362,7 @@ fn sty_03_every_page_has_its_header_and_footer_in_the_margins() {
     let blocks: Vec<_> = (0..3)
         .map(|_| block_with(&paragraph("x"), true, &Design::default()))
         .collect();
-    let mut info = full_info();
-    info.has_title_block = false;
+    let info = full_info();
     let pages = pages_with(&blocks, &Design::default(), &info);
     assert_eq!(pages.len(), 3);
     for (index, page) in pages.pages.iter().enumerate() {
@@ -413,52 +411,6 @@ fn sty_03_long_headers_shrink_and_never_overlap() {
         assert!(ends[0].0 >= 71.99 && ends[2].1 <= 540.01, "{ends:?}");
         assert!(ends[0].1 < ends[1].0 && ends[1].1 < ends[2].0, "{ends:?}");
     }
-}
-
-#[test]
-fn sty_06_the_title_block_is_above_the_first_text() {
-    let info = full_info();
-    let blocks = [block(&paragraph("First")), block(&paragraph("Second"))];
-    let with = pages_with(&blocks, &Design::default(), &info);
-    let page = texts(&with.pages[0]);
-    let first = find(&page, "First").3;
-    for value in ["Bracket", "C-12", "Ann", "Bob", "B", "30 Dec", "Checked by"] {
-        let inside = |(text, _, _, y): &(String, f64, f64, f64)| {
-            text == value && (72.0..first - 15.0).contains(y)
-        };
-        assert!(page.iter().any(inside), "{value}: {page:?}");
-    }
-    // The text moves down by as much as the block takes.
-    let without = pages(&blocks);
-    let moved = first - find(&texts(&without.pages[0]), "First").3;
-    assert!((50.0..100.0).contains(&moved), "{moved}");
-}
-
-#[test]
-fn sty_06_a_title_block_with_long_fields_leaves_room_for_text() {
-    let long = "x".repeat(200);
-    let info = Info {
-        title: "word ".repeat(40).trim().into(),
-        number: long.clone(),
-        revision: long.clone(),
-        author: "word ".repeat(40).trim().into(),
-        checker: long.clone(),
-        date: long,
-        ..full_info()
-    };
-    let mut design = Design::default();
-    design.page.is_landscape = true;
-    design.page.margins.top = radium_core::design::MAX_MARGIN;
-    design.page.margins.bottom = radium_core::design::MAX_MARGIN;
-    let title = title_block(&design, &info).unwrap();
-    assert!(title.height().to_pt() <= design.page.text_height() / 2.0 + 0.01);
-    assert!(title.width().to_pt() <= design.page.text_width() + 0.01);
-    let blocks = [block_with(&paragraph("First"), false, &design)];
-    let pages = pages_with(&blocks, &design, &info);
-    assert_eq!(pages.len(), 1);
-    // Longer text goes on below it and on the next page.
-    let tall = [block_with(&paragraph(&WORDS.repeat(60)), false, &design)];
-    assert!(pages_with(&tall, &design, &info).len() > 1);
 }
 
 #[test]

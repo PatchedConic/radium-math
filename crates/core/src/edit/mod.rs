@@ -219,7 +219,7 @@ pub enum Action {
     SetPage(PageSetup),
     /// Restyles the whole document (STY-02).
     SetTheme(Theme),
-    /// Sets the title block, headers and footers (STY-03, STY-06).
+    /// Sets the title and other metadata, headers and footers (STY-03).
     SetInfo(Box<Info>),
     /// Sets the number format for the selected math blocks. `None` goes back to the document's.
     SetBlockNumbers(Option<NumberFormat>),

@@ -373,7 +373,7 @@ fn sty_07_page_breaks_are_saved() {
 }
 
 #[test]
-fn sty_06_title_headers_and_footers_are_saved() {
+fn sty_03_title_headers_and_footers_are_saved() {
     use crate::info::Info;
     let document = |doc: &Document| {
         let bytes = write(doc).unwrap();
@@ -381,7 +381,7 @@ fn sty_06_title_headers_and_footers_are_saved() {
         String::from_utf8(content).unwrap()
     };
     let mut doc = sample();
-    assert!(!document(&doc).contains("titleBlock"));
+    assert!(!document(&doc).contains("footer"));
     let info = Info {
         title: "Bracket".into(),
         number: "C-12".into(),
@@ -391,11 +391,15 @@ fn sty_06_title_headers_and_footers_are_saved() {
         date: "30 Dec".into(),
         header: ["{title}".into(), "".into(), "x".into()],
         footer: ["".into(), "{page}".into(), "".into()],
-        has_title_block: true,
     };
     doc.info = Arc::new(info);
     let json = document(&doc);
-    assert_eq!(read(&with_document(&json)), Ok(doc));
+    assert_eq!(read(&with_document(&json)).as_ref(), Ok(&doc));
+    // Some builds before the end of M5 also saved this.
+    assert!(!json.contains("titleBlock"));
+    let old = json.replacen("\"title\":", "\"titleBlock\": true, \"title\":", 1);
+    assert!(old.contains("titleBlock"));
+    assert_eq!(read(&with_document(&old)), Ok(doc));
     for bad in ["Brac\\nket".into(), "a".repeat(201), " a".into()] {
         let result = read(&with_document(&json.replacen("Bracket", &bad, 1)));
         assert!(matches!(result, Err(FileError::Damaged(_))), "{bad}");

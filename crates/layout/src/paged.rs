@@ -16,7 +16,7 @@ use crate::block::{BlockContent, Positions, contain, typeset_block};
 use crate::image;
 use crate::page::MARGIN;
 use crate::picture::Picture;
-use crate::surround::{Lines, title_block};
+use crate::surround::Lines;
 
 /// So many lines of a text stay together at the bottom and the top of a page.
 const LINES_TOGETHER: usize = 2;
@@ -126,9 +126,6 @@ pub struct PageStart {
     pub y: f64,
 }
 
-/// The space below the title block, in points.
-const TITLE_GAP: f64 = 12.0;
-
 /// The document on pages.
 #[derive(Default)]
 pub struct Pages {
@@ -173,9 +170,6 @@ impl Pages {
                 block.is_heading && writer.y + wanted > writer.room && wanted <= writer.room;
             if is_new || (is_lonely && writer.y > 0.0) {
                 writer.start_page(index, 0.0, block);
-            }
-            if index == 0 && info.has_title_block {
-                writer.add_title(&title_block(design, info)?);
             }
             writer.add(index, block);
         }
@@ -288,16 +282,6 @@ impl Writer {
         });
         self.pages.starts.push(PageStart { block: index, y });
         self.y = 0.0;
-    }
-
-    /// Puts the title block at the top of the first page.
-    fn add_title(&mut self, title: &Frame) {
-        let (left, top) = self.corner;
-        if let Some(page) = self.pages.pages.last_mut() {
-            let at = Point::new(Abs::pt(left), Abs::pt(top));
-            visit(title, &mut |place, item| page.frame.push(at + place, item));
-            self.y = title.height().to_pt() + TITLE_GAP;
-        }
     }
 
     fn add(&mut self, index: usize, block: &PageBlock) {

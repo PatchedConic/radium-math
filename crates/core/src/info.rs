@@ -1,5 +1,5 @@
-//! What the document says about itself: its title and who is responsible for it, for
-//! the title block (STY-06), the headers and the footers (STY-03).
+//! What the document says about itself: its title and who is responsible for it, and
+//! the headers and footers that show this (STY-03).
 
 /// The most characters in one field.
 pub const MAX_FIELD: usize = 200;
@@ -18,8 +18,6 @@ pub struct Info {
     pub header: [String; 3],
     /// The same for the bottom.
     pub footer: [String; 3],
-    /// Whether there is a title block at the top of the first page.
-    pub has_title_block: bool,
 }
 
 /// What a header or footer can hold in place of a text that changes.
@@ -122,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn sty_06_a_field_is_one_short_line() {
+    fn sty_03_a_field_is_one_short_line() {
         let info = Info {
             title: " a\nb\t ".into(),
             footer: ["é".repeat(300), String::new(), String::new()],

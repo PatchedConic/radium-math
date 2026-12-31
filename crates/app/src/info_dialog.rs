@@ -1,6 +1,6 @@
-//! Filling in the title block, the headers and the footers (STY-03, STY-06).
+//! Filling in the title and other metadata, the headers and the footers (STY-03).
 
-use eframe::egui::{self, Grid, Id, Key, Modal, TextEdit};
+use eframe::egui::{self, Grid, Id, Key, Modal, TextEdit, vec2};
 use radium_core::edit::Action;
 use radium_core::info::{FIELDS, Info, MAX_FIELD};
 
@@ -24,10 +24,6 @@ impl InfoDialog {
             ui.heading("Title, header and footer");
             ui.add_space(8.0);
             let mut is_entered = self.show_fields(ui);
-            ui.checkbox(
-                &mut self.info.has_title_block,
-                "Title block on the first page",
-            );
             ui.separator();
             is_entered |= self.show_lines(ui);
             ui.add_space(12.0);
@@ -59,7 +55,7 @@ impl InfoDialog {
         Grid::new("fields").show(ui, |ui| {
             for (name, text) in rows {
                 let label = ui.label(name);
-                let field = ui.add(edit(text, 400.0)).labelled_by(label.id);
+                let field = ui.add(edit(text, name, 400.0)).labelled_by(label.id);
                 // The first field, so that typing works at once.
                 if std::mem::take(&mut self.is_new) {
                     field.request_focus();
@@ -82,8 +78,10 @@ impl InfoDialog {
             ui.end_row();
             for (name, parts) in [("Header", &mut info.header), ("Footer", &mut info.footer)] {
                 let label = ui.label(name);
-                for part in parts {
-                    let field = ui.add(edit(part, 170.0)).labelled_by(label.id);
+                for (place, part) in ["left", "middle", "right"].into_iter().zip(parts) {
+                    let field = ui
+                        .add(edit(part, &format!("{name} {place}"), 170.0))
+                        .labelled_by(label.id);
                     is_entered |= is_enter(ui, &field);
                 }
                 ui.end_row();
@@ -99,10 +97,17 @@ impl InfoDialog {
     }
 }
 
-fn edit(text: &mut String, width: f32) -> TextEdit<'_> {
+fn edit<'a>(text: &'a mut String, name: &str, width: f32) -> TextEdit<'a> {
     TextEdit::singleline(text)
+        .id(field_id(name))
         .char_limit(MAX_FIELD)
-        .desired_width(width)
+        // A grid offers only the width that the column already has.
+        .min_size(vec2(width, 0.0))
+}
+
+/// The ID of the field with this name, such as `Title` or `Footer left`.
+pub fn field_id(name: &str) -> Id {
+    Id::unique(("info", name))
 }
 
 fn is_enter(ui: &egui::Ui, field: &egui::Response) -> bool {

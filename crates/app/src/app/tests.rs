@@ -1210,7 +1210,7 @@ fn sty_01_margins_are_set_in_a_dialog() {
 }
 
 #[test]
-fn sty_06_title_and_headers_are_set_in_a_dialog() {
+fn sty_03_title_and_headers_are_set_in_a_dialog() {
     let mut window = Window::new(&["one"]);
     window.key(CTRL_SHIFT, Key::H);
     window.frame(vec![]);
@@ -1224,19 +1224,34 @@ fn sty_06_title_and_headers_are_set_in_a_dialog() {
             .unwrap()
             .center(),
     );
-    let output = window.frame(vec![]);
-    window.click(
-        find_text(&output, "Title block on the first page")
-            .unwrap()
-            .center(),
-    );
+    window.frame(vec![]);
+    // There is room to read what is in the fields, and all of them are on the screen.
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 600.0));
+    let area = |name| {
+        let id = crate::info_dialog::field_id(name);
+        window.context.read_response(id).unwrap().rect
+    };
+    for name in ["Title", "Document number", "Checked by", "Date"] {
+        let area = area(name);
+        assert!(
+            area.width() >= 400.0 && screen.contains_rect(area),
+            "{name}: {area}"
+        );
+    }
+    let parts = ["Footer left", "Footer middle", "Footer right"].map(area);
+    for part in parts {
+        assert!(
+            part.width() >= 170.0 && screen.contains_rect(part),
+            "{part}"
+        );
+    }
+    assert!(parts[0].right() < parts[1].left() && parts[1].right() < parts[2].left());
     let output = window.frame(vec![]);
     window.click(find_text(&output, "Set").unwrap().center());
     assert!(!window.app.is_asking());
     let info = &window.app.history.state().doc.info;
     assert_eq!((&*info.title, &*info.number), ("Bracket", "C-12"));
     assert_eq!(info.footer[2], "Page {page} of {pages}");
-    assert!(info.has_title_block);
     assert!(window.is_modified());
     assert_eq!(window.lines(), ["one"]);
     window.turn_pages();
