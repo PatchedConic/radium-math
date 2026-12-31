@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: close M5 (list at the end of its section)
+Dec 31, 2026 · Isaiah Ware · Status: M5 in progress · Next task: review M5 in a fresh session, which closes it
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -1133,10 +1133,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 **To close M5:**
 
-- [ ] **Exit criterion:** the user judges the exported Maxwell analysis fit to hand to a checker.
-- [ ] CI passes on all three systems. This needs a push, which the user allows.
+- [x] **Exit criterion:** the user judges the exported Maxwell analysis fit to hand to a checker. Accepted by the user on 2026-12-31.
+- [x] CI passes on all three systems. It did for commit `e8469a6`.
 - [ ] **Review** in a fresh session.
-- [ ] The user tries what no test covers in a real window: the dialogs, the preview, and the marks of collapsed and excluded blocks.
+- [x] The user tries what no test covers in a real window: the dialogs, the preview, and the marks of collapsed and excluded blocks. Accepted by the user on 2026-12-31.
 
 ### M6 Release
 
