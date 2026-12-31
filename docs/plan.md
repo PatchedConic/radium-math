@@ -711,6 +711,7 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 
 - Units and names are kept apart, so `ply` can also be a variable.
 - A built-in unit cannot be redefined. A defined unit takes no SI prefix, is larger than zero, and has no offset.
+- A definition with a mistake, such as `2 ply := 5 mm`, blocks the unit below it, so an earlier meaning is not used by mistake.
 - The parser cannot know these units, so it keeps the names, and the evaluator looks them up. A changed unit then recalculates only what uses it.
 
 **Dimension rules.** Here a and b are operands, n is an exponent or root index, f is a function, and x is its variable.

@@ -483,8 +483,10 @@ mod tests {
         }
         let below = run(&["2{u}=", "1{u}:=1{m}"]);
         assert_error(&below[0], ErrorCode::UnknownName, "only further down");
-        let failed = run(&["1{u}:=1{m}", "1{u}:=", "2{u}="]);
-        assert_eq!(failed[2], blocked(1, "u"));
+        for broken in ["1{u}:=", "2{u}:=5{m}", "x{u}:=5{m}"] {
+            let failed = run(&["1{u}:=1{m}", broken, "2{u}="]);
+            assert_eq!(failed[2], blocked(1, "u"), "{broken}");
+        }
     }
 
     #[test]

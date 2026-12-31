@@ -67,8 +67,12 @@ pub fn parse_region(row: &MathRow) -> ParsedRegion {
 /// on a row beyond the limits too, because it looks only at the top level.
 pub fn defined_symbol(row: &MathRow) -> Option<Symbol> {
     let (nodes, _) = split_definition(row)?;
-    if let Ok(Some(symbol)) = parse_unit_target(nodes) {
-        return Some(Symbol::Unit(symbol));
+    // Also if what stands before the unit is wrong, as in 2 ply := 5 mm.
+    if let Some(MathNode::Unit(unit)) = nodes.last() {
+        let symbol = new_unit_symbol(unit)?;
+        return registry::find(&symbol)
+            .is_none()
+            .then_some(Symbol::Unit(symbol));
     }
     let mut parser = Parser { nodes, at: 0 };
     let name = parser.plain_name().ok()??;
@@ -175,6 +179,15 @@ fn parse_statement(nodes: &[MathNode]) -> Parsed<Region> {
     }
 }
 
+/// The symbol in a unit slot, if a new unit can have it: letters, and digits after
+/// them.
+fn new_unit_symbol(unit: &MathRow) -> Option<String> {
+    let is_letter = |(i, c): (usize, char)| c.is_alphabetic() || (i > 0 && c.is_ascii_digit());
+    let symbol: String = unit.0.iter().map(MathNode::char).collect::<Option<_>>()?;
+    let is_valid = !symbol.is_empty() && symbol.chars().enumerate().all(is_letter);
+    is_valid.then_some(symbol)
+}
+
 /// The left side of a unit definition, as in 1 ply := 0.005 in. `None` if it is
 /// something else.
 fn parse_unit_target(nodes: &[MathNode]) -> Parsed<Option<String>> {
@@ -187,9 +200,7 @@ fn parse_unit_target(nodes: &[MathNode]) -> Parsed<Option<String>> {
     if unit.0.is_empty() {
         return incomplete("The unit is empty.");
     }
-    let is_letter = |(i, c): (usize, char)| c.is_alphabetic() || (i > 0 && c.is_ascii_digit());
-    let symbol: Option<String> = unit.0.iter().map(MathNode::char).collect();
-    match symbol.filter(|symbol| symbol.chars().enumerate().all(is_letter)) {
+    match new_unit_symbol(unit) {
         Some(symbol) if registry::find(&symbol).is_some() => syntax(format!(
             "{symbol} is a built-in unit, which cannot be changed. Choose another name."
         )),
@@ -826,9 +837,12 @@ mod tests {
         assert!(matches!(region.region, Ok(Region::UnitDefinition { .. })));
         // Known even when the rest is missing.
         assert!(parse("1{ply}:=").defines.is_some());
+        for text in ["2{ply}:=1{in}", "x{ply}:=1{in}", "{ply}:=1{in}"] {
+            assert!(message(text).contains("write 1 before it"), "{text}");
+            // Still known, so that an older unit is not used below (MTH-12).
+            assert_eq!(parse(text).defines, Some(Symbol::Unit("ply".into())));
+        }
         for (text, part) in [
-            ("2{ply}:=1{in}", "write 1 before it"),
-            ("x{ply}:=1{in}", "write 1 before it"),
             ("1{}:=1{in}", "empty"),
             ("1{mm}:=1{in}", "mm is a built-in unit"),
             ("1{ply*m}:=1{in}", "only have letters"),
