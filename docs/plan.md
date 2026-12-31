@@ -762,7 +762,7 @@ example.rmath
 - **Separate structs.** The file has its own structs, apart from the in-memory model, so the model can change without changing the format.
 - **Versioning** (FIL-02). Each schema change adds one migration function with a golden test (a stored reference with a known correct result). Newer versions are refused with a message.
 - **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, reads it back to check it, then renames it over the target. It keeps the permissions of the old file, and follows a link to the file it stands for. A read-only file is not replaced.
-- **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark.
+- **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark. After "Don't save" and Open, the changes are given up only once a file is chosen, and only if nothing was edited meanwhile.
 - **Opening with the app.** The first argument on the command line is a file to open. Operating systems open a double-clicked document this way, except macOS (M6-T5 packaging).
 - **Autosave** (EDT-05, autosave and recovery). While there is unsaved work, a copy goes to the app's data folder every 30 s. One left by a crash is offered at the next start.
   - **Folder** `recovery`, readable only by the user: in `~/.local/share/radium-math` on Linux, `~/Library/Application Support/Radium Math` on macOS, and `%LOCALAPPDATA%\Radium Math` on Windows.

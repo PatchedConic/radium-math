@@ -46,6 +46,9 @@ pub struct Session {
     /// The question about unsaved changes, while it is shown.
     question: Option<Next>,
     after_save: Option<Next>,
+    /// The document whose changes the user gave up in order to open another. It
+    /// stays until that one is chosen, because the file dialog can be cancelled.
+    given_up: Option<Document>,
     may_quit: bool,
     title: String,
 }
@@ -69,6 +72,7 @@ impl Session {
             dialog: None,
             question: None,
             after_save: None,
+            given_up: None,
             may_quit: false,
             title: String::new(),
         }
@@ -266,6 +270,7 @@ impl Session {
         let is_seen = dialog.is_seen;
         let ask = dialog.ask.clone();
         self.dialog = None;
+        let given_up = self.given_up.take();
         let message = |text: String| Update {
             message: Some(text),
             is_replaced: false,
@@ -273,7 +278,8 @@ impl Session {
         match (ask, path) {
             (Ask::Open, Some(path)) => {
                 // Changes made while the dialog was open are not lost either.
-                if self.is_modified(&history.state().doc) {
+                let doc = &history.state().doc;
+                if self.is_modified(doc) && given_up.as_ref() != Some(doc) {
                     let text = "The document was changed meanwhile, so the other one was not \
                                 opened. Save the changes first.";
                     return message(text.into());
@@ -316,7 +322,12 @@ impl Session {
                 self.after_save = Some(next);
                 Some(self.save(&history.state().doc))
             }
-            1 => Some(self.go(next, history)),
+            1 => {
+                if next == Next::Open {
+                    self.given_up = Some(history.state().doc.clone());
+                }
+                Some(self.go(next, history))
+            }
             _ => None,
         }
     }

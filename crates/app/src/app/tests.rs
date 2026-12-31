@@ -487,6 +487,52 @@ fn edt_01_unsaved_changes_are_not_lost_without_asking() {
 }
 
 #[test]
+fn edt_01_changes_can_be_given_up_to_open_another_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.rmath");
+    let other = BlockKind::Paragraph(Text::plain("other"));
+    crate::files::save(&Document::new(Settings::default(), [other]), &path).unwrap();
+    let mut window = Window::new(&["one"]);
+    window.text("X");
+    // Opens the file dialog after the answer "Don't save".
+    let give_up = |window: &mut Window| {
+        window.key(CTRL, Key::O);
+        window.frame(vec![]);
+        window.key(Modifiers::NONE, Key::Tab);
+        window.key(Modifiers::NONE, Key::Enter);
+    };
+    // Cancelling the file dialog keeps the changes.
+    window.answers(vec![None]);
+    give_up(&mut window);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["Xone"]);
+    assert!(window.is_modified());
+    // So do further changes while it is open.
+    let (sender, answer) = std::sync::mpsc::channel();
+    let mut answer = Some(answer);
+    let picker = move |_, _: &egui::Context, _: Option<&eframe::Frame>| answer.take().unwrap();
+    window.app.session.set_picker(Box::new(picker));
+    give_up(&mut window);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    window.text("Y");
+    assert_eq!(window.lines(), ["XYone"]);
+    sender.send(Some(path.clone())).unwrap();
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["XYone"]);
+    let notice = window.app.canvas.notice().unwrap();
+    assert!(notice.contains("changed meanwhile"), "{notice}");
+    // Otherwise the chosen file replaces the document.
+    window.answers(vec![Some(path)]);
+    give_up(&mut window);
+    window.frame(vec![]);
+    window.frame(vec![]);
+    assert_eq!(window.lines(), ["other"]);
+    assert!(!window.is_modified());
+}
+
+#[test]
 fn edt_01_closing_the_window_asks_about_changes() {
     let mut window = Window::new(&["one"]);
     assert_eq!(closes(&window.close()), None);
