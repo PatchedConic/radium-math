@@ -584,7 +584,7 @@ No existing native Rust editor with in-place formatting and 2D math was found, s
 - **Undo.** `History` keeps up to 1,000 earlier states. Typing is undone word by word, and moving the caret is not a step.
 
 - **Format of typed text.** It takes the format of the first character it replaces, or otherwise of the character before the caret. A link grows only when typing inside it. Switching a mark such as bold with nothing selected applies to the text typed next.
-- **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo. Wayland repeats the preedit, even an empty one, whenever the caret moves on screen, so only a changed preedit scrolls to the caret (PLT-02 input methods).
+- **Input methods (IME).** An IME, used for Asian and some accented text, sends unfinished text (the preedit) and then the final text (the commit). The preedit is drawn but never enters `State`, so cancelling it needs no undo. Wayland repeats the preedit, even an empty one, whenever the caret moves on screen, so only a changed preedit scrolls to the caret.
 
 ### 13.3 Layout side
 
