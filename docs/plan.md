@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T4
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T8
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -423,6 +423,7 @@ radium-math/
       doc.rs              Document, Block, Text, settings
       image.rs            image formats, size and place
       design.rs           paper, margins and themes
+      numbering.rs        numbers of sections, equations and figures
       info.rs             title and other metadata, headers and footers
       markdown.rs         blocks to and from clipboard text
       edit/               Caret, Selection, Action, apply, undo
@@ -485,6 +486,7 @@ enum BlockKind {
 struct MathStyle {
     numbers: Option<NumberFormat>,       // None: as the document
     show_work: bool,
+    is_unnumbered: bool,                 // where the document numbers its equations
 }
 
 struct Text(Vec<Run>);                   // no empty run, and neighbors differ in format
@@ -492,15 +494,17 @@ struct Run { text: String, format: Format }
 struct Format { bold: bool, italic: bool, underline: bool, code: bool,
                 script: Option<TextScript>, link: Option<String>,
                 inline: Option<Inline> }
-enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
+enum Inline { Math(MathRow), Value(MathRow),    // the second is a plain name
+              Reference(BlockId) }              // the block can be gone
 ```
 
 - **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `1{ply}:=…` defines a unit, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
 - **Inline math and live values are one character** (TXT-03, TXT-04). The character is U+FFFC, which Unicode reserves for objects in text, and the format of its run says what to draw. The caret, Delete, copying and marks then need no special case. `Text::new` ensures that the character and the format always occur together.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **An image keeps the bytes of its file** (IMG-04), shared by all its copies and undo steps. `ImageStyle` is its width, in percent of the text width, and its side.
-- **`Design` is how the document looks:** its paper and margins (STY-01) and its theme (STY-02). It is apart from `Settings`, on which results depend, so a new theme calculates nothing again. Margins are whole micrometers and font sizes whole half points, so they are saved exactly.
+- **`Design` is how the document looks:** its paper and margins (STY-01), its theme (STY-02) and what is numbered (STY-04). It is apart from `Settings`, on which results depend, so a new theme calculates nothing again. Margins are whole micrometers and font sizes whole half points, so they are saved exactly.
 - **`Info` is what the document says about itself:** its title, number, revision, author, checker and date, and the headers and footers that show them (STY-03). Each text is one line of at most 200 characters.
+- **Numbers are never saved** (FIL-03, no computed results in the file). `numbering::numbers` counts them from the document, and gives each block what its references show. A reference holds a block ID below `next_id`, so a new block never becomes its target by accident.
 - **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
@@ -1104,7 +1108,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **The PDF** has the title and author in its properties too.
   - **The title block** (STY-06) was built and then taken out again, as the user decided on 2026-12-30. It is in the Backlog.
   - **Accepted gaps:** headers show in the preview and the PDF, but not on the canvas. All pages have the same header.
-- [ ] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).
+- [x] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).
+  - **Document → Numbering…** switches the numbers of equations, figures and sections. Only figures are numbered at first, and only with a caption. Sections can begin at heading 2, so that heading 1 is the title. "Number this equation" switches the number of single equations.
+  - **References** (Insert → Reference…) show "Section 1.2", "Equation (3)" or "Figure 1" and follow their target. One whose target has no number, or is gone, is a red "?", and an export tells how many there are.
+  - **Accepted gaps:** a clicked reference does not go to its target. Text with references cannot be pasted into another document as it is, only as words.
 - [x] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).
   - **Speed,** in a release build: in a document of about 40 pages, the pages follow 3 ms after a keystroke. The longest keystroke takes 10 ms with this running beside it (PRF-03, ≤ 50 ms).
   - **Preview:** Ctrl+P. It cannot be edited, but undo, theme and page setup work and are seen at once.

@@ -20,7 +20,7 @@ pub use history::History;
 pub use text::boundaries;
 
 use crate::calc::UnitSystem;
-use crate::design::{Design, PageSetup, Theme};
+use crate::design::{Design, Numbering, PageSetup, Theme};
 use crate::doc::{BlockId, BlockKind, Document, Format, Inline, Text};
 use crate::image::ImageStyle;
 use crate::info::Info;
@@ -208,8 +208,8 @@ pub enum Action {
     ToggleMark(Mark),
     /// Links the selection to an address, or removes the link.
     SetLink(Option<String>),
-    /// Changes the inline math or live value at the caret, or inserts this one
-    /// (TXT-03, TXT-04).
+    /// Changes the inline math, live value or reference at the caret, or inserts this
+    /// one (TXT-03, TXT-04, STY-04).
     SetInline(Inline),
     /// Sets the units for results that have none of their own (UNT-04).
     SetUnits(UnitSystem),
@@ -219,6 +219,10 @@ pub enum Action {
     SetPage(PageSetup),
     /// Restyles the whole document (STY-02).
     SetTheme(Theme),
+    /// Sets what is numbered (STY-04, IMG-02).
+    SetNumbering(Numbering),
+    /// Gives the selected math blocks a number, or takes it away (STY-04).
+    SetNumbered(bool),
     /// Sets the title and other metadata, headers and footers (STY-03).
     SetInfo(Box<Info>),
     /// Sets the number format for the selected math blocks. `None` goes back to the document's.
@@ -332,6 +336,14 @@ pub fn apply(state: &State, action: Action) -> State {
             }
             .clamped();
         }
+        Action::SetNumbering(numbering) => {
+            state.doc.design = Design {
+                numbering,
+                ..state.doc.design
+            }
+            .clamped();
+        }
+        Action::SetNumbered(on) => state.restyle_math(|_, style| style.is_unnumbered = !on),
         Action::SetInfo(info) => state.doc.info = Arc::new((*info).cleaned()),
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
         Action::SetShowWork(show) => state.set_show_work(show),

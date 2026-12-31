@@ -407,6 +407,52 @@ fn sty_03_title_headers_and_footers_are_saved() {
 }
 
 #[test]
+fn sty_04_numbering_and_references_are_saved() {
+    use crate::design::Numbering;
+    use crate::doc::{Format, Inline};
+    let document = |doc: &Document| {
+        let bytes = write(doc).unwrap();
+        let content = archive::read(&bytes, 2).unwrap()[1].content.to_vec();
+        String::from_utf8(content).unwrap()
+    };
+    let mut doc = sample();
+    assert!(!document(&doc).contains("umber\":") && !document(&doc).contains("numbering"));
+    let math = doc
+        .blocks
+        .iter()
+        .position(|b| b.kind.math().is_some())
+        .unwrap();
+    let target = doc.blocks[math].id;
+    if let BlockKind::Math { style, .. } = &mut Arc::make_mut(&mut doc.blocks[math]).kind {
+        style.is_unnumbered = true;
+    }
+    doc.design.numbering = Numbering {
+        equations: true,
+        figures: false,
+        sections: Some(2),
+    };
+    let format = Format {
+        inline: Some(Inline::Reference(target)),
+        ..Format::default()
+    };
+    let block = doc.new_block(BlockKind::Paragraph(Text::with_format("\u{FFFC}", format)));
+    doc.blocks.push(block);
+    let json = document(&doc);
+    assert_eq!(read(&with_document(&json)).as_ref(), Ok(&doc));
+    let reference = format!("\"reference\": {}", target.0);
+    assert!(json.contains(&reference) && json.contains("\"noNumber\": true"));
+    for (old, new) in [
+        (reference.as_str(), "\"reference\": 9999"),
+        (reference.as_str(), "\"reference\": 1, \"value\": \"a\""),
+        ("\"sections\": 2", "\"sections\": 0"),
+        ("\"sections\": 2", "\"sections\": 5"),
+    ] {
+        let result = read(&with_document(&json.replacen(old, new, 1)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{new}");
+    }
+}
+
+#[test]
 fn sty_02_page_and_theme_are_saved() {
     use crate::design::{Design, MILLIMETER, Paper, THEMES};
     let document = |doc: &Document| {
@@ -424,7 +470,11 @@ fn sty_02_page_and_theme_are_saved() {
     page.paper = Paper::A4;
     page.is_landscape = true;
     page.margins.top = 21 * MILLIMETER;
-    doc.design = Design { page, theme };
+    doc.design = Design {
+        page,
+        theme,
+        ..Design::default()
+    };
     assert_eq!(read(&write(&doc).unwrap()).as_ref(), Ok(&doc));
     let json = document(&doc);
     assert!(read(&with_document(&json)).is_ok());

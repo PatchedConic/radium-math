@@ -11,7 +11,9 @@ use radium_core::calc::{Outcome, Shown};
 use radium_core::design::{Color, Theme};
 use radium_core::math::{BigOp, MathCaret, MathNode, MathRow, Part, Step, result_slot};
 use typst::foundations::{Content, IntoValue, NativeElement, Smart, SymbolElem};
-use typst::layout::{Abs, BlockElem, BoxElem, Frame, FrameItem, HElem, Rel};
+use typst::layout::{
+    Abs, BlockElem, BoxElem, Frame, FrameItem, HElem, Point as TypstPoint, Rel, Size,
+};
 use typst::math::{
     AlignPointElem, AttachElem, ClassElem, EquationElem, FracElem, LrElem, RootElem,
 };
@@ -21,6 +23,7 @@ use typst::visualize::Geometry;
 use typst_layout::Page;
 
 use crate::page::{MARGIN, colored, part_index, relative_size, span, typeset};
+use crate::paged::visit;
 use crate::positions::{Area, CaretRect, Direction, Point};
 
 /// Drawn where a part is empty, or where a power or subscript has no base.
@@ -32,6 +35,9 @@ const GAP: f64 = 1.5;
 
 /// How far the later lines of a wide equation are indented, in points.
 const LATER_LINE_INDENT: f64 = 20.0;
+
+/// The least space before the number of an equation, in points.
+const NUMBER_GAP: f64 = 12.0;
 
 /// The space before "pass" or "fail", in points.
 const CHECK_GAP: f64 = 24.0;
@@ -1022,6 +1028,43 @@ fn draw(
 /// Lays out an expression and its outcome. One that is wider than `width`, in
 /// Typst points with margins, is broken onto several lines (plan Section 13.5).
 pub(crate) fn layout(
+    row: &MathRow,
+    outcome: &Outcome,
+    number: Option<&str>,
+    width: f64,
+    theme: &Theme,
+) -> Result<(Page, MathPositions), String> {
+    let Some(number) = number else {
+        return lay_out(row, outcome, width, theme);
+    };
+    let number = typeset(ParElem::new(TextElem::packed(number)).pack(), None, theme)?.frame;
+    let taken = number.width().to_pt() - 2.0 * MARGIN;
+    let (mut page, positions) = lay_out(row, outcome, width - taken - NUMBER_GAP, theme)?;
+    // At the right edge of the text, on the first line of the expression.
+    let first = positions.stops.first().ok_or("no caret")?.rect;
+    // The caret is as high as the font size.
+    let baseline = first.bottom - CARET_BELOW_BASELINE * (first.bottom - first.top);
+    let mut own = 0.0;
+    visit(&number, &mut |at, _| own = at.y.to_pt());
+    let y = baseline - own;
+    let at = TypstPoint::new(Abs::pt(width) - number.width(), Abs::pt(y));
+    let height = page.frame.height().max(at.y + number.height());
+    // An expression that cannot be broken can be wider than the page.
+    let whole = page.frame.width().max(Abs::pt(width));
+    page.frame.set_size(Size::new(whole, height));
+    let everything = f64::NEG_INFINITY..f64::INFINITY;
+    crate::paged::draw(
+        &mut page.frame,
+        at,
+        &number,
+        TypstPoint::zero(),
+        &everything,
+        1.0,
+    );
+    Ok((page, positions))
+}
+
+fn lay_out(
     row: &MathRow,
     outcome: &Outcome,
     width: f64,

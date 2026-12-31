@@ -754,7 +754,7 @@ mod tests {
         };
         let start = |map: &TextPositions| map.caret_rect(TextCaret::at(0)).unwrap();
         let layout = |kind| {
-            crate::text::layout(crate::text::tests::plain(&kind, Some(1)), 120.0)
+            crate::text::layout(crate::text::tests::plain(&kind, Some("1.")), 120.0)
                 .unwrap()
                 .1
         };

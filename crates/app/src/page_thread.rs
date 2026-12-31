@@ -11,6 +11,7 @@ use eframe::egui;
 use radium_core::calc::Outcome;
 use radium_core::design::Design;
 use radium_core::doc::{Block, BlockId, Document};
+use radium_core::numbering::{Numbers, numbers};
 use radium_layout::{BlockContent, PageBlock, Pages};
 
 use crate::calc_thread::{CalcThread, Outcomes};
@@ -208,7 +209,7 @@ fn start_worker(context: egui::Context) -> std::io::Result<Worker> {
 #[derive(PartialEq)]
 struct Source {
     block: Arc<Block>,
-    number: Option<u32>,
+    numbers: Numbers,
     outcome: Outcome,
     design: Design,
 }
@@ -221,14 +222,14 @@ impl Typeset {
     /// `None` if a newer edit arrived meanwhile.
     fn pages(&mut self, input: &Input, is_old: &dyn Fn() -> bool) -> Option<Paged> {
         let Input { doc, outcomes } = input;
-        for (block, number) in doc.blocks.iter().zip(doc.list_numbers()) {
+        for (block, numbers) in doc.blocks.iter().zip(numbers(doc)) {
             if is_old() {
                 return None;
             }
             let outcome = outcomes.get(&block.id).cloned();
             let source = Source {
                 block: Arc::clone(block),
-                number,
+                numbers,
                 outcome: outcome.unwrap_or(Outcome::Nothing),
                 design: doc.design,
             };
@@ -237,7 +238,8 @@ impl Typeset {
             }
             let content = BlockContent {
                 kind: &source.block.kind,
-                number: source.number,
+                number: source.numbers.own.as_deref(),
+                references: &source.numbers.references,
                 outcome: &source.outcome,
                 design: &source.design,
             };

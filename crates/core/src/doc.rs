@@ -80,6 +80,8 @@ pub struct MathStyle {
     pub numbers: Option<NumberFormat>,
     /// Whether to show the expression with values in place of names (MTH-10).
     pub show_work: bool,
+    /// Has no number, even if the document numbers its equations (STY-04).
+    pub is_unnumbered: bool,
 }
 
 impl From<MathRow> for BlockKind {
@@ -157,6 +159,11 @@ impl BlockKind {
         }
     }
 
+    /// The blocks that its text refers to.
+    pub fn references(&self) -> impl Iterator<Item = BlockId> {
+        self.text().into_iter().flat_map(Text::references)
+    }
+
     /// True if nothing is lost without this block. An image never is empty.
     pub fn is_empty(&self) -> bool {
         match self {
@@ -200,7 +207,8 @@ impl Document {
     }
 
     /// Rebuilds a saved document. `None` if it breaks a rule of the model: no
-    /// blocks, or an ID that is repeated or not below `next_id`.
+    /// blocks, or an ID that is repeated or not below `next_id`. This also holds for the
+    /// IDs in references, so that no later block becomes their target by accident.
     pub fn from_saved(
         settings: Settings,
         design: Design,
@@ -212,6 +220,8 @@ impl Document {
         let valid = blocks
             .iter()
             .all(|block| block.id.0 < next_id && seen.insert(block.id));
+        let mut kinds = blocks.iter().map(|block| &block.kind);
+        let valid = valid && kinds.all(|kind| kind.references().all(|id| id.0 < next_id));
         (valid && !blocks.is_empty()).then(|| Document {
             settings,
             design,
@@ -223,6 +233,13 @@ impl Document {
 
     pub fn next_id(&self) -> u64 {
         self.next_id
+    }
+
+    /// Makes sure that no later block gets the ID of a target that is gone.
+    pub fn reserve_targets(&mut self, kind: &BlockKind) {
+        for id in kind.references() {
+            self.next_id = self.next_id.max(id.0.saturating_add(1));
+        }
     }
 
     /// A block with a new ID, not yet in the document.
@@ -295,6 +312,8 @@ pub enum Inline {
     Math(MathRow),
     /// The value that a name has here (TXT-04). The row is always a plain name.
     Value(MathRow),
+    /// The number of another block (STY-04). The block can be gone.
+    Reference(BlockId),
 }
 
 /// Unicode's own character for something that is not a letter.
@@ -442,7 +461,15 @@ impl Text {
     pub fn live_names(&self) -> impl Iterator<Item = &MathRow> {
         self.0.iter().filter_map(|run| match &run.format.inline {
             Some(Inline::Value(name)) => Some(name),
-            Some(Inline::Math(_)) | None => None,
+            Some(Inline::Math(_) | Inline::Reference(_)) | None => None,
+        })
+    }
+
+    /// The blocks that this text refers to.
+    pub fn references(&self) -> impl Iterator<Item = BlockId> {
+        self.0.iter().filter_map(|run| match run.format.inline {
+            Some(Inline::Reference(id)) => Some(id),
+            Some(Inline::Math(_) | Inline::Value(_)) | None => None,
         })
     }
 

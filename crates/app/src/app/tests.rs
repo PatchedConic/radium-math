@@ -175,6 +175,7 @@ impl Window {
 
 const CTRL: Modifiers = Modifiers::COMMAND;
 const CTRL_SHIFT: Modifiers = CTRL.plus(Modifiers::SHIFT);
+const CTRL_ALT: Modifiers = CTRL.plus(Modifiers::ALT);
 const SHIFT: Modifiers = Modifiers::SHIFT;
 
 #[test]
@@ -1207,6 +1208,45 @@ fn sty_01_margins_are_set_in_a_dialog() {
         ..PageSetup::default()
     };
     assert_eq!(page, expected);
+}
+
+#[test]
+fn sty_04_equations_get_numbers_and_references() {
+    let mut window = Window::new(&["see ", "$a:=1", "$b:=2"]);
+    window.key(CTRL_SHIFT, Key::N);
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "Number the equations").unwrap().center());
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "Set").unwrap().center());
+    assert!(window.app.history.state().doc.design.numbering.equations);
+    // The second equation is chosen with the keyboard.
+    window.frame(vec![]);
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::End);
+    window.key(CTRL_SHIFT, Key::R);
+    for _ in 0..3 {
+        window.frame(vec![]);
+    }
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert!(!window.app.is_asking());
+    let shown = |window: &Window| {
+        let numbers = radium_core::numbering::numbers(&window.app.history.state().doc);
+        numbers[0].references[0].1.clone()
+    };
+    assert_eq!(shown(&window).as_deref(), Some("Equation (2)"));
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "Equation (2): b:=2").is_some());
+    // The first one loses its number.
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(CTRL_ALT, Key::E);
+    assert_eq!(shown(&window).as_deref(), Some("Equation (1)"));
+    window.key(CTRL_ALT, Key::E);
+    assert_eq!(shown(&window).as_deref(), Some("Equation (2)"));
 }
 
 #[test]

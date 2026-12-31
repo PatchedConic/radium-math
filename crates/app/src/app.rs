@@ -10,6 +10,7 @@ use radium_core::calc::Outcome;
 use radium_core::calc::notes::Problems;
 use radium_core::doc::{Document, Inline};
 use radium_core::edit::{Action, History, Mark, State, TextKind};
+use radium_core::numbering::{broken_references, targets};
 
 use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
@@ -23,10 +24,12 @@ use crate::info_dialog::InfoDialog;
 use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
+use crate::numbering_dialog::NumberingDialog;
 use crate::page_dialog::PageDialog;
 use crate::page_thread::PageThread;
 use crate::preview::Preview;
 use crate::recovery::Recovery;
+use crate::reference_dialog::ReferenceDialog;
 use crate::session::{Session, Update};
 use crate::theme_dialog::ThemeDialog;
 
@@ -47,6 +50,8 @@ pub struct RadiumApp {
     link_dialog: Option<LinkDialog>,
     number_dialog: Option<NumberDialog>,
     inline_dialog: Option<InlineDialog>,
+    reference_dialog: Option<ReferenceDialog>,
+    numbering_dialog: Option<NumberingDialog>,
     image_dialog: Option<ImageDialog>,
     page_dialog: Option<PageDialog>,
     info_dialog: Option<InfoDialog>,
@@ -75,6 +80,8 @@ impl RadiumApp {
             link_dialog: None,
             number_dialog: None,
             inline_dialog: None,
+            reference_dialog: None,
+            numbering_dialog: None,
             image_dialog: None,
             page_dialog: None,
             info_dialog: None,
@@ -118,7 +125,11 @@ impl RadiumApp {
     /// Takes an export one step further.
     fn update_export(&mut self) {
         let outcomes = self.calculation.outcomes();
-        let problems = || Problems::of(outcomes.values());
+        let doc = &self.history.state().doc;
+        let problems = || Problems {
+            broken_references: broken_references(doc),
+            ..Problems::of(outcomes.values())
+        };
         match self.export.update(&self.context, &self.pages, problems) {
             Step::Nothing => {}
             Step::Tell(message) => self.canvas.notify(message),
@@ -168,6 +179,21 @@ impl RadiumApp {
             }
             Command::EditInline => {
                 self.inline_dialog = Some(InlineDialog::new(history.state().inline()));
+                Update::default()
+            }
+            Command::EditReference => {
+                let state = history.state();
+                let current = match state.inline() {
+                    Some(Inline::Reference(id)) => Some(*id),
+                    Some(Inline::Math(_) | Inline::Value(_)) | None => None,
+                };
+                let targets = targets(&state.doc);
+                self.reference_dialog = Some(ReferenceDialog::new(targets, current));
+                Update::default()
+            }
+            Command::Numbering => {
+                let numbering = history.state().doc.design.numbering;
+                self.numbering_dialog = Some(NumberingDialog::new(numbering));
                 Update::default()
             }
             Command::OpenLink => Update {
@@ -245,6 +271,7 @@ impl RadiumApp {
             | Command::InsertTemplate(_)
             | Command::Units(_)
             | Command::ShowWork
+            | Command::NumberEquation
             | Command::PageBreak
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => Update::default(),
@@ -263,12 +290,16 @@ impl RadiumApp {
             Command::Redo => self.history.can_redo(),
             Command::Cut | Command::Copy => self.history.state().can_copy(),
             Command::ImageStyle => self.history.state().focus_kind().image().is_some(),
-            Command::EditLink | Command::EditInline => {
+            Command::EditLink | Command::EditInline | Command::EditReference => {
                 self.history.state().focus_kind().text().is_some()
             }
             Command::OpenLink => self.history.state().link().is_some(),
             Command::BlockNumbers | Command::ShowWork => {
                 self.history.state().math_style().is_some()
+            }
+            Command::NumberEquation => {
+                let state = self.history.state();
+                state.doc.design.numbering.equations && state.math_style().is_some()
             }
             Command::New
             | Command::Open
@@ -286,6 +317,7 @@ impl RadiumApp {
             | Command::InsertImage
             | Command::Units(_)
             | Command::Numbers
+            | Command::Numbering
             | Command::PageSetup
             | Command::Info
             | Command::Theme
@@ -311,6 +343,10 @@ impl RadiumApp {
             Command::Preview => self.preview.is_some(),
             Command::PageBreak => state.is_at_page_break(),
             Command::ShowWork => state.math_style().is_some_and(|style| style.show_work),
+            Command::NumberEquation => {
+                let is_on = state.doc.design.numbering.equations;
+                is_on && state.math_style().is_some_and(|style| !style.is_unnumbered)
+            }
             Command::BlockNumbers => state
                 .math_style()
                 .is_some_and(|style| style.numbers.is_some()),
@@ -333,8 +369,10 @@ impl RadiumApp {
             | Command::InsertImage
             | Command::ImageStyle
             | Command::EditInline
+            | Command::EditReference
             | Command::OpenLink
             | Command::Numbers
+            | Command::Numbering
             | Command::PageSetup
             | Command::Info
             | Command::Theme
@@ -458,6 +496,28 @@ impl RadiumApp {
         }
     }
 
+    fn show_reference_dialog(&mut self) {
+        let dialog = self.reference_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.reference_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
+    fn show_numbering_dialog(&mut self) {
+        let dialog = self.numbering_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.numbering_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
     fn show_image_dialog(&mut self) {
         let dialog = self.image_dialog.as_mut();
         let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
@@ -502,15 +562,23 @@ impl RadiumApp {
         }
     }
 
-    /// The math or live value at the caret, which cannot be edited in the text, and
-    /// why a value is missing.
+    /// The math, live value or reference at the caret, which cannot be edited in the
+    /// text, and why a value is missing.
     fn show_inline(&self, ui: &mut egui::Ui) -> Option<Command> {
         if self.preview.is_some() {
             return None;
         }
         let state = self.history.state();
+        let mut change = Command::EditInline;
         let text = match state.inline()? {
             Inline::Math(row) => row.to_string(),
+            Inline::Reference(id) => {
+                change = Command::EditReference;
+                match targets(&state.doc).into_iter().find(|t| t.id == *id) {
+                    Some(target) => format!("{}: {}", target.name, target.text),
+                    None => "This leads to something that has no number, or is gone.".to_owned(),
+                }
+            }
             Inline::Value(name) => {
                 let id = state.doc.blocks[state.selection.focus.block].id;
                 let values = match self.calculation.outcomes().get(&id) {
@@ -528,7 +596,7 @@ impl RadiumApp {
         Panel::bottom("inline").show(ui, |ui| {
             ui.horizontal(|ui| {
                 if ui.button("Change").clicked() {
-                    chosen = Some(Command::EditInline);
+                    chosen = Some(change);
                 }
                 ui.label(text);
             });
@@ -606,6 +674,8 @@ impl RadiumApp {
             || self.link_dialog.is_some()
             || self.number_dialog.is_some()
             || self.inline_dialog.is_some()
+            || self.reference_dialog.is_some()
+            || self.numbering_dialog.is_some()
             || self.image_dialog.is_some()
             || self.page_dialog.is_some()
             || self.info_dialog.is_some()
@@ -628,6 +698,8 @@ impl RadiumApp {
         self.show_link_dialog();
         self.show_number_dialog();
         self.show_inline_dialog();
+        self.show_reference_dialog();
+        self.show_numbering_dialog();
         self.show_image_dialog();
         self.show_page_dialog();
         self.show_info_dialog();
@@ -718,6 +790,7 @@ fn works_in_preview(command: Command) -> bool {
         | Command::Redo
         | Command::Units(_)
         | Command::Numbers
+        | Command::Numbering
         | Command::Preview
         | Command::Export
         | Command::PageSetup
@@ -736,6 +809,8 @@ fn works_in_preview(command: Command) -> bool {
         | Command::InsertImage
         | Command::ImageStyle
         | Command::EditInline
+        | Command::EditReference
+        | Command::NumberEquation
         | Command::EditLink
         | Command::OpenLink
         | Command::ShowWork

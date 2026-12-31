@@ -4,7 +4,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use radium_core::calc::Outcome;
 use radium_core::design::{Design, PageSetup};
-use radium_core::doc::BlockKind;
+use radium_core::doc::{BlockId, BlockKind};
 use radium_core::edit::{Covered, Place};
 use typst_layout::Page;
 
@@ -25,8 +25,10 @@ pub fn block_width(page: &PageSetup) -> f64 {
 #[derive(Debug, Clone, Copy)]
 pub struct BlockContent<'a> {
     pub kind: &'a BlockKind,
-    /// The number of a numbered list item.
-    pub number: Option<u32>,
+    /// The number drawn with the block, such as `3.` or `Figure 3:`.
+    pub number: Option<&'a str>,
+    /// What the references in its text show. `None` for one that leads nowhere.
+    pub references: &'a [(BlockId, Option<String>)],
     /// What to show beside a math block, or the live values in a text.
     pub outcome: &'a Outcome,
     pub design: &'a Design,
@@ -67,7 +69,8 @@ pub(crate) fn typeset_block(content: BlockContent) -> Result<(Page, Positions), 
     match content.kind {
         BlockKind::Math { row, .. } => {
             let theme = &content.design.theme;
-            let (page, positions) = math::layout(row, content.outcome, width, theme)?;
+            let (page, positions) =
+                math::layout(row, content.outcome, content.number, width, theme)?;
             Ok((page, Positions::Math(positions)))
         }
         BlockKind::Heading { .. }

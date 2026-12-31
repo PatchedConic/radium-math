@@ -47,6 +47,9 @@ pub struct Problems {
     /// Math that has a mistake or is unfinished, and live values that do not exist.
     pub errors: usize,
     pub failed_checks: usize,
+    /// References to something that has no number. They are not outcomes, so `of` does not
+    /// count them.
+    pub broken_references: usize,
 }
 
 impl Problems {
@@ -133,6 +136,7 @@ mod tests {
         let expected = Problems {
             errors: 4,
             failed_checks: 1,
+            broken_references: 0,
         };
         assert_eq!(Problems::of(&outcomes), expected);
         assert_eq!(Problems::of(&outcomes[..1]), Problems::default());

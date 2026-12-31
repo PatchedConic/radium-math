@@ -201,7 +201,18 @@ impl State {
     }
 
     pub(super) fn set_inline(&mut self, inline: Inline) {
-        if let Some((block, range)) = self.inline_range() {
+        // A reference is not changed into math beside it, nor the other way around.
+        let is_reference = |inline: &Inline| matches!(inline, Inline::Reference(_));
+        let same_sort = |old: &Inline| is_reference(old) == is_reference(&inline);
+        let old = self
+            .inline_range()
+            .filter(|_| self.inline().is_some_and(same_sort));
+        if let Inline::Reference(id) = inline
+            && self.doc.index_of(id).is_none()
+        {
+            return;
+        }
+        if let Some((block, range)) = old {
             self.edit_text(block, |text| {
                 text.reformat(range, |format| format.inline = Some(inline.clone()))
             });

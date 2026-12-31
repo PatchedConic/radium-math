@@ -12,6 +12,7 @@ fn block_with(kind: &BlockKind, starts_page: bool, design: &Design) -> PageBlock
     let content = BlockContent {
         kind,
         number: None,
+        references: &[],
         outcome: &Outcome::Nothing,
         design,
     };

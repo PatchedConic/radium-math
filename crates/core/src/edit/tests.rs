@@ -1,5 +1,5 @@
 use super::*;
-use crate::design::{Margins, Paper, THEMES};
+use crate::design::{Margins, Numbering, Paper, THEMES};
 use crate::doc::{Format, Inline, OBJECT, Settings};
 use crate::image::{Align, tests::png};
 use crate::math::MathRow;
@@ -661,6 +661,17 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
             .prop_map(Action::InsertTemplate),
         1 => prop::sample::select(vec![UnitSystem::Si, UnitSystem::UsCustomary])
             .prop_map(Action::SetUnits),
+        1 => (1..5u64).prop_map(|id| Action::SetInline(Inline::Reference(BlockId(id)))),
+        // The second target does not exist.
+        1 => prop::sample::select(vec![1, 500]).prop_map(|id| {
+            let inline = Some(Inline::Reference(BlockId(id)));
+            let text = Text::with_format("\u{FFFC}", Format { inline, ..Format::default() });
+            Action::Paste(vec![BlockKind::Paragraph(text)])
+        }),
+        1 => any::<bool>().prop_map(Action::SetNumbered),
+        1 => any::<(bool, bool, Option<u8>)>().prop_map(|(equations, figures, sections)| {
+            Action::SetNumbering(Numbering { equations, figures, sections })
+        }),
         2 => Just(Action::TogglePageBreak),
         1 => prop::sample::select(THEMES.to_vec())
             .prop_map(|(_, theme)| Action::SetTheme(theme)),
@@ -888,6 +899,66 @@ proptest! {
         }
         prop_assert_eq!(&history.state().doc, &first.doc);
     }
+}
+
+#[test]
+fn sty_04_a_reference_stands_beside_math_and_is_changed_by_another() {
+    let start = at(&["ab", "$x", "$y"], t(0, 1));
+    let ids: Vec<_> = start.doc.blocks.iter().map(|block| block.id).collect();
+    let set = |state: &State, inline| apply(state, Action::SetInline(inline));
+    let math = set(&start, Inline::math("z").unwrap());
+    let both = set(&math, Inline::Reference(ids[1]));
+    assert_eq!(lines(&both)[0], format!("a{OBJECT}{OBJECT}b"));
+    assert_eq!(
+        both.doc.blocks[0].kind.references().collect::<Vec<_>>(),
+        [ids[1]]
+    );
+    // The caret is after the reference.
+    let changed = apply(
+        &both,
+        Action::Move {
+            forward: true,
+            word: false,
+            extend: false,
+        },
+    );
+    let changed = apply(&changed, LEFT);
+    let changed = set(&changed, Inline::Reference(ids[2]));
+    assert_eq!(lines(&changed)[0], lines(&both)[0]);
+    assert_eq!(
+        changed.doc.blocks[0].kind.references().collect::<Vec<_>>(),
+        [ids[2]]
+    );
+    // A block that is not there cannot be chosen.
+    assert_eq!(set(&start, Inline::Reference(BlockId(99))), start);
+}
+
+#[test]
+fn sty_04_a_copied_reference_never_leads_to_a_new_block() {
+    let start = at(&["a", "$x"], t(0, 1));
+    let format = Format {
+        inline: Some(Inline::Reference(BlockId(7))),
+        ..Format::default()
+    };
+    let text = Text::with_format("\u{FFFC}", format);
+    let mut state = apply(&start, Action::Paste(vec![BlockKind::Paragraph(text)]));
+    for _ in 0..8 {
+        state = apply(&state, Action::Enter);
+    }
+    assert!(state.doc.blocks.iter().all(|block| block.id != BlockId(7)));
+    assert_eq!(crate::numbering::broken_references(&state.doc), 1);
+}
+
+#[test]
+fn edt_04_a_copied_reference_is_words_elsewhere() {
+    let mut start = at(&["see ", "$x"], t(0, 4));
+    start.doc.design.numbering.equations = true;
+    let id = start.doc.blocks[1].id;
+    let state = apply(&start, Action::SetInline(Inline::Reference(id)));
+    let clip = apply(&state, Action::SelectBlock).copied().unwrap();
+    assert_eq!(clip.text, "see Equation (1)");
+    assert!(clip.has_references());
+    assert_eq!(clip.blocks, [state.doc.blocks[0].kind.clone()]);
 }
 
 #[test]
@@ -1182,6 +1253,7 @@ fn with_inline(state: &State) -> String {
     let run = |run: &crate::doc::Run| match &run.format.inline {
         Some(Inline::Math(row)) => format!("[{row}]").repeat(run.text.chars().count()),
         Some(Inline::Value(name)) => format!("<{name}>").repeat(run.text.chars().count()),
+        Some(Inline::Reference(id)) => format!("#{}", id.0),
         None => run.text.clone(),
     };
     text.runs().iter().map(run).collect()

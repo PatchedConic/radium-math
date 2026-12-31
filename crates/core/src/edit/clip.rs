@@ -6,6 +6,7 @@ use crate::doc::MAX_BLOCKS;
 use crate::image::{MAX_IMAGE_BYTES, MAX_IMAGES, add_distinct};
 use crate::markdown;
 use crate::math::MathRow;
+use crate::numbering;
 
 /// More text than this is not pasted: about 1,000 pages.
 pub const MAX_PASTE: usize = 4 * 1024 * 1024;
@@ -15,6 +16,15 @@ pub const MAX_PASTE: usize = 4 * 1024 * 1024;
 pub struct Clip {
     pub blocks: Vec<BlockKind>,
     pub text: String,
+}
+
+impl Clip {
+    /// True if it only means the same in the document it comes from.
+    pub fn has_references(&self) -> bool {
+        self.blocks
+            .iter()
+            .any(|kind| kind.references().next().is_some())
+    }
 }
 
 impl State {
@@ -69,8 +79,16 @@ impl State {
                 (Covered::Nothing | Covered::Math(..), _) => {}
             }
         }
+        let numbers = numbering::numbers(&self.doc);
+        let references: Vec<_> = numbers.into_iter().flat_map(|n| n.references).collect();
+        let mut words = blocks.clone();
+        for text in words.iter_mut().filter_map(BlockKind::text_mut) {
+            if text.references().next().is_some() {
+                *text = numbering::spelled_out(text, &references);
+            }
+        }
         // Within one block, other programs get exactly the selected characters.
-        let text = match blocks.as_slice() {
+        let text = match words.as_slice() {
             [] => return None,
             [BlockKind::Paragraph(text)] if text.is_plain() => text.to_string(),
             [BlockKind::Math { row, .. }] if first == last => row.to_string(),
@@ -128,6 +146,10 @@ impl State {
     pub(super) fn paste(&mut self, kinds: Vec<BlockKind>) {
         if kinds.is_empty() {
             return;
+        }
+        // An undone step can have taken a target away.
+        for kind in &kinds {
+            self.doc.reserve_targets(kind);
         }
         if !self.selection.is_empty() {
             self.delete_selection();

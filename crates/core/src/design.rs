@@ -1,6 +1,8 @@
 //! How the document looks: its paper (STY-01) and its theme (STY-02). Nothing here
 //! changes a result.
 
+use crate::doc::MAX_HEADING_LEVEL;
+
 /// Lengths of the page are in micrometers, in which hundredths of an inch and
 /// millimeters are both whole numbers.
 pub type Micrometers = u32;
@@ -20,6 +22,28 @@ fn points(length: Micrometers) -> f64 {
 pub struct Design {
     pub page: PageSetup,
     pub theme: Theme,
+    pub numbering: Numbering,
+}
+
+/// What is numbered (STY-04, IMG-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Numbering {
+    /// Except those that are switched off themselves.
+    pub equations: bool,
+    /// Images with a caption.
+    pub figures: bool,
+    /// The heading level that sections begin at. `None` if they have no numbers.
+    pub sections: Option<u8>,
+}
+
+impl Default for Numbering {
+    fn default() -> Numbering {
+        Numbering {
+            equations: false,
+            figures: true,
+            sections: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -198,6 +222,9 @@ impl Design {
         for margin in [left, right, top, bottom] {
             *margin = (*margin).clamp(MIN_MARGIN, MAX_MARGIN);
         }
+        if let Some(level) = &mut self.numbering.sections {
+            *level = (*level).clamp(1, MAX_HEADING_LEVEL);
+        }
         let theme = &mut self.theme;
         theme.text_size = theme.text_size.clamp(MIN_SIZE, MAX_TEXT_SIZE);
         theme.line_spacing = theme.line_spacing.clamp(100, MAX_LINE_SPACING);
@@ -242,8 +269,11 @@ mod tests {
                     is_landscape,
                     margins: huge,
                 };
-                let theme = Theme::default();
-                let page = Design { page, theme }.clamped().page;
+                let design = Design {
+                    page,
+                    ..Design::default()
+                };
+                let page = design.clamped().page;
                 assert!(page.text_width() > 170.0 && page.text_height() > 170.0);
             }
         }

@@ -29,6 +29,7 @@ fn lay_out(kind: &BlockKind) -> Result<BlockLayout, String> {
         BlockContent {
             kind,
             number: None,
+            references: &[],
             outcome,
             design: &Design::default(),
         },

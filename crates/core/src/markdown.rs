@@ -356,6 +356,8 @@ fn write_run(run: &Run, start: usize, out: &mut String) {
             Inline::Math(row) => format!("${row}$"),
             // Read back, this is only text: other programs use braces too.
             Inline::Value(name) => format!("{{{name}}}"),
+            // `numbering::spelled_out` replaces these before.
+            Inline::Reference(_) => "?".to_owned(),
         };
         out.push_str(&text.repeat(run.text.chars().count()));
     } else if *code {

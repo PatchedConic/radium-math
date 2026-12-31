@@ -35,6 +35,8 @@ pub enum Command {
     ImageStyle,
     /// Asks for math or a live value to stand in the text.
     EditInline,
+    /// Asks for the section, equation or figure that a reference leads to.
+    EditReference,
     /// Asks for the address of a link.
     EditLink,
     /// Opens the link at the caret in the browser.
@@ -42,6 +44,10 @@ pub enum Command {
     Units(UnitSystem),
     /// Asks for the number format of the document.
     Numbers,
+    /// Asks what is numbered.
+    Numbering,
+    /// Gives the selected math a number, or takes it away.
+    NumberEquation,
     /// Starts a new page at the caret, or takes the page break there away.
     PageBreak,
     /// Writes the pages to a PDF file.
@@ -162,6 +168,7 @@ pub const MENUS: [Menu; 5] = [
             &[
                 entry(C::InsertMath, "Math", CTRL, Key::M),
                 entry(C::EditInline, "Math in text…", CTRL_SHIFT, Key::M),
+                entry(C::EditReference, "Reference…", CTRL_SHIFT, Key::R),
                 entry(C::EditLink, "Link…", CTRL, Key::K),
                 entry(C::OpenLink, "Open link", CTRL_SHIFT, Key::O),
             ],
@@ -260,6 +267,7 @@ pub const MENUS: [Menu; 5] = [
                     CTRL_SHIFT,
                     Key::F,
                 ),
+                entry(C::NumberEquation, "Number this equation", CTRL_ALT, Key::E),
             ],
             &[entry(
                 C::ImageStyle,
@@ -276,6 +284,7 @@ pub const MENUS: [Menu; 5] = [
             &[
                 entry(C::PageSetup, "Page setup…", CTRL_SHIFT, Key::P),
                 entry(C::Theme, "Theme…", CTRL_SHIFT, Key::T),
+                entry(C::Numbering, "Numbering…", CTRL_SHIFT, Key::N),
                 entry(C::Info, "Title, header and footer…", CTRL_SHIFT, Key::H),
             ],
             &[entry(C::Numbers, "Number format…", CTRL_ALT, Key::F)],

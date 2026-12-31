@@ -116,6 +116,7 @@ mod tests {
         let content = BlockContent {
             kind: &kind,
             number: None,
+            references: &[],
             outcome: &Outcome::Nothing,
             design: &Design::default(),
         };
@@ -131,6 +132,7 @@ mod tests {
         let content = BlockContent {
             kind: &kind,
             number: None,
+            references: &[],
             outcome: &Outcome::Nothing,
             design: &Design::default(),
         };

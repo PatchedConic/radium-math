@@ -13,5 +13,6 @@ pub mod image;
 pub mod info;
 pub mod markdown;
 pub mod math;
+pub mod numbering;
 pub mod numfmt;
 pub mod units;

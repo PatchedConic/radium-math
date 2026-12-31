@@ -98,6 +98,7 @@ fn describe(problems: Problems) -> String {
     let Problems {
         errors,
         failed_checks,
+        broken_references,
     } = problems;
     let count = |count: usize, one: &str, many: &str| match count {
         0 => None,
@@ -111,9 +112,18 @@ fn describe(problems: Problems) -> String {
             "errors or unfinished calculations",
         ),
         count(failed_checks, "failed check", "failed checks"),
+        count(
+            broken_references,
+            "reference that leads nowhere",
+            "references that lead nowhere",
+        ),
     ];
     let found: Vec<String> = found.into_iter().flatten().collect();
-    format!("The document has {}.", found.join(" and "))
+    let list = match found.as_slice() {
+        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        _ => found.concat(),
+    };
+    format!("The document has {list}.")
 }
 
 #[cfg(test)]
@@ -122,18 +132,26 @@ mod tests {
 
     #[test]
     fn exp_01_problems_are_counted_in_words() {
-        for (errors, failed_checks, expected) in [
-            (1, 0, "1 error or unfinished calculation"),
+        for (errors, failed_checks, broken_references, expected) in [
+            (1, 0, 0, "1 error or unfinished calculation"),
             (
                 2,
                 1,
+                0,
                 "2 errors or unfinished calculations and 1 failed check",
             ),
-            (0, 3, "3 failed checks"),
+            (0, 3, 0, "3 failed checks"),
+            (
+                1,
+                1,
+                2,
+                "1 error or unfinished calculation, 1 failed check and 2 references that lead nowhere",
+            ),
         ] {
             let problems = Problems {
                 errors,
                 failed_checks,
+                broken_references,
             };
             let text = format!("The document has {expected}.");
             assert_eq!(describe(problems), text);

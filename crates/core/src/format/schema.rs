@@ -31,6 +31,9 @@ pub struct Document {
     /// Left out for the standard theme. Since version 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     theme: Option<Theme>,
+    /// Left out for the usual numbering. Since version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    numbering: Option<Numbering>,
     /// Left out if there is nothing in it. Since version 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     info: Option<Info>,
@@ -91,6 +94,16 @@ struct HeadingStyle {
     size: u8,
     bold: bool,
     italic: bool,
+}
+
+/// `sections` is the heading level that the numbers begin at.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Numbering {
+    equations: bool,
+    figures: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sections: Option<u8>,
 }
 
 /// Empty texts are left out. `header` and `footer` have a left, middle and right part.
@@ -189,6 +202,9 @@ enum Block {
         /// Since version 2.
         #[serde(default, skip_serializing_if = "is_off")]
         show_work: bool,
+        /// Since version 3.
+        #[serde(default, skip_serializing_if = "is_off")]
+        no_number: bool,
     },
     /// Since version 3.
     Image {
@@ -235,6 +251,9 @@ struct Run {
     /// The name of a live value, in the same way. Since version 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     value: Option<String>,
+    /// The ID of a block that is referred to, in the same way. Since version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reference: Option<u64>,
 }
 
 #[derive(PartialEq, Serialize, Deserialize)]
@@ -251,7 +270,11 @@ fn is_off(mark: &bool) -> bool {
 impl From<&doc::Document> for Document {
     fn from(doc: &doc::Document) -> Document {
         let doc::Settings { units, numbers } = doc.settings;
-        let Design { page, theme } = doc.design;
+        let Design {
+            page,
+            theme,
+            numbering,
+        } = doc.design;
         let Numbers { digits, notation } = write_numbers(numbers);
         let settings = Settings {
             units: match units {
@@ -265,6 +288,11 @@ impl From<&doc::Document> for Document {
             settings,
             page: (page != PageSetup::default()).then(|| write_page(page)),
             theme: (theme != design::Theme::default()).then(|| write_theme(theme)),
+            numbering: (numbering != design::Numbering::default()).then_some(Numbering {
+                equations: numbering.equations,
+                figures: numbering.figures,
+                sections: numbering.sections,
+            }),
             info: (*doc.info != info::Info::default()).then(|| write_info(&doc.info)),
             next_id: doc.next_id(),
             blocks: {
@@ -309,6 +337,14 @@ fn read_page(page: Page) -> PageSetup {
             top: page.top,
             bottom: page.bottom,
         },
+    }
+}
+
+fn read_numbering(numbering: Numbering) -> design::Numbering {
+    design::Numbering {
+        equations: numbering.equations,
+        figures: numbering.figures,
+        sections: numbering.sections,
     }
 }
 
@@ -479,6 +515,7 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
             math: row.to_string(),
             numbers: style.numbers.map(write_numbers),
             show_work: style.show_work,
+            no_number: style.is_unnumbered,
         },
         BlockKind::Image {
             image,
@@ -516,11 +553,15 @@ fn write_text(text: &doc::Text) -> Vec<Run> {
         link: format.link.clone(),
         math: match &format.inline {
             Some(Inline::Math(row)) => Some(row.to_string()),
-            Some(Inline::Value(_)) | None => None,
+            Some(Inline::Value(_) | Inline::Reference(_)) | None => None,
         },
         value: match &format.inline {
             Some(Inline::Value(name)) => Some(name.to_string()),
-            Some(Inline::Math(_)) | None => None,
+            Some(Inline::Math(_) | Inline::Reference(_)) | None => None,
+        },
+        reference: match &format.inline {
+            Some(Inline::Reference(id)) => Some(id.0),
+            Some(Inline::Math(_) | Inline::Value(_)) | None => None,
         },
     };
     text.runs().iter().map(run).collect()
@@ -588,9 +629,10 @@ impl Document {
         let design = Design {
             page: file.page.map(read_page).unwrap_or_default(),
             theme: file.theme.map(read_theme).transpose()?.unwrap_or_default(),
+            numbering: file.numbering.map(read_numbering).unwrap_or_default(),
         };
         if design.clamped() != design {
-            return damaged("a size of its page or theme is not valid");
+            return damaged("a number of its page, theme or numbering is not valid");
         }
         let info = file.info.map(read_info).unwrap_or_default();
         if info.clone().cleaned() != info {
@@ -607,7 +649,11 @@ impl Document {
         } else {
             None
         };
-        doc.ok_or_else(|| FileError::Damaged("it has no blocks, or their IDs are not valid".into()))
+        doc.ok_or_else(|| {
+            FileError::Damaged(
+                "it has no blocks, or the ID of a block or reference is not valid".into(),
+            )
+        })
     }
 }
 
@@ -654,12 +700,17 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
             math,
             numbers,
             show_work,
+            no_number,
         } => {
             let row: MathRow = math.parse().map_err(|error| {
                 FileError::Damaged(format!("the math in block {id} is not valid ({error})"))
             })?;
             let numbers = numbers.map(read_numbers).transpose()?;
-            let style = MathStyle { numbers, show_work };
+            let style = MathStyle {
+                numbers,
+                show_work,
+                is_unnumbered: no_number,
+            };
             (id, page_break, BlockKind::Math { row, style })
         }
         Block::Image {
@@ -701,6 +752,7 @@ fn read_inline(
     id: u64,
     math: Option<String>,
     value: Option<String>,
+    reference: Option<u64>,
 ) -> Result<Option<Inline>, FileError> {
     let read = |text: &str| {
         text.parse::<MathRow>().map_err(|error| {
@@ -708,18 +760,21 @@ fn read_inline(
             FileError::Damaged(problem)
         })
     };
-    Ok(match (math, value) {
-        (None, None) => None,
-        (Some(math), None) => Some(Inline::Math(read(&math)?)),
-        (None, Some(name)) => {
+    Ok(match (math, value, reference) {
+        (None, None, None) => None,
+        (None, None, Some(id)) => Some(Inline::Reference(BlockId(id))),
+        (Some(math), None, None) => Some(Inline::Math(read(&math)?)),
+        (None, Some(name), None) => {
             let row = read(&name)?;
             if plain_name(&row).is_none() {
                 return damaged(format!("a live value in block {id} has no valid name"));
             }
             Some(Inline::Value(row))
         }
-        (Some(_), Some(_)) => {
-            return damaged(format!("the text of block {id} is both math and a value"));
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) | (_, Some(_), Some(_)) => {
+            return damaged(format!(
+                "the text of block {id} has two meanings in one place"
+            ));
         }
     })
 }
@@ -744,7 +799,7 @@ fn read_text(id: u64, runs: Vec<Run>) -> Result<doc::Text, FileError> {
                 Script::Super => doc::TextScript::Super,
             }),
             link: run.link,
-            inline: read_inline(id, run.math, run.value)?,
+            inline: read_inline(id, run.math, run.value, run.reference)?,
         };
         let text = run.text;
         read.push(doc::Run { text, format });

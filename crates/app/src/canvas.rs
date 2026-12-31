@@ -24,6 +24,7 @@ use radium_core::edit::{
 };
 use radium_core::image::{Align, ImageStyle};
 use radium_core::math::MathRow;
+use radium_core::numbering::{Numbers, numbers};
 use radium_layout::{
     BlockContent, BlockLayout, Direction, MARGIN, Point, Positions, block_width, image_from_pixels,
     layout_block,
@@ -93,7 +94,7 @@ struct Preedit {
 #[derive(PartialEq)]
 struct Source {
     block: Arc<Block>,
-    number: Option<u32>,
+    numbers: Numbers,
     outcome: Outcome,
     design: Design,
     pixels_per_point: f32,
@@ -110,7 +111,8 @@ impl Cached {
     fn new(source: Source) -> Cached {
         let content = BlockContent {
             kind: &source.block.kind,
-            number: source.number,
+            number: source.numbers.own.as_deref(),
+            references: &source.numbers.references,
             outcome: &source.outcome,
             design: &source.design,
         };
@@ -137,7 +139,7 @@ impl Cached {
 /// What is to be drawn.
 struct View<'a> {
     state: &'a State,
-    numbers: Vec<Option<u32>>,
+    numbers: Vec<Numbers>,
     outcomes: &'a Outcomes,
     pixels_per_point: f32,
 }
@@ -148,7 +150,7 @@ impl View<'_> {
         let outcome = self.outcomes.get(&block_ref.id).cloned();
         Source {
             block: Arc::clone(block_ref),
-            number: self.numbers[block],
+            numbers: self.numbers[block].clone(),
             outcome: outcome.unwrap_or(Outcome::Nothing),
             design: self.state.doc.design,
             pixels_per_point: self.pixels_per_point,
@@ -223,7 +225,8 @@ impl Canvas {
 
     /// Forgets everything about the document, to show another one.
     pub fn reset(&mut self) {
-        let clip = self.clip.take();
+        // A reference would lead to some other block there.
+        let clip = self.clip.take().filter(|clip| !clip.has_references());
         *self = Canvas {
             clip,
             scroll_to: Some(0.0),
@@ -368,6 +371,8 @@ impl Canvas {
             Command::Paste
             | Command::EditLink
             | Command::EditInline
+            | Command::EditReference
+            | Command::Numbering
             | Command::OpenLink
             | Command::InsertImage
             | Command::ImageStyle
@@ -395,6 +400,10 @@ impl Canvas {
             Command::ShowWork => {
                 let style = history.state().math_style();
                 Action::SetShowWork(!style.is_some_and(|style| style.show_work))
+            }
+            Command::NumberEquation => {
+                let style = history.state().math_style();
+                Action::SetNumbered(style.is_some_and(|style| style.is_unnumbered))
             }
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
             Command::PageBreak => Action::TogglePageBreak,
@@ -500,9 +509,9 @@ impl Canvas {
             // A quick click on a button can begin and end in one frame. egui then
             // takes the focus away again, because the click was not on the canvas.
             self.wants_focus = ui.input(|input| input.pointer.any_pressed());
-            if self.wants_focus {
-                ui.ctx().request_repaint();
-            }
+            // egui accepts the filter below only one frame later. Until then, an arrow
+            // key would move the focus to a button.
+            ui.ctx().request_repaint();
         }
         if !ui.memory(|memory| memory.has_focus(Self::id())) {
             self.preedit = None;
@@ -641,7 +650,7 @@ impl Canvas {
             Key::Home | Key::End | Key::ArrowUp | Key::ArrowDown | Key::PageUp | Key::PageDown => {
                 let state = history.state().clone();
                 let view = View {
-                    numbers: state.doc.list_numbers(),
+                    numbers: numbers(&state.doc),
                     state: &state,
                     outcomes,
                     pixels_per_point,
@@ -761,7 +770,7 @@ impl Canvas {
         let (shown, preedit, caret) = self.displayed(history.state());
         let view = View {
             state: &shown,
-            numbers: shown.doc.list_numbers(),
+            numbers: numbers(&shown.doc),
             outcomes,
             pixels_per_point: ui.ctx().pixels_per_point(),
         };

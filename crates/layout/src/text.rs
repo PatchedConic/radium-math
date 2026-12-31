@@ -9,7 +9,7 @@ use radium_core::design::Theme;
 use radium_core::doc::{BlockKind, Format, Inline, OBJECT, Text, TextScript};
 use radium_core::math::MathRow;
 use typst::foundations::{Content, NativeElement, Smart};
-use typst::layout::{Abs, BoxElem, HAlignment, HElem, PadElem, Sizing};
+use typst::layout::{Abs, BoxElem, Em, HAlignment, HElem, PadElem, Sizing};
 use typst::model::{Destination, LinkElem, ParElem, Url};
 use typst::syntax::Span;
 use typst::text::{FontFamily, FontList, SubElem, SuperElem, TextElem, UnderlineElem};
@@ -37,6 +37,11 @@ const LIST_INDENT: f64 = 20.0 / 11.0;
 
 /// The space between a list marker and the text, as such a share too.
 const MARKER_GAP: f64 = 6.0 / 11.0;
+
+/// The space after the number of a heading and of a caption, as shares of their own font
+/// size.
+const HEADING_GAP: f64 = 0.75;
+const CAPTION_GAP: f64 = 0.33;
 
 /// The start of each piece of text, as a byte offset into the whole block. Piece
 /// `i` has the span `span(i)`.
@@ -78,7 +83,8 @@ impl Pieces {
 }
 
 /// Builds the runs of a text. `is_blank` is true if nothing in it is drawn.
-fn runs(text: &Text, outcome: &Outcome, theme: &Theme, is_blank: bool) -> (Content, Pieces) {
+fn runs(block: BlockContent, text: &Text, is_blank: bool) -> (Content, Pieces) {
+    let theme = &block.design.theme;
     let tab_width = LIST_INDENT * points(theme.text_size);
     let mut starts = Vec::new();
     let mut objects = Vec::new();
@@ -88,7 +94,7 @@ fn runs(text: &Text, outcome: &Outcome, theme: &Theme, is_blank: bool) -> (Conte
     for run in text.runs() {
         if let Some(inline) = &run.format.inline {
             for _ in run.text.chars() {
-                let content = object(inline, outcome, starts.len());
+                let content = object(inline, block, starts.len());
                 parts.push(formatted(content, &run.format, theme));
                 objects.push(starts.len());
                 starts.push(byte);
@@ -136,17 +142,29 @@ fn runs(text: &Text, outcome: &Outcome, theme: &Theme, is_blank: bool) -> (Conte
     (Content::sequence(parts), pieces)
 }
 
-/// Math or a live value in the text. A value that does not exist shows its name in
-/// red, and never an older value (MTH-12).
-fn object(inline: &Inline, outcome: &Outcome, piece: usize) -> Content {
+/// Math, a live value or a reference in the text. A value that does not exist shows its
+/// name in red, and never an older value (MTH-12). A reference that leads nowhere is a
+/// red question mark.
+fn object(inline: &Inline, block: BlockContent, piece: usize) -> Content {
     let after = |name: &MathRow, sign: &str, color| {
         let sign = TextElem::packed(sign).spanned(span(piece));
         colored(Content::sequence([math::inline(name, piece), sign]), color)
     };
     match inline {
         Inline::Math(row) => math::inline(row, piece),
+        Inline::Reference(id) => {
+            let found = block.references.iter().find(|(other, _)| other == id);
+            let name = found.and_then(|(_, name)| name.as_deref());
+            let text = TextElem::packed(name.unwrap_or("?")).spanned(span(piece));
+            // In a box it never breaks, like a letter.
+            let text = BoxElem::new().with_body(Some(text)).pack();
+            match name {
+                Some(_) => text,
+                None => colored(text, ERROR_COLOR),
+            }
+        }
         Inline::Value(name) => {
-            let values = match outcome {
+            let values = match block.outcome {
                 Outcome::Live(values) => values.as_slice(),
                 Outcome::Nothing
                 | Outcome::Value(_)
@@ -220,20 +238,32 @@ fn list_item(content: Content, marker: &str, depth: u8, theme: &Theme) -> Conten
     PadElem::new(line.pack()).with_left(left.into()).pack()
 }
 
+/// Text with a number in front. The number is in a box of its own, so that it is not
+/// taken for a part of the text. `gap` is a share of the font size.
+fn numbered(number: Option<&str>, gap: f64, content: Content) -> Content {
+    let Some(number) = number else {
+        return content;
+    };
+    let number = BoxElem::new().with_body(Some(TextElem::packed(number)));
+    let gap = HElem::new(Em::new(gap).into()).pack();
+    Content::sequence([number.pack(), gap, content])
+}
+
 fn content(block: BlockContent, is_blank: bool) -> Result<(Content, Pieces), String> {
     let BlockContent {
         kind,
         number,
-        outcome,
         design,
+        ..
     } = block;
     let theme = &design.theme;
     let empty = Text::default();
-    let (content, pieces) = runs(kind.text().unwrap_or(&empty), outcome, theme, is_blank);
+    let (content, pieces) = runs(block, kind.text().unwrap_or(&empty), is_blank);
     let content = match kind {
         BlockKind::Heading { level, .. } => {
             let index = usize::from(*level).saturating_sub(1);
             let style = theme.headings[index.min(theme.headings.len() - 1)];
+            let content = numbered(number, HEADING_GAP, content);
             let mut heading = colored(content, theme.heading_color);
             if style.bold {
                 heading = heading.strong();
@@ -249,13 +279,14 @@ fn content(block: BlockContent, is_blank: bool) -> Result<(Content, Pieces), Str
         }
         BlockKind::ListItem { depth, .. } => {
             let marker = match number {
-                Some(number) => format!("{number}."),
+                Some(number) => number.to_owned(),
                 None if depth.is_multiple_of(2) => "•".to_owned(),
                 None => "–".to_owned(),
             };
             list_item(content, &marker, *depth, theme)
         }
         BlockKind::Image { image, style, .. } => {
+            let content = numbered(number, CAPTION_GAP, content);
             image::with_caption(image, *style, content, &design.page)?
         }
         BlockKind::Paragraph(_) | BlockKind::Math { .. } => ParElem::new(content).pack(),
@@ -287,16 +318,17 @@ fn lay_out(
 pub(crate) mod tests {
     use super::*;
     use crate::world::{SANS_FONT, SERIF_FONT};
-    use radium_core::design::{Design, PageSetup, THEMES};
-    use radium_core::doc::Run;
+    use radium_core::design::{Design, THEMES};
+    use radium_core::doc::{BlockId, Run};
     use radium_core::edit::Mark;
     use typst::layout::{Frame, FrameItem};
 
     /// A block without live values.
-    pub(crate) fn plain(kind: &BlockKind, number: Option<u32>) -> BlockContent<'_> {
+    pub(crate) fn plain<'a>(kind: &'a BlockKind, number: Option<&'a str>) -> BlockContent<'a> {
         BlockContent {
             kind,
             number,
+            references: &[],
             outcome: &Outcome::Nothing,
             design: &STANDARD,
         }
@@ -345,7 +377,7 @@ pub(crate) mod tests {
 
     fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
         let text = kind.text().unwrap().to_string();
-        let (body, pieces) = content(plain(kind, Some(12)), false).unwrap();
+        let (body, pieces) = content(plain(kind, Some("12.")), false).unwrap();
         let page = typeset(body, Some(width), &STANDARD.theme).unwrap();
         let mut covered = vec![false; text.len()];
         check(&page.frame, &pieces, &text, &mut covered);
@@ -454,6 +486,67 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn sty_04_the_caret_stands_after_the_number() {
+        let text = Text::plain("Loads and their directions in the office");
+        let heading = |number| {
+            let level = 2;
+            let text = text.clone();
+            let kind = BlockKind::Heading { level, text };
+            for width in [100.0, 400.0] {
+                let (body, pieces) = content(plain(&kind, number), false).unwrap();
+                let page = typeset(body, Some(width), &STANDARD.theme).unwrap();
+                let mut covered = vec![false; kind.text().unwrap().len()];
+                let text = kind.text().unwrap().to_string();
+                check(&page.frame, &pieces, &text, &mut covered);
+                assert!(covered.iter().all(|c| *c));
+            }
+            let (_, positions) = layout(plain(&kind, number), 400.0).unwrap();
+            let place = |byte| {
+                let caret = radium_core::edit::TextCaret::at(byte);
+                positions.caret_rect(caret).unwrap().x
+            };
+            (place(0), place(5) - place(0))
+        };
+        let (plain_start, plain_width) = heading(None);
+        let (start, width) = heading(Some("1.2"));
+        assert!(start - plain_start > 20.0, "{start}");
+        assert!((width - plain_width).abs() < 0.01);
+    }
+
+    #[test]
+    fn sty_04_a_reference_is_drawn_as_its_name() {
+        let id = BlockId(7);
+        let format = Format {
+            inline: Some(Inline::Reference(id)),
+            ..Format::default()
+        };
+        let kind = BlockKind::Paragraph(Text::with_format("\u{FFFC}", format));
+        let draw = |references: &[(BlockId, Option<String>)]| {
+            let block = BlockContent {
+                references,
+                ..plain(&kind, None)
+            };
+            let (page, positions) = layout(block, 400.0).unwrap();
+            let mut drawn = String::new();
+            crate::paged::visit(&page.frame, &mut |_, item| {
+                if let FrameItem::Text(item) = item {
+                    drawn.push_str(&item.text);
+                }
+            });
+            let place = |byte| {
+                let caret = radium_core::edit::TextCaret::at(byte);
+                positions.caret_rect(caret).unwrap().x
+            };
+            (drawn, place(OBJECT.len_utf8()) - place(0))
+        };
+        let (drawn, long) = draw(&[(id, Some("Equation (12)".into()))]);
+        assert_eq!(drawn, "Equation (12)");
+        let (drawn, short) = draw(&[(id, None)]);
+        assert_eq!(drawn, "?");
+        assert!(long > 8.0 * short);
+    }
+
+    #[test]
     fn sty_02_a_theme_restyles_every_kind_of_text() {
         /// The font and size of the first letter.
         fn first(frame: &Frame) -> Option<(String, f64)> {
@@ -471,8 +564,8 @@ pub(crate) mod tests {
         theme.text_size = 32;
         theme.headings[1].size = 50;
         let design = Design {
-            page: PageSetup::default(),
             theme,
+            ..Design::default()
         };
         let look = |kind: &BlockKind| {
             let block = BlockContent {

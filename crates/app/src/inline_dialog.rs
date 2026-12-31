@@ -16,12 +16,13 @@ impl InlineDialog {
         let (written, is_value) = match inline {
             Some(Inline::Math(row)) => (row.to_string(), false),
             Some(Inline::Value(name)) => (name.to_string(), true),
-            None => (String::new(), false),
+            // A reference has a dialog of its own, and stays as it is.
+            Some(Inline::Reference(_)) | None => (String::new(), false),
         };
         InlineDialog {
             written,
             is_value,
-            is_change: inline.is_some(),
+            is_change: matches!(inline, Some(Inline::Math(_) | Inline::Value(_))),
         }
     }
 
@@ -53,8 +54,10 @@ impl InlineDialog {
             ui.add_space(4.0);
             ui.label(match (&inline, self.is_value) {
                 (Some(Inline::Math(row) | Inline::Value(row)), _) => row.to_string(),
-                (None, true) => "This must be one name that is defined above.".to_owned(),
-                (None, false) => {
+                (Some(Inline::Reference(_)) | None, true) => {
+                    "This must be one name that is defined above.".to_owned()
+                }
+                (Some(Inline::Reference(_)) | None, false) => {
                     "Units stand in braces, as in 5{kN}, and long parts of a fraction in \
                      parentheses, as in (a+b)/(2*c)."
                         .to_owned()

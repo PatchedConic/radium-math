@@ -39,7 +39,7 @@ fn row(text: &str) -> MathRow {
 }
 
 fn lay_out(row: &MathRow, outcome: &Outcome, width: f64) -> Result<(Page, MathPositions), String> {
-    layout(row, outcome, width, &Theme::default())
+    layout(row, outcome, None, width, &Theme::default())
 }
 
 fn positions(text: &str, width: f64) -> (MathRow, MathPositions) {
@@ -405,6 +405,40 @@ fn mth_10_wide_work_breaks_at_operators() {
                 let y = (rect.top + rect.bottom) / 2.0;
                 assert_eq!(positions.hit(Point { x: rect.x, y }), *caret, "{width}");
             }
+        }
+    }
+}
+
+#[test]
+fn sty_04_the_number_is_at_the_right_edge_and_never_on_the_equation() {
+    let width = 400.0;
+    let theme = Theme::default();
+    let long = "x:=".to_owned() + &"a_1*b_2+".repeat(12) + "c";
+    for text in ["", "a:=1", "a:=((x/y)/z)/(w^2)", "√(x/y)≥2", &long] {
+        let row = row(text);
+        let numbered = |number| layout(&row, &Outcome::Nothing, number, width, &theme).unwrap();
+        let (page, positions) = numbered(Some("(12)"));
+        assert!((page.frame.width().to_pt() - width).abs() < 0.01);
+        // The number is drawn last.
+        let mut texts = Vec::new();
+        visit(&page.frame, &mut |at, item| {
+            if let FrameItem::Text(item) = item {
+                let left = at.x.to_pt();
+                texts.push((left, left + item.width().to_pt(), at.y.to_pt()));
+            }
+        });
+        let (left, right, baseline) = texts.pop().unwrap();
+        assert!((right - (width - MARGIN)).abs() < 0.01, "{text}: {right}");
+        assert!(
+            texts.iter().all(|(_, right, _)| *right <= left - 8.0),
+            "{text}"
+        );
+        let caret = positions.stops[0].rect;
+        assert!(caret.top < baseline && baseline < caret.bottom, "{text}");
+        if text != long {
+            // It moves nothing.
+            let (_, plain) = numbered(None);
+            assert_eq!(plain.stops[0].rect, caret);
         }
     }
 }
