@@ -17,6 +17,7 @@ mod dialogs;
 mod export;
 mod files;
 mod image_dialog;
+mod info_dialog;
 mod inline_dialog;
 mod links;
 mod number_dialog;

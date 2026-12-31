@@ -822,6 +822,12 @@ fn prf_03_a_keystroke_takes_less_than_50_ms_in_50_pages() {
     // The first block, on which all results depend, and text in the middle.
     for (name, block) in [("definition", 0), ("text", blocks.len() / 2 + 1)] {
         let mut window = Window::new(&blocks);
+        // A footer that is different on every page.
+        let info = radium_core::info::Info {
+            footer: ["{page}".into(), "a".into(), "Page {page} of {pages}".into()],
+            ..Default::default()
+        };
+        window.app.history.act(Action::SetInfo(Box::new(info)));
         let end = window.app.history.state().end_of(block);
         let action = Action::Select(Selection::caret(end));
         window.app.canvas.act(&mut window.app.history, action);
@@ -1201,6 +1207,51 @@ fn sty_01_margins_are_set_in_a_dialog() {
         ..PageSetup::default()
     };
     assert_eq!(page, expected);
+}
+
+#[test]
+fn sty_06_title_and_headers_are_set_in_a_dialog() {
+    let mut window = Window::new(&["one"]);
+    window.key(CTRL_SHIFT, Key::H);
+    window.frame(vec![]);
+    // The caret starts in the title.
+    window.text("Bracket");
+    window.key(Modifiers::NONE, Key::Tab);
+    window.text("C-12");
+    let output = window.frame(vec![]);
+    window.click(
+        find_text(&output, "Usual header and footer")
+            .unwrap()
+            .center(),
+    );
+    let output = window.frame(vec![]);
+    window.click(
+        find_text(&output, "Title block on the first page")
+            .unwrap()
+            .center(),
+    );
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "Set").unwrap().center());
+    assert!(!window.app.is_asking());
+    let info = &window.app.history.state().doc.info;
+    assert_eq!((&*info.title, &*info.number), ("Bracket", "C-12"));
+    assert_eq!(info.footer[2], "Page {page} of {pages}");
+    assert!(info.has_title_block);
+    assert!(window.is_modified());
+    assert_eq!(window.lines(), ["one"]);
+    window.turn_pages();
+    window.key(CTRL, Key::Z);
+    assert!(window.app.history.state().doc.info.title.is_empty());
+    // Enter in a field sets it too, and Escape changes nothing.
+    for (key, expected) in [(Key::Escape, ""), (Key::Enter, "New")] {
+        window.key(CTRL_SHIFT, Key::H);
+        window.frame(vec![]);
+        window.text("New");
+        window.key(Modifiers::NONE, key);
+        window.frame(vec![]);
+        assert!(!window.app.is_asking());
+        assert_eq!(window.app.history.state().doc.info.title, expected);
+    }
 }
 
 impl Window {

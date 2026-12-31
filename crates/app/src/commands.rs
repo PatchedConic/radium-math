@@ -50,6 +50,8 @@ pub enum Command {
     Preview,
     /// Asks for the paper and the margins.
     PageSetup,
+    /// The title block, headers and footers.
+    Info,
     /// Asks for the look of the whole document.
     Theme,
     /// Shows or hides the list of checks.
@@ -274,6 +276,7 @@ pub const MENUS: [Menu; 5] = [
             &[
                 entry(C::PageSetup, "Page setup…", CTRL_SHIFT, Key::P),
                 entry(C::Theme, "Theme…", CTRL_SHIFT, Key::T),
+                entry(C::Info, "Title, header and footer…", CTRL_SHIFT, Key::H),
             ],
             &[entry(C::Numbers, "Number format…", CTRL_ALT, Key::F)],
             &[

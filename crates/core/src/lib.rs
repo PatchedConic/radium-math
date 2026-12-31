@@ -10,6 +10,7 @@ pub mod edit;
 pub mod error;
 pub mod format;
 pub mod image;
+pub mod info;
 pub mod markdown;
 pub mod math;
 pub mod numfmt;

@@ -880,7 +880,7 @@ proptest! {
             }
             let blocks = state.doc.blocks.iter().map(|block| (**block).clone()).collect();
             let saved = Document::from_saved(
-                state.doc.settings, state.doc.design, blocks, state.doc.next_id());
+                state.doc.settings, state.doc.design, state.doc.info.clone(), blocks, state.doc.next_id());
             prop_assert_eq!(saved.as_ref(), Some(&state.doc));
         }
         while history.can_undo() {

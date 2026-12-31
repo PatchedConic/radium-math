@@ -56,6 +56,7 @@ impl Input {
         let same = |(a, b): (&Arc<Block>, &Arc<Block>)| Arc::ptr_eq(a, b) || a == b;
         Arc::ptr_eq(&self.outcomes, outcomes)
             && self.doc.design == doc.design
+            && self.doc.info == doc.info
             && self.doc.blocks.len() == doc.blocks.len()
             && self.doc.blocks.iter().zip(&doc.blocks).all(same)
     }
@@ -248,7 +249,8 @@ impl Typeset {
         }
         let blocks: Vec<BlockId> = doc.blocks.iter().map(|block| block.id).collect();
         let typeset = blocks.iter().filter_map(|id| self.0.get(id));
-        let pages = Pages::new(typeset.map(|(_, block)| block), &doc.design.page);
+        let pages = Pages::new(typeset.map(|(_, block)| block), &doc.design, &doc.info)
+            .unwrap_or_else(|error| panic!("no pages could be made: {error}"));
         if self.0.len() > blocks.len() {
             let kept: std::collections::HashSet<_> = blocks.iter().collect();
             self.0.retain(|id, _| kept.contains(id));

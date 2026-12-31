@@ -9,6 +9,7 @@ mod page;
 mod paged;
 mod picture;
 mod positions;
+mod surround;
 mod text;
 mod world;
 

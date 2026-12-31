@@ -373,6 +373,7 @@ impl Canvas {
             | Command::ImageStyle
             | Command::Numbers
             | Command::PageSetup
+            | Command::Info
             | Command::Preview
             | Command::Export
             | Command::Theme

@@ -373,6 +373,36 @@ fn sty_07_page_breaks_are_saved() {
 }
 
 #[test]
+fn sty_06_title_headers_and_footers_are_saved() {
+    use crate::info::Info;
+    let document = |doc: &Document| {
+        let bytes = write(doc).unwrap();
+        let content = archive::read(&bytes, 2).unwrap()[1].content.to_vec();
+        String::from_utf8(content).unwrap()
+    };
+    let mut doc = sample();
+    assert!(!document(&doc).contains("titleBlock"));
+    let info = Info {
+        title: "Bracket".into(),
+        number: "C-12".into(),
+        revision: "B".into(),
+        author: "A".into(),
+        checker: "C".into(),
+        date: "30 Dec".into(),
+        header: ["{title}".into(), "".into(), "x".into()],
+        footer: ["".into(), "{page}".into(), "".into()],
+        has_title_block: true,
+    };
+    doc.info = Arc::new(info);
+    let json = document(&doc);
+    assert_eq!(read(&with_document(&json)), Ok(doc));
+    for bad in ["Brac\\nket".into(), "a".repeat(201), " a".into()] {
+        let result = read(&with_document(&json.replacen("Bracket", &bad, 1)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{bad}");
+    }
+}
+
+#[test]
 fn sty_02_page_and_theme_are_saved() {
     use crate::design::{Design, MILLIMETER, Paper, THEMES};
     let document = |doc: &Document| {

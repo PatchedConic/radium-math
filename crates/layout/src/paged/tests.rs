@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use radium_core::calc::Outcome;
-use radium_core::design::{Design, Paper};
+use radium_core::design::{MIN_MARGIN, Paper};
 use radium_core::image::{Align, ImageStyle};
 use radium_core::math::MathRow;
 
@@ -37,8 +37,12 @@ fn math(text: &str) -> BlockKind {
     BlockKind::from(text.parse::<MathRow>().unwrap())
 }
 
+fn pages_with(blocks: &[PageBlock], design: &Design, info: &Info) -> Pages {
+    Pages::new(blocks, design, info).unwrap()
+}
+
 fn pages(blocks: &[PageBlock]) -> Pages {
-    Pages::new(blocks, &PageSetup::default())
+    pages_with(blocks, &Design::default(), &Info::default())
 }
 
 /// The lines of text in a frame, each with its baseline.
@@ -89,7 +93,7 @@ fn exp_02_pages_hold_the_same_lines_as_the_canvas() {
                 .iter()
                 .map(|kind| block_with(kind, false, &design))
                 .collect();
-            let pages = Pages::new(&blocks, &design.page);
+            let pages = pages_with(&blocks, &design, &Info::default());
             assert!(pages.len() > 10);
             assert_eq!(pages.len(), pages.starts().len());
             let on_canvas = only_text(blocks.iter().map(|block| block.page.frame.clone()));
@@ -172,7 +176,7 @@ fn sty_07_a_page_break_starts_a_page() {
     // The first line is at the top margin on every page.
     let tops: Vec<_> = pages.pages.iter().map(|p| lines(&p.frame)[0].0).collect();
     assert!((tops[1] - tops[2]).abs() < 6.0, "{tops:?}");
-    assert_eq!(super::Pages::new([], &design.page).len(), 0);
+    assert_eq!(pages_with(&[], &design, &Info::default()).len(), 0);
 }
 
 #[test]
@@ -249,7 +253,7 @@ fn sty_07_an_image_too_tall_for_its_caption_shrinks() {
         block_with(&kind, false, &design),
         block_with(&paragraph("b"), false, &design),
     ];
-    let pages = Pages::new(&blocks, &design.page);
+    let pages = pages_with(&blocks, &design, &Info::default());
     let starts: Vec<_> = pages.starts().iter().map(|start| start.block).collect();
     assert_eq!(lines(&blocks[1].page.frame).len(), 3);
     assert_eq!(starts, [0, 1, 2]);
@@ -317,4 +321,150 @@ fn exp_01_the_same_document_gives_the_same_pdf() {
     };
     assert_eq!(make(false), make(false));
     assert_ne!(make(false), make(true));
+}
+
+fn full_info() -> Info {
+    Info {
+        title: "Bracket".into(),
+        number: "C-12".into(),
+        revision: "B".into(),
+        author: "Ann".into(),
+        checker: "Bob".into(),
+        date: "30 Dec".into(),
+        header: ["{title}".into(), "".into(), "{number}".into()],
+        footer: [
+            "{date}".into(),
+            "mid".into(),
+            "Page {page} of {pages}".into(),
+        ],
+        has_title_block: true,
+    }
+}
+
+/// Where each text on a page is: its left and right end, and its baseline.
+fn texts(page: &Page) -> Vec<(String, f64, f64, f64)> {
+    let mut found = Vec::new();
+    visit(&page.frame, &mut |at, item| {
+        if let FrameItem::Text(text) = item {
+            let (x, width) = (at.x.to_pt(), text.width().to_pt());
+            found.push((text.text.to_string(), x, x + width, at.y.to_pt()));
+        }
+    });
+    found
+}
+
+fn find<'a>(texts: &'a [(String, f64, f64, f64)], part: &str) -> &'a (String, f64, f64, f64) {
+    let found = texts.iter().rfind(|(text, ..)| text == part);
+    found.unwrap_or_else(|| panic!("no {part} in {texts:?}"))
+}
+
+#[test]
+fn sty_03_every_page_has_its_header_and_footer_in_the_margins() {
+    let blocks: Vec<_> = (0..3)
+        .map(|_| block_with(&paragraph("x"), true, &Design::default()))
+        .collect();
+    let mut info = full_info();
+    info.has_title_block = false;
+    let pages = pages_with(&blocks, &Design::default(), &info);
+    assert_eq!(pages.len(), 3);
+    for (index, page) in pages.pages.iter().enumerate() {
+        let texts = texts(page);
+        let (_, left, _, y) = find(&texts, "Bracket");
+        assert!((left - 72.0).abs() < 0.01 && (30.0..45.0).contains(y));
+        let (_, _, right, _) = find(&texts, "C-12");
+        assert!((right - 540.0).abs() < 0.01, "{right}");
+        let (_, left, right, y) = find(&texts, "mid");
+        assert!(((left + right) / 2.0 - 306.0).abs() < 0.01);
+        assert!((750.0..765.0).contains(y));
+        find(&texts, &format!("Page {} of 3", index + 1));
+    }
+    // They take no room from the text.
+    let plain = pages_with(&blocks, &Design::default(), &Info::default());
+    assert_eq!(plain.starts(), pages.starts());
+}
+
+#[test]
+fn sty_03_long_headers_shrink_and_never_overlap() {
+    let mut design = Design::default();
+    design.page.margins.top = MIN_MARGIN;
+    let blocks = [block(&paragraph("x"))];
+    for header in [
+        ["long ".repeat(40), "mid".into(), "end".into()],
+        ["a".into(), "long ".repeat(12), "b ".repeat(60)],
+        ["x".repeat(200), "x".repeat(200), "x".repeat(200)],
+    ] {
+        let header = header.map(|text: String| text.trim().to_owned());
+        let info = Info {
+            header: header.clone(),
+            ..Info::default()
+        };
+        let pages = pages_with(&blocks, &design, &info);
+        let mut ends = Vec::new();
+        for (at, item) in pages.pages[0].frame.items() {
+            let FrameItem::Group(group) = item else {
+                continue;
+            };
+            let scale = group.transform.sx.get();
+            let start = at.x.to_pt() + MARGIN * scale;
+            let width = group.frame.width().to_pt() - 2.0 * MARGIN;
+            ends.push((start, start + width * scale));
+        }
+        assert_eq!(ends.len(), 3);
+        assert!(ends[0].0 >= 71.99 && ends[2].1 <= 540.01, "{ends:?}");
+        assert!(ends[0].1 < ends[1].0 && ends[1].1 < ends[2].0, "{ends:?}");
+    }
+}
+
+#[test]
+fn sty_06_the_title_block_is_above_the_first_text() {
+    let info = full_info();
+    let blocks = [block(&paragraph("First")), block(&paragraph("Second"))];
+    let with = pages_with(&blocks, &Design::default(), &info);
+    let page = texts(&with.pages[0]);
+    let first = find(&page, "First").3;
+    for value in ["Bracket", "C-12", "Ann", "Bob", "B", "30 Dec", "Checked by"] {
+        let inside = |(text, _, _, y): &(String, f64, f64, f64)| {
+            text == value && (72.0..first - 15.0).contains(y)
+        };
+        assert!(page.iter().any(inside), "{value}: {page:?}");
+    }
+    // The text moves down by as much as the block takes.
+    let without = pages(&blocks);
+    let moved = first - find(&texts(&without.pages[0]), "First").3;
+    assert!((50.0..100.0).contains(&moved), "{moved}");
+}
+
+#[test]
+fn sty_06_a_title_block_with_long_fields_leaves_room_for_text() {
+    let long = "x".repeat(200);
+    let info = Info {
+        title: "word ".repeat(40).trim().into(),
+        number: long.clone(),
+        revision: long.clone(),
+        author: "word ".repeat(40).trim().into(),
+        checker: long.clone(),
+        date: long,
+        ..full_info()
+    };
+    let mut design = Design::default();
+    design.page.is_landscape = true;
+    design.page.margins.top = radium_core::design::MAX_MARGIN;
+    design.page.margins.bottom = radium_core::design::MAX_MARGIN;
+    let title = title_block(&design, &info).unwrap();
+    assert!(title.height().to_pt() <= design.page.text_height() / 2.0 + 0.01);
+    assert!(title.width().to_pt() <= design.page.text_width() + 0.01);
+    let blocks = [block_with(&paragraph("First"), false, &design)];
+    let pages = pages_with(&blocks, &design, &info);
+    assert_eq!(pages.len(), 1);
+    // Longer text goes on below it and on the next page.
+    let tall = [block_with(&paragraph(&WORDS.repeat(60)), false, &design)];
+    assert!(pages_with(&tall, &design, &info).len() > 1);
+}
+
+#[test]
+fn exp_01_the_pdf_knows_its_title_and_author() {
+    let blocks = [block(&paragraph("x"))];
+    let pdf = pages_with(&blocks, &Design::default(), &full_info());
+    let pdf = pdf.pdf_with(true).unwrap();
+    assert!(contains(&pdf, "(Bracket)") && contains(&pdf, "(Ann)"));
 }

@@ -23,6 +23,7 @@ use crate::calc::UnitSystem;
 use crate::design::{Design, PageSetup, Theme};
 use crate::doc::{BlockId, BlockKind, Document, Format, Inline, Text};
 use crate::image::ImageStyle;
+use crate::info::Info;
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathEdit, Step, Template};
 use crate::numfmt::NumberFormat;
@@ -218,6 +219,8 @@ pub enum Action {
     SetPage(PageSetup),
     /// Restyles the whole document (STY-02).
     SetTheme(Theme),
+    /// Sets the title block, headers and footers (STY-03, STY-06).
+    SetInfo(Box<Info>),
     /// Sets the number format for the selected math blocks. `None` goes back to the document's.
     SetBlockNumbers(Option<NumberFormat>),
     /// Shows or hides the work of the selected math blocks (MTH-10).
@@ -329,6 +332,7 @@ pub fn apply(state: &State, action: Action) -> State {
             }
             .clamped();
         }
+        Action::SetInfo(info) => state.doc.info = Arc::new((*info).cleaned()),
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
         Action::SetShowWork(show) => state.set_show_work(show),
         Action::SetImageStyle(style) => state.restyle_images(style),

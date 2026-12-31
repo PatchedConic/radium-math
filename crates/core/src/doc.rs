@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::calc::UnitSystem;
 use crate::design::Design;
 use crate::image::{ImageData, ImageStyle, add_distinct};
+use crate::info::Info;
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::NumberFormat;
 
@@ -19,6 +20,8 @@ pub struct BlockId(pub u64);
 pub struct Document {
     pub settings: Settings,
     pub design: Design,
+    /// Shared, like the blocks.
+    pub info: Arc<Info>,
     /// Never empty, so that the caret always has a place. Blocks are shared, so
     /// a copy of the document for undo copies only pointers.
     pub blocks: Vec<Arc<Block>>,
@@ -184,6 +187,7 @@ impl Document {
         let mut doc = Document {
             settings,
             design: Design::default(),
+            info: Arc::default(),
             blocks: Vec::new(),
             next_id: 1,
         };
@@ -200,6 +204,7 @@ impl Document {
     pub fn from_saved(
         settings: Settings,
         design: Design,
+        info: Arc<Info>,
         blocks: Vec<Block>,
         next_id: u64,
     ) -> Option<Document> {
@@ -210,6 +215,7 @@ impl Document {
         (valid && !blocks.is_empty()).then(|| Document {
             settings,
             design,
+            info,
             blocks: blocks.into_iter().map(Arc::new).collect(),
             next_id,
         })
@@ -614,7 +620,13 @@ mod tests {
         };
         let saved = |ids: &[u64], next| {
             let blocks = ids.iter().copied().map(block).collect();
-            Document::from_saved(Settings::default(), Design::default(), blocks, next)
+            Document::from_saved(
+                Settings::default(),
+                Design::default(),
+                Arc::default(),
+                blocks,
+                next,
+            )
         };
         assert_eq!(saved(&[2, 1], 3).unwrap().next_id(), 3);
         assert_eq!(saved(&[], 3), None);

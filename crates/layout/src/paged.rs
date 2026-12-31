@@ -3,8 +3,9 @@
 //! Each block is laid out just as on the canvas, and then goes on a page whole or cut
 //! between two lines. So a line can never break differently on screen and on paper.
 
-use radium_core::design::PageSetup;
+use radium_core::design::Design;
 use radium_core::doc::{BlockKind, Text};
+use radium_core::info::Info;
 use typst::foundations::Smart;
 use typst::layout::{Abs, Axes, Frame, FrameItem, GroupItem, Point, Ratio, Size, Transform};
 use typst::model::DocumentInfo;
@@ -15,6 +16,7 @@ use crate::block::{BlockContent, Positions, contain, typeset_block};
 use crate::image;
 use crate::page::MARGIN;
 use crate::picture::Picture;
+use crate::surround::{Lines, title_block};
 
 /// So many lines of a text stay together at the bottom and the top of a page.
 const LINES_TOGETHER: usize = 2;
@@ -124,6 +126,9 @@ pub struct PageStart {
     pub y: f64,
 }
 
+/// The space below the title block, in points.
+const TITLE_GAP: f64 = 12.0;
+
 /// The document on pages.
 #[derive(Default)]
 pub struct Pages {
@@ -131,14 +136,28 @@ pub struct Pages {
     starts: Vec<PageStart>,
     /// The width and height of the paper, in points.
     size: (f64, f64),
+    /// For the properties of the PDF.
+    title: String,
+    author: String,
 }
 
 impl Pages {
-    pub fn new<'a>(blocks: impl IntoIterator<Item = &'a PageBlock>, setup: &PageSetup) -> Pages {
+    pub fn new<'a>(
+        blocks: impl IntoIterator<Item = &'a PageBlock>,
+        design: &Design,
+        info: &Info,
+    ) -> Result<Pages, String> {
         let blocks: Vec<&PageBlock> = blocks.into_iter().collect();
+        contain(|| Pages::fill(&blocks, design, info))
+    }
+
+    fn fill(blocks: &[&PageBlock], design: &Design, info: &Info) -> Result<Pages, String> {
+        let setup = &design.page;
         let mut writer = Writer {
             pages: Pages {
                 size: setup.paper_points(),
+                title: info.title.clone(),
+                author: info.author.clone(),
                 ..Pages::default()
             },
             corner: setup.corner(),
@@ -155,9 +174,19 @@ impl Pages {
             if is_new || (is_lonely && writer.y > 0.0) {
                 writer.start_page(index, 0.0, block);
             }
+            if index == 0 && info.has_title_block {
+                writer.add_title(&title_block(design, info)?);
+            }
             writer.add(index, block);
         }
-        writer.pages
+        let mut pages = writer.pages;
+        // Only now it is known how many there are.
+        let count = pages.len();
+        let mut lines = Lines::new(design, info);
+        for (index, page) in pages.pages.iter_mut().enumerate() {
+            lines.draw(&mut page.frame, index + 1, count)?;
+        }
+        Ok(pages)
     }
 
     pub fn len(&self) -> usize {
@@ -211,7 +240,13 @@ impl Pages {
         };
         contain(|| {
             let pages = self.pages.iter().cloned().collect();
-            let document = PagedDocument::new(pages, DocumentInfo::default());
+            let filled = |text: &String| (!text.is_empty()).then(|| text.as_str().into());
+            let info = DocumentInfo {
+                title: filled(&self.title),
+                author: filled(&self.author).into_iter().collect(),
+                ..DocumentInfo::default()
+            };
+            let document = PagedDocument::new(pages, info);
             typst_pdf::pdf(&document, &options)
                 .map_err(|errors| format!("the PDF could not be made: {errors:?}"))
         })
@@ -255,6 +290,16 @@ impl Writer {
         self.y = 0.0;
     }
 
+    /// Puts the title block at the top of the first page.
+    fn add_title(&mut self, title: &Frame) {
+        let (left, top) = self.corner;
+        if let Some(page) = self.pages.pages.last_mut() {
+            let at = Point::new(Abs::pt(left), Abs::pt(top));
+            visit(title, &mut |place, item| page.frame.push(at + place, item));
+            self.y = title.height().to_pt() + TITLE_GAP;
+        }
+    }
+
     fn add(&mut self, index: usize, block: &PageBlock) {
         // The part that is still to be placed: where it begins, with its border, and the
         // middle of the gap above it.
@@ -296,30 +341,43 @@ impl Writer {
         let (left, top) = self.corner;
         let origin = Point::new(Abs::pt(left - MARGIN), Abs::pt(top - MARGIN + self.y));
         let up = Point::with_y(Abs::pt(-from));
-        if scale == 1.0 {
-            copy(
-                &block.page.frame,
-                Point::zero(),
-                &rows,
-                &mut |place, item| {
-                    page.frame.push(origin + up + place, item);
-                },
-            );
-            return;
-        }
-        let mut part = Frame::soft(block.page.frame.size());
-        copy(
-            &block.page.frame,
-            Point::zero(),
-            &rows,
-            &mut |place, item| {
-                part.push(up + place, item);
-            },
-        );
-        let mut group = GroupItem::new(part);
-        group.transform = Transform::scale(Ratio::new(scale), Ratio::new(scale));
-        page.frame.push(origin, FrameItem::Group(group));
+        draw(&mut page.frame, origin, &block.page.frame, up, &rows, scale);
     }
+}
+
+/// Draws what is in `rows` of a frame, moved by `shift` and then scaled, at a place of
+/// another one.
+pub(crate) fn draw(
+    target: &mut Frame,
+    at: Point,
+    frame: &Frame,
+    shift: Point,
+    rows: &std::ops::Range<f64>,
+    scale: f64,
+) {
+    if scale == 1.0 {
+        copy(frame, Point::zero(), rows, &mut |place, item| {
+            target.push(at + shift + place, item);
+        });
+        return;
+    }
+    let mut part = Frame::soft(frame.size());
+    copy(frame, Point::zero(), rows, &mut |place, item| {
+        part.push(shift + place, item);
+    });
+    let mut group = GroupItem::new(part);
+    group.transform = Transform::scale(Ratio::new(scale), Ratio::new(scale));
+    target.push(at, FrameItem::Group(group));
+}
+
+/// Hands on everything drawn in a frame.
+pub(crate) fn visit(frame: &Frame, see: &mut dyn FnMut(Point, FrameItem)) {
+    copy(
+        frame,
+        Point::zero(),
+        &(f64::NEG_INFINITY..f64::INFINITY),
+        see,
+    );
 }
 
 /// Hands on everything drawn in a frame whose middle lies in `rows`.
@@ -387,8 +445,7 @@ fn extent(item: &FrameItem) -> Option<(f64, f64)> {
 /// The blank bands of a frame, top to bottom, but not those at its edges.
 fn gaps(frame: &Frame) -> Vec<Gap> {
     let mut inks = Vec::new();
-    let everything = f64::NEG_INFINITY..f64::INFINITY;
-    copy(frame, Point::zero(), &everything, &mut |position, item| {
+    visit(frame, &mut |position, item| {
         // The area of a link is taller than its ink.
         if let FrameItem::Link(..) = item {
             return;

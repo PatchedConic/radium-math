@@ -14,6 +14,7 @@ use crate::doc::{
     OBJECT, is_link_address,
 };
 use crate::image::{self, ImageData, ImageStyle, MIN_IMAGE_WIDTH};
+use crate::info;
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::{self, MAX_DIGITS, NumberFormat};
 
@@ -30,6 +31,9 @@ pub struct Document {
     /// Left out for the standard theme. Since version 3.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     theme: Option<Theme>,
+    /// Left out if there is nothing in it. Since version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    info: Option<Info>,
     next_id: u64,
     blocks: Vec<Block>,
 }
@@ -87,6 +91,27 @@ struct HeadingStyle {
     size: u8,
     bold: bool,
     italic: bool,
+}
+
+/// Empty texts are left out. `header` and `footer` have a left, middle and right part.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Info {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    number: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    revision: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    author: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    checker: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    date: String,
+    header: [String; 3],
+    footer: [String; 3],
+    title_block: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -237,6 +262,7 @@ impl From<&doc::Document> for Document {
             settings,
             page: (page != PageSetup::default()).then(|| write_page(page)),
             theme: (theme != design::Theme::default()).then(|| write_theme(theme)),
+            info: (*doc.info != info::Info::default()).then(|| write_info(&doc.info)),
             next_id: doc.next_id(),
             blocks: {
                 let files = assets(doc);
@@ -280,6 +306,56 @@ fn read_page(page: Page) -> PageSetup {
             top: page.top,
             bottom: page.bottom,
         },
+    }
+}
+
+fn write_info(info: &info::Info) -> Info {
+    let info::Info {
+        title,
+        number,
+        revision,
+        author,
+        checker,
+        date,
+        header,
+        footer,
+        has_title_block,
+    } = info.clone();
+    Info {
+        title,
+        number,
+        revision,
+        author,
+        checker,
+        date,
+        header,
+        footer,
+        title_block: has_title_block,
+    }
+}
+
+fn read_info(info: Info) -> info::Info {
+    let Info {
+        title,
+        number,
+        revision,
+        author,
+        checker,
+        date,
+        header,
+        footer,
+        title_block,
+    } = info;
+    info::Info {
+        title,
+        number,
+        revision,
+        author,
+        checker,
+        date,
+        header,
+        footer,
+        has_title_block: title_block,
     }
 }
 
@@ -515,6 +591,10 @@ impl Document {
         if design.clamped() != design {
             return damaged("a size of its page or theme is not valid");
         }
+        let info = file.info.map(read_info).unwrap_or_default();
+        if info.clone().cleaned() != info {
+            return damaged("its title, header or footer is not valid");
+        }
         if file.blocks.len() > MAX_BLOCKS {
             return Err(FileError::TooLarge);
         }
@@ -522,7 +602,7 @@ impl Document {
         let blocks = file.blocks.into_iter().map(read);
         let blocks = blocks.collect::<Result<_, _>>()?;
         let doc = if file.next_id <= MAX_ID {
-            doc::Document::from_saved(settings, design, blocks, file.next_id)
+            doc::Document::from_saved(settings, design, Arc::new(info), blocks, file.next_id)
         } else {
             None
         };

@@ -19,6 +19,7 @@ use crate::dialogs;
 use crate::export::{Export, Step};
 use crate::files;
 use crate::image_dialog::ImageDialog;
+use crate::info_dialog::InfoDialog;
 use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
@@ -48,6 +49,7 @@ pub struct RadiumApp {
     inline_dialog: Option<InlineDialog>,
     image_dialog: Option<ImageDialog>,
     page_dialog: Option<PageDialog>,
+    info_dialog: Option<InfoDialog>,
     theme_dialog: Option<ThemeDialog>,
     /// Whether the list of checks is on screen.
     shows_checks: bool,
@@ -75,6 +77,7 @@ impl RadiumApp {
             inline_dialog: None,
             image_dialog: None,
             page_dialog: None,
+            info_dialog: None,
             theme_dialog: None,
             shows_checks: false,
             open_link: Box::new(links::open),
@@ -200,6 +203,10 @@ impl RadiumApp {
                 };
                 Update::default()
             }
+            Command::Info => {
+                self.info_dialog = Some(InfoDialog::new(&history.state().doc.info));
+                Update::default()
+            }
             Command::PageSetup => {
                 self.page_dialog = Some(PageDialog::new(history.state().doc.design.page));
                 Update::default()
@@ -280,6 +287,7 @@ impl RadiumApp {
             | Command::Units(_)
             | Command::Numbers
             | Command::PageSetup
+            | Command::Info
             | Command::Theme
             | Command::Checks
             | Command::Preview
@@ -328,6 +336,7 @@ impl RadiumApp {
             | Command::OpenLink
             | Command::Numbers
             | Command::PageSetup
+            | Command::Info
             | Command::Theme
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => false,
@@ -471,6 +480,17 @@ impl RadiumApp {
         }
     }
 
+    fn show_info_dialog(&mut self) {
+        let dialog = self.info_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.info_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
     fn show_theme_dialog(&mut self) {
         let dialog = self.theme_dialog.as_mut();
         let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
@@ -588,6 +608,7 @@ impl RadiumApp {
             || self.inline_dialog.is_some()
             || self.image_dialog.is_some()
             || self.page_dialog.is_some()
+            || self.info_dialog.is_some()
             || self.theme_dialog.is_some()
     }
 
@@ -609,6 +630,7 @@ impl RadiumApp {
         self.show_inline_dialog();
         self.show_image_dialog();
         self.show_page_dialog();
+        self.show_info_dialog();
         self.show_theme_dialog();
         self.update_export();
         self.take_dropped();
@@ -699,6 +721,7 @@ fn works_in_preview(command: Command) -> bool {
         | Command::Preview
         | Command::Export
         | Command::PageSetup
+        | Command::Info
         | Command::Theme
         | Command::Checks => true,
         Command::Cut
