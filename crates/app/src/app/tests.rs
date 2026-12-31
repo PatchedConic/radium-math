@@ -1116,6 +1116,84 @@ impl egui::DroppedFile for Dropped {
     }
 }
 
+#[test]
+fn sty_02_a_theme_is_chosen_in_a_dialog_and_nothing_is_calculated_again() {
+    use radium_core::design::{THEMES, Theme};
+    let mut window = Window::new(&["one", "$a:=2", "$a+1="]);
+    window.settle();
+    let before = window.caret();
+    window.key(CTRL_SHIFT, Key::T);
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    let modern = find_text(&output, "Modern").unwrap();
+    window.click(modern.center());
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "Set").unwrap().center());
+    assert!(!window.app.is_asking());
+    let doc = &window.app.history.state().doc;
+    assert_eq!(doc.design.theme, THEMES[1].1);
+    assert!(!window.app.calculation.is_outdated(doc));
+    assert!(window.is_modified());
+    window.frame(vec![]);
+    window.key(CTRL, Key::Z);
+    assert_eq!(
+        window.app.history.state().doc.design.theme,
+        Theme::default()
+    );
+    assert_eq!(window.caret(), before);
+}
+
+#[test]
+fn sty_01_the_text_on_screen_is_as_wide_as_on_the_page() {
+    use radium_core::design::{PageSetup, Paper};
+    let mut window = Window::new(&[&"word ".repeat(60)]);
+    let mut widths = |page: PageSetup| {
+        window
+            .app
+            .canvas
+            .act(&mut window.app.history, Action::SetPage(page));
+        window.key(CTRL, Key::Home);
+        window.key(Modifiers::NONE, Key::End);
+        let Place::Text(caret) = window.focus().place else {
+            panic!("not in text");
+        };
+        // The end of a wide line is scrolled into view.
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(960.0, 600.0));
+        (0..5).for_each(|_| drop(window.frame(vec![])));
+        assert!(screen.contains_rect(window.caret()));
+        caret.byte
+    };
+    let mut page = PageSetup::default();
+    let letter = widths(page);
+    page.paper = Paper::A4;
+    let narrower = widths(page);
+    page.is_landscape = true;
+    let landscape = widths(page);
+    assert!(
+        narrower < letter && letter < landscape,
+        "{narrower} {letter} {landscape}"
+    );
+}
+
+#[test]
+fn sty_01_margins_are_set_in_a_dialog() {
+    use radium_core::design::{PageSetup, Paper};
+    let mut window = Window::new(&["one"]);
+    window.key(CTRL_SHIFT, Key::P);
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "A4 (210 × 297 mm)").unwrap().center());
+    let output = window.frame(vec![]);
+    window.click(find_text(&output, "Set").unwrap().center());
+    let page = window.app.history.state().doc.design.page;
+    // Only the paper has changed.
+    let expected = PageSetup {
+        paper: Paper::A4,
+        ..PageSetup::default()
+    };
+    assert_eq!(page, expected);
+}
+
 fn square() -> Event {
     let image = egui::ColorImage::filled([312, 312], egui::Color32::RED);
     Event::PasteImage(std::sync::Arc::new(image))

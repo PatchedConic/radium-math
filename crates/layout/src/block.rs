@@ -3,6 +3,7 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use radium_core::calc::Outcome;
+use radium_core::design::{Design, PageSetup};
 use radium_core::doc::BlockKind;
 use radium_core::edit::{Covered, Place};
 
@@ -13,10 +14,11 @@ use crate::picture::Picture;
 use crate::positions::{Area, CaretRect, Direction, Point, TextPositions};
 use crate::text;
 
-/// The width of every text block, margins included, in Typst points (1/72 inch).
-/// The text is 6.5 inches wide, as on Letter paper with 1 inch margins. M5-T2
-/// makes it a setting.
-pub const PAGE_WIDTH: f64 = 468.0 + 2.0 * MARGIN;
+/// The width of every text block in points (1/72 inch): that of the text on the page,
+/// and the blank border around a block.
+pub fn block_width(page: &PageSetup) -> f64 {
+    page.text_width() + 2.0 * MARGIN
+}
 
 /// A block and what core has worked out about it.
 #[derive(Debug, Clone, Copy)]
@@ -26,6 +28,7 @@ pub struct BlockContent<'a> {
     pub number: Option<u32>,
     /// What to show beside a math block, or the live values in a text.
     pub outcome: &'a Outcome,
+    pub design: &'a Design,
 }
 
 pub struct BlockLayout {
@@ -45,17 +48,19 @@ pub enum Positions {
 /// Typesets one block. A failure or panic is an error for this block only
 /// (REL-02).
 pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLayout, String> {
+    let width = block_width(&content.design.page);
     contain(|| {
         let (page, positions) = match content.kind {
             BlockKind::Math { row, .. } => {
-                let (page, positions) = math::layout(row, content.outcome, PAGE_WIDTH)?;
+                let (page, positions) =
+                    math::layout(row, content.outcome, width, &content.design.theme)?;
                 (page, Positions::Math(positions))
             }
             BlockKind::Heading { .. }
             | BlockKind::Paragraph(_)
             | BlockKind::ListItem { .. }
             | BlockKind::Image { .. } => {
-                let (page, positions) = text::layout(content, PAGE_WIDTH)?;
+                let (page, positions) = text::layout(content, width)?;
                 (page, Positions::Text(positions))
             }
         };

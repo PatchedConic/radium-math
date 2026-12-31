@@ -5,6 +5,7 @@
 //! it draws. The span and the glyph's byte offset lead back to the document.
 
 use radium_core::calc::Outcome;
+use radium_core::design::Theme;
 use radium_core::doc::{BlockKind, Format, Inline, OBJECT, Text, TextScript};
 use radium_core::math::MathRow;
 use typst::foundations::{Content, NativeElement, Smart};
@@ -17,7 +18,7 @@ use typst_layout::Page;
 use crate::block::BlockContent;
 use crate::image;
 use crate::math::{self, ERROR_COLOR, QUIET_COLOR};
-use crate::page::{MARGIN, Rgb, colored, part_index, span, text_size, typeset};
+use crate::page::{colored, font, part_index, points, relative_size, span, text_size, typeset};
 use crate::positions::TextPositions;
 use crate::world::CODE_FONT;
 
@@ -25,23 +26,17 @@ use crate::world::CODE_FONT;
 /// Longer runs are split into pieces of at most this many bytes.
 const MAX_PIECE_BYTES: usize = 60_000;
 
-/// The size of each heading level, in points. M5-T2 makes them part of a theme.
-const HEADING_SIZES: [f64; 4] = [18.0, 14.0, 12.0, 11.0];
+/// The size of code, as a share of that of the text around it. The code font looks
+/// larger than the text font at the same size.
+const CODE_SIZE: f64 = 9.0 / 11.0;
 
-/// The code font looks larger than the text font at the same size.
-const CODE_SIZE: f64 = 9.0;
+/// How far each list level is indented, as a share of the size of ordinary text. A
+/// tab is as wide, so the text of a paragraph that starts with one lines up with the
+/// text of a list.
+const LIST_INDENT: f64 = 20.0 / 11.0;
 
-/// How far each list level is indented, in points.
-const LIST_INDENT: f64 = 20.0;
-
-/// The width of a tab, in points. The text of a paragraph that starts with one lines
-/// up with the text of a list.
-pub(crate) const TAB_WIDTH: f64 = LIST_INDENT;
-
-/// The space between a list marker and the text, in points.
-const MARKER_GAP: f64 = 6.0;
-
-const LINK_COLOR: Rgb = (0x1a, 0x4f, 0xa0);
+/// The space between a list marker and the text, as such a share too.
+const MARKER_GAP: f64 = 6.0 / 11.0;
 
 /// The start of each piece of text, as a byte offset into the whole block. Piece
 /// `i` has the span `span(i)`.
@@ -51,6 +46,8 @@ pub(crate) struct Pieces {
     objects: Vec<usize>,
     /// The pieces that consist of tabs.
     tabs: Vec<usize>,
+    /// In points.
+    pub(crate) tab_width: f64,
     /// The span of the character that keeps the line open in a block where
     /// nothing else is drawn.
     placeholder: Option<usize>,
@@ -81,7 +78,8 @@ impl Pieces {
 }
 
 /// Builds the runs of a text. `is_blank` is true if nothing in it is drawn.
-fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
+fn runs(text: &Text, outcome: &Outcome, theme: &Theme, is_blank: bool) -> (Content, Pieces) {
+    let tab_width = LIST_INDENT * points(theme.text_size);
     let mut starts = Vec::new();
     let mut objects = Vec::new();
     let mut tabs = Vec::new();
@@ -91,7 +89,7 @@ fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
         if let Some(inline) = &run.format.inline {
             for _ in run.text.chars() {
                 let content = object(inline, outcome, starts.len());
-                parts.push(formatted(content, &run.format));
+                parts.push(formatted(content, &run.format, theme));
                 objects.push(starts.len());
                 starts.push(byte);
                 byte += OBJECT.len_utf8();
@@ -110,11 +108,11 @@ fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
                 tabs.push(starts.len());
                 let spaces = TextElem::packed(" ".repeat(piece.len()));
                 let spaces = spaces.spanned(span(starts.len()));
-                spaces.set(TextElem::spacing, Abs::pt(TAB_WIDTH).into())
+                spaces.set(TextElem::spacing, Abs::pt(tab_width).into())
             } else {
                 TextElem::packed(piece).spanned(span(starts.len()))
             };
-            parts.push(formatted(text, &run.format));
+            parts.push(formatted(text, &run.format, theme));
             starts.push(byte);
             byte += piece.len();
             rest = tail;
@@ -132,6 +130,7 @@ fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
         starts,
         objects,
         tabs,
+        tab_width,
         placeholder,
     };
     (Content::sequence(parts), pieces)
@@ -165,7 +164,7 @@ fn object(inline: &Inline, outcome: &Outcome, piece: usize) -> Content {
     }
 }
 
-fn formatted(mut content: Content, format: &Format) -> Content {
+fn formatted(mut content: Content, format: &Format, theme: &Theme) -> Content {
     if format.bold {
         content = content.strong();
     }
@@ -176,7 +175,7 @@ fn formatted(mut content: Content, format: &Format) -> Content {
         let font = FontList(vec![FontFamily::new(CODE_FONT)]);
         content = content
             .set(TextElem::font, font)
-            .set(TextElem::size, text_size(CODE_SIZE));
+            .set(TextElem::size, relative_size(CODE_SIZE));
     }
     match format.script {
         // Typst raises and shrinks the letters itself, so that every letter works
@@ -192,7 +191,7 @@ fn formatted(mut content: Content, format: &Format) -> Content {
         None => {}
     }
     if format.link.is_some() {
-        content = colored(content, LINK_COLOR);
+        content = colored(content, theme.link_color);
     }
     if format.underline || format.link.is_some() {
         content = UnderlineElem::new(content).pack();
@@ -201,34 +200,48 @@ fn formatted(mut content: Content, format: &Format) -> Content {
 }
 
 /// The text of a list item, with its marker hanging in front.
-fn list_item(content: Content, marker: &str, depth: u8) -> Content {
+fn list_item(content: Content, marker: &str, depth: u8, theme: &Theme) -> Content {
+    let size = points(theme.text_size);
+    let indent = LIST_INDENT * size;
     let marker = Content::sequence([
         TextElem::packed(marker),
-        HElem::new(Abs::pt(MARKER_GAP).into()).pack(),
+        HElem::new(Abs::pt(MARKER_GAP * size).into()).pack(),
     ]);
     let marker = BoxElem::new()
-        .with_width(Sizing::Rel(Abs::pt(LIST_INDENT).into()))
+        .with_width(Sizing::Rel(Abs::pt(indent).into()))
         .with_body(Some(marker.aligned(HAlignment::Right.into())));
     let line = ParElem::new(Content::sequence([marker.pack(), content]))
-        .with_hanging_indent(Abs::pt(LIST_INDENT).into());
-    let left = Abs::pt(f64::from(depth) * LIST_INDENT);
+        .with_hanging_indent(Abs::pt(indent).into());
+    let left = Abs::pt(f64::from(depth) * indent);
     PadElem::new(line.pack()).with_left(left.into()).pack()
 }
 
-fn content(block: BlockContent, is_blank: bool, width: f64) -> Result<(Content, Pieces), String> {
+fn content(block: BlockContent, is_blank: bool) -> Result<(Content, Pieces), String> {
     let BlockContent {
         kind,
         number,
         outcome,
+        design,
     } = block;
+    let theme = &design.theme;
     let empty = Text::default();
-    let (content, pieces) = runs(kind.text().unwrap_or(&empty), outcome, is_blank);
+    let (content, pieces) = runs(kind.text().unwrap_or(&empty), outcome, theme, is_blank);
     let content = match kind {
         BlockKind::Heading { level, .. } => {
             let index = usize::from(*level).saturating_sub(1);
-            let size = HEADING_SIZES[index.min(HEADING_SIZES.len() - 1)];
-            let heading = content.strong().set(TextElem::size, text_size(size));
-            ParElem::new(heading).pack()
+            let style = theme.headings[index.min(theme.headings.len() - 1)];
+            let mut heading = colored(content, theme.heading_color);
+            if style.bold {
+                heading = heading.strong();
+            }
+            if style.italic {
+                heading = heading.emph();
+            }
+            // Set outside the paragraph, so that its line spacing follows the size.
+            ParElem::new(heading)
+                .pack()
+                .set(TextElem::font, font(theme.heading_font))
+                .set(TextElem::size, text_size(points(style.size)))
         }
         BlockKind::ListItem { depth, .. } => {
             let marker = match number {
@@ -236,10 +249,10 @@ fn content(block: BlockContent, is_blank: bool, width: f64) -> Result<(Content, 
                 None if depth.is_multiple_of(2) => "•".to_owned(),
                 None => "–".to_owned(),
             };
-            list_item(content, &marker, *depth)
+            list_item(content, &marker, *depth, theme)
         }
         BlockKind::Image { image, style, .. } => {
-            image::with_caption(image, *style, content, width - 2.0 * MARGIN)?
+            image::with_caption(image, *style, content, &design.page)?
         }
         BlockKind::Paragraph(_) | BlockKind::Math { .. } => ParElem::new(content).pack(),
     };
@@ -258,9 +271,9 @@ fn lay_out(
     width: f64,
     is_blank: bool,
 ) -> Result<(Page, TextPositions), String> {
-    let (body, pieces) = content(block, is_blank, width)?;
+    let (body, pieces) = content(block, is_blank)?;
     let body = body.set(TextElem::hyphenate, Smart::Custom(false));
-    let page = typeset(body, Some(width))?;
+    let page = typeset(body, Some(width), &block.design.theme)?;
     let text = block.kind.text().map(Text::to_string).unwrap_or_default();
     let positions = TextPositions::new(&page.frame, &pieces, &text, width)?;
     Ok((page, positions))
@@ -269,7 +282,8 @@ fn lay_out(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::world::TEXT_FONT;
+    use crate::world::{SANS_FONT, SERIF_FONT};
+    use radium_core::design::{Design, PageSetup, THEMES};
     use radium_core::doc::Run;
     use radium_core::edit::Mark;
     use typst::layout::{Frame, FrameItem};
@@ -280,8 +294,11 @@ pub(crate) mod tests {
             kind,
             number,
             outcome: &Outcome::Nothing,
+            design: &STANDARD,
         }
     }
+
+    static STANDARD: std::sync::LazyLock<Design> = std::sync::LazyLock::new(Design::default);
 
     pub(crate) fn text(parts: &[(&str, &[Mark])]) -> Text {
         Text::new(parts.iter().map(|(text, marks)| {
@@ -300,7 +317,7 @@ pub(crate) mod tests {
                 FrameItem::Text(item) => {
                     let family = &item.font.info().family;
                     assert!(
-                        [TEXT_FONT, CODE_FONT].contains(&family.as_str()),
+                        [SERIF_FONT, CODE_FONT].contains(&family.as_str()),
                         "{family}"
                     );
                     for glyph in &item.glyphs {
@@ -324,8 +341,8 @@ pub(crate) mod tests {
 
     fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
         let text = kind.text().unwrap().to_string();
-        let (body, pieces) = content(plain(kind, Some(12)), false, 480.0).unwrap();
-        let page = typeset(body, Some(width)).unwrap();
+        let (body, pieces) = content(plain(kind, Some(12)), false).unwrap();
+        let page = typeset(body, Some(width), &STANDARD.theme).unwrap();
         let mut covered = vec![false; text.len()];
         check(&page.frame, &pieces, &text, &mut covered);
         let missing = covered.iter().position(|c| !c);
@@ -430,5 +447,82 @@ pub(crate) mod tests {
         ] {
             assert!(width(&missing) > 2.0 * short);
         }
+    }
+
+    #[test]
+    fn sty_02_a_theme_restyles_every_kind_of_text() {
+        /// The font and size of the first letter.
+        fn first(frame: &Frame) -> Option<(String, f64)> {
+            frame.items().find_map(|(_, item)| match item {
+                FrameItem::Group(group) => first(&group.frame),
+                FrameItem::Text(item) => Some((item.font.info().family.clone(), item.size.to_pt())),
+                FrameItem::Shape(..)
+                | FrameItem::Image(..)
+                | FrameItem::Link(..)
+                | FrameItem::Tag(_) => None,
+            })
+        }
+        let mut theme = THEMES[0].1;
+        theme.heading_font = radium_core::design::FontFamily::Sans;
+        theme.text_size = 32;
+        theme.headings[1].size = 50;
+        let design = Design {
+            page: PageSetup::default(),
+            theme,
+        };
+        let look = |kind: &BlockKind| {
+            let block = BlockContent {
+                design: &design,
+                ..plain(kind, None)
+            };
+            first(&layout(block, 400.0).unwrap().0.frame).unwrap()
+        };
+        let text = Text::plain("abc");
+        let heading = BlockKind::Heading {
+            level: 2,
+            text: text.clone(),
+        };
+        assert_eq!(look(&heading), (SANS_FONT.to_owned(), 25.0));
+        let paragraph = BlockKind::Paragraph(text);
+        assert_eq!(look(&paragraph), (SERIF_FONT.to_owned(), 16.0));
+        let code = BlockKind::Paragraph(self::text(&[("abc", &[Mark::Code])]));
+        let (font, size) = look(&code);
+        assert_eq!(font, CODE_FONT);
+        assert!((size - 16.0 * 9.0 / 11.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn sty_02_line_spacing_and_tabs_follow_the_theme() {
+        let kind = BlockKind::Paragraph(Text::plain(&"\tword ".repeat(30)));
+        let measure = |line_spacing, text_size| {
+            let theme = Theme {
+                line_spacing,
+                text_size,
+                ..Theme::default()
+            };
+            let design = Design {
+                theme,
+                ..Design::default()
+            };
+            let block = BlockContent {
+                design: &design,
+                ..plain(&kind, None)
+            };
+            let (page, positions) = layout(block, 400.0).unwrap();
+            let caret = |byte| {
+                let caret = radium_core::edit::TextCaret::at(byte);
+                positions.caret_rect(caret).unwrap()
+            };
+            let end = kind.text().unwrap().len();
+            let height = caret(end).top - caret(0).top;
+            assert!(height < page.frame.height().to_pt());
+            (height, caret(1).x - caret(0).x)
+        };
+        let (height, tab) = measure(100, 22);
+        let (double, _) = measure(200, 22);
+        assert!((double / height - 2.0).abs() < 0.01, "{height} {double}");
+        assert!((tab - 20.0).abs() < 1e-6);
+        let (_, tab) = measure(100, 33);
+        assert!((tab - 30.0).abs() < 1e-6);
     }
 }

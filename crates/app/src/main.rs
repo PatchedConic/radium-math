@@ -19,9 +19,11 @@ mod image_dialog;
 mod inline_dialog;
 mod links;
 mod number_dialog;
+mod page_dialog;
 mod recovery;
 mod session;
 mod strip;
+mod theme_dialog;
 mod unit_menu;
 
 use eframe::egui;

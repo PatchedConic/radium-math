@@ -1,5 +1,7 @@
 Covers NewCM10-Bold.otf, NewCM10-BoldItalic.otf, NewCM10-Book.otf,
-NewCM10-BookItalic.otf and NewCMMath-Book.otf in this folder. The license file
+NewCM10-BookItalic.otf, NewCMSans10-Bold.otf, NewCMSans10-BoldOblique.otf,
+NewCMSans10-Book.otf, NewCMSans10-BookOblique.otf and NewCMMath-Book.otf in this
+folder. The license file
 of New Computer Modern puts all its fonts under the GUST Font License, except
 NewCM10-Regular, NewCMUncial and NewCM Devanagari, which are not used here.
 

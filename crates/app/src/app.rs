@@ -20,8 +20,10 @@ use crate::image_dialog::ImageDialog;
 use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
+use crate::page_dialog::PageDialog;
 use crate::recovery::Recovery;
 use crate::session::{Session, Update};
+use crate::theme_dialog::ThemeDialog;
 
 /// The width of the list of checks. A new window has room for it beside the page.
 const CHECKS_WIDTH: f32 = 220.0;
@@ -37,6 +39,8 @@ pub struct RadiumApp {
     number_dialog: Option<NumberDialog>,
     inline_dialog: Option<InlineDialog>,
     image_dialog: Option<ImageDialog>,
+    page_dialog: Option<PageDialog>,
+    theme_dialog: Option<ThemeDialog>,
     /// Whether the list of checks is on screen.
     shows_checks: bool,
     open_link: Opener,
@@ -59,6 +63,8 @@ impl RadiumApp {
             number_dialog: None,
             inline_dialog: None,
             image_dialog: None,
+            page_dialog: None,
+            theme_dialog: None,
             shows_checks: false,
             open_link: Box::new(links::open),
         };
@@ -77,7 +83,7 @@ impl RadiumApp {
             self.canvas.notify(message);
         }
         if let Some(path) = update.image {
-            let image = files::open_image(&path);
+            let image = files::open_image(&path, &self.history.state().doc.design);
             self.canvas.insert_image(&mut self.history, image);
         }
     }
@@ -90,7 +96,7 @@ impl RadiumApp {
             return;
         }
         for file in dropped {
-            let image = files::open_image(file.path());
+            let image = files::open_image(file.path(), &self.history.state().doc.design);
             let failed = image.is_err();
             self.canvas.insert_image(&mut self.history, image);
             self.canvas.take_focus();
@@ -138,6 +144,14 @@ impl RadiumApp {
             Command::Numbers => {
                 let numbers = history.state().doc.settings.numbers;
                 self.number_dialog = Some(NumberDialog::for_document(numbers));
+                Update::default()
+            }
+            Command::PageSetup => {
+                self.page_dialog = Some(PageDialog::new(history.state().doc.design.page));
+                Update::default()
+            }
+            Command::Theme => {
+                self.theme_dialog = Some(ThemeDialog::new(history.state().doc.design.theme));
                 Update::default()
             }
             Command::Checks => {
@@ -207,6 +221,8 @@ impl RadiumApp {
             | Command::InsertImage
             | Command::Units(_)
             | Command::Numbers
+            | Command::PageSetup
+            | Command::Theme
             | Command::Checks
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
@@ -247,6 +263,8 @@ impl RadiumApp {
             | Command::EditInline
             | Command::OpenLink
             | Command::Numbers
+            | Command::PageSetup
+            | Command::Theme
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => false,
         }
@@ -374,6 +392,28 @@ impl RadiumApp {
         }
     }
 
+    fn show_page_dialog(&mut self) {
+        let dialog = self.page_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.page_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
+    fn show_theme_dialog(&mut self) {
+        let dialog = self.theme_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.theme_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
     /// The math or live value at the caret, which cannot be edited in the text, and
     /// why a value is missing.
     fn show_inline(&self, ui: &mut egui::Ui) -> Option<Command> {
@@ -475,6 +515,8 @@ impl RadiumApp {
             || self.number_dialog.is_some()
             || self.inline_dialog.is_some()
             || self.image_dialog.is_some()
+            || self.page_dialog.is_some()
+            || self.theme_dialog.is_some()
     }
 
     /// Shows everything in the window. Tests call this without a window.
@@ -494,6 +536,8 @@ impl RadiumApp {
         self.show_number_dialog();
         self.show_inline_dialog();
         self.show_image_dialog();
+        self.show_page_dialog();
+        self.show_theme_dialog();
         self.take_dropped();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();

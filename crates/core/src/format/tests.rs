@@ -362,6 +362,44 @@ fn sample_with_images() -> Document {
 }
 
 #[test]
+fn sty_02_page_and_theme_are_saved() {
+    use crate::design::{Design, MILLIMETER, Paper, THEMES};
+    let document = |doc: &Document| {
+        let bytes = write(doc).unwrap();
+        let content = archive::read(&bytes, 2).unwrap()[1].content.to_vec();
+        String::from_utf8(content).unwrap()
+    };
+    let mut doc = sample();
+    // The usual ones are left out.
+    let text = document(&doc);
+    assert!(!text.contains("theme") && !text.contains("landscape"));
+    let mut theme = THEMES[1].1;
+    theme.headings[3].italic = true;
+    let mut page = doc.design.page;
+    page.paper = Paper::A4;
+    page.is_landscape = true;
+    page.margins.top = 21 * MILLIMETER;
+    doc.design = Design { page, theme };
+    assert_eq!(read(&write(&doc).unwrap()).as_ref(), Ok(&doc));
+    let json = document(&doc);
+    assert!(read(&with_document(&json)).is_ok());
+    for (old, new) in [
+        ("\"top\": 21000", "\"top\": 1"),
+        ("\"top\": 21000", "\"top\": 4294967295"),
+        ("\"textSize\": 22", "\"textSize\": 255"),
+        ("\"lineSpacing\": 110", "\"lineSpacing\": 0"),
+        ("#1f3a5f", "#1f3a5"),
+        ("#1f3a5f", "#+f3a5f"),
+        ("#1f3a5f", "red"),
+        ("\"a4\"", "\"a5\""),
+    ] {
+        assert!(json.contains(old), "{old}");
+        let result = read(&with_document(&json.replacen(old, new, 1)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{new}");
+    }
+}
+
+#[test]
 fn img_04_images_are_saved_once_in_the_file() {
     let doc = sample_with_images();
     let bytes = write(&doc).unwrap();

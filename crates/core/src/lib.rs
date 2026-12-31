@@ -4,6 +4,7 @@
 //! (plan Section 11).
 
 pub mod calc;
+pub mod design;
 pub mod doc;
 pub mod edit;
 pub mod error;

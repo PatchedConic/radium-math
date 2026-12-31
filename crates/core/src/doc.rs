@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::calc::UnitSystem;
+use crate::design::Design;
 use crate::image::{ImageData, ImageStyle, add_distinct};
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::NumberFormat;
@@ -17,6 +18,7 @@ pub struct BlockId(pub u64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Document {
     pub settings: Settings,
+    pub design: Design,
     /// Never empty, so that the caret always has a place. Blocks are shared, so
     /// a copy of the document for undo copies only pointers.
     pub blocks: Vec<Arc<Block>>,
@@ -24,7 +26,7 @@ pub struct Document {
     next_id: u64,
 }
 
-/// Defaults for the whole document.
+/// Defaults for the results of the whole document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Settings {
     /// For results with no unit of their own (UNT-04).
@@ -179,6 +181,7 @@ impl Document {
     pub fn new(settings: Settings, kinds: impl IntoIterator<Item = BlockKind>) -> Document {
         let mut doc = Document {
             settings,
+            design: Design::default(),
             blocks: Vec::new(),
             next_id: 1,
         };
@@ -192,13 +195,19 @@ impl Document {
 
     /// Rebuilds a saved document. `None` if it breaks a rule of the model: no
     /// blocks, or an ID that is repeated or not below `next_id`.
-    pub fn from_saved(settings: Settings, blocks: Vec<Block>, next_id: u64) -> Option<Document> {
+    pub fn from_saved(
+        settings: Settings,
+        design: Design,
+        blocks: Vec<Block>,
+        next_id: u64,
+    ) -> Option<Document> {
         let mut seen = std::collections::HashSet::new();
         let valid = blocks
             .iter()
             .all(|block| block.id.0 < next_id && seen.insert(block.id));
         (valid && !blocks.is_empty()).then(|| Document {
             settings,
+            design,
             blocks: blocks.into_iter().map(Arc::new).collect(),
             next_id,
         })
@@ -598,7 +607,7 @@ mod tests {
         };
         let saved = |ids: &[u64], next| {
             let blocks = ids.iter().copied().map(block).collect();
-            Document::from_saved(Settings::default(), blocks, next)
+            Document::from_saved(Settings::default(), Design::default(), blocks, next)
         };
         assert_eq!(saved(&[2, 1], 3).unwrap().next_id(), 3);
         assert_eq!(saved(&[], 3), None);

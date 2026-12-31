@@ -1,4 +1,5 @@
 use super::*;
+use crate::design::{Margins, Paper, THEMES};
 use crate::doc::{Format, Inline, OBJECT, Settings};
 use crate::image::{Align, tests::png};
 use crate::math::MathRow;
@@ -660,7 +661,31 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
             .prop_map(Action::InsertTemplate),
         1 => prop::sample::select(vec![UnitSystem::Si, UnitSystem::UsCustomary])
             .prop_map(Action::SetUnits),
+        1 => prop::sample::select(THEMES.to_vec())
+            .prop_map(|(_, theme)| Action::SetTheme(theme)),
+        1 => any::<(bool, u32)>().prop_map(|(is_landscape, left)| {
+            let margins = Margins { left, ..PageSetup::default().margins };
+            Action::SetPage(PageSetup { paper: Paper::A4, is_landscape, margins })
+        }),
     ]
+}
+
+#[test]
+fn sty_02_page_and_theme_are_steps_to_undo() {
+    let mut history = History::new(at(&["a"], t(0, 1)));
+    let (_, theme) = THEMES[1];
+    history.act(Action::SetTheme(theme));
+    let page = PageSetup {
+        is_landscape: true,
+        ..PageSetup::default()
+    };
+    history.act(Action::SetPage(page));
+    let design = history.state().doc.design;
+    assert_eq!((design.theme, design.page), (theme, page));
+    history.undo();
+    assert_eq!(history.state().doc.design.page, PageSetup::default());
+    history.undo();
+    assert_eq!(history.state().doc.design, Design::default());
 }
 
 #[test]
@@ -785,7 +810,8 @@ proptest! {
                 prop_assert_eq!(&state.valid(caret.clone()), caret);
             }
             let blocks = state.doc.blocks.iter().map(|block| (**block).clone()).collect();
-            let saved = Document::from_saved(state.doc.settings, blocks, state.doc.next_id());
+            let saved = Document::from_saved(
+                state.doc.settings, state.doc.design, blocks, state.doc.next_id());
             prop_assert_eq!(saved.as_ref(), Some(&state.doc));
         }
         while history.can_undo() {

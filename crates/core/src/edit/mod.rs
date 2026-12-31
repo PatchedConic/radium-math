@@ -20,6 +20,7 @@ pub use history::History;
 pub use text::boundaries;
 
 use crate::calc::UnitSystem;
+use crate::design::{Design, PageSetup, Theme};
 use crate::doc::{BlockId, BlockKind, Document, Format, Inline, Text};
 use crate::image::ImageStyle;
 use crate::math::caret::between;
@@ -213,7 +214,11 @@ pub enum Action {
     SetUnits(UnitSystem),
     /// Sets the number format for results that have none of their own (MTH-11).
     SetNumbers(NumberFormat),
-    /// Sets it for the selected math blocks. `None` goes back to the document's.
+    /// Sets the paper and margins (STY-01).
+    SetPage(PageSetup),
+    /// Restyles the whole document (STY-02).
+    SetTheme(Theme),
+    /// Sets the number format for the selected math blocks. `None` goes back to the document's.
     SetBlockNumbers(Option<NumberFormat>),
     /// Shows or hides the work of the selected math blocks (MTH-10).
     SetShowWork(bool),
@@ -308,6 +313,20 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::SetInline(inline) => state.set_inline(inline),
         Action::SetUnits(units) => state.doc.settings.units = units,
         Action::SetNumbers(numbers) => state.doc.settings.numbers = numbers,
+        Action::SetPage(page) => {
+            state.doc.design = Design {
+                page,
+                ..state.doc.design
+            }
+            .clamped();
+        }
+        Action::SetTheme(theme) => {
+            state.doc.design = Design {
+                theme,
+                ..state.doc.design
+            }
+            .clamped();
+        }
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
         Action::SetShowWork(show) => state.set_show_work(show),
         Action::SetImageStyle(style) => state.restyle_images(style),

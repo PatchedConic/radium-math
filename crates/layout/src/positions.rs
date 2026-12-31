@@ -15,7 +15,7 @@ use typst::visualize::Geometry;
 
 use crate::math::{CARET_ABOVE_BASELINE, CARET_BELOW_BASELINE};
 use crate::page::MARGIN;
-use crate::text::{Pieces, TAB_WIDTH};
+use crate::text::Pieces;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Point {
@@ -476,7 +476,7 @@ fn collect_text(item: &TextItem, position: TypstPoint, pieces: &Pieces, lines: &
         let trimmed_space =
             glyph.x_advance.is_zero() && item.text[glyph.range()].chars().all(char::is_whitespace);
         let advance: Abs = if trimmed_space && pieces.is_tab(glyph.span.0) {
-            Abs::pt(TAB_WIDTH)
+            Abs::pt(pieces.tab_width)
         } else if trimmed_space {
             let natural = item.font.x_advance(glyph.id).unwrap_or(glyph.x_advance);
             natural.at(item.size)
@@ -611,7 +611,7 @@ mod tests {
                 let x = |byte| map.caret_rect(at(byte, Side::LineStart)).unwrap().x;
                 for (byte, _) in text.match_indices('\t') {
                     let width = x(byte + 1) - x(byte);
-                    assert!((width - TAB_WIDTH).abs() < 0.01, "{text:?}: {width}");
+                    assert!((width - 20.0).abs() < 0.01, "{text:?}: {width}");
                 }
             }
         }

@@ -11,7 +11,7 @@ mod positions;
 mod text;
 mod world;
 
-pub use block::{BlockContent, BlockLayout, PAGE_WIDTH, Positions, layout_block};
+pub use block::{BlockContent, BlockLayout, Positions, block_width, layout_block};
 pub use image::{image_from_pixels, read_image};
 pub use page::MARGIN;
 pub use picture::{Image, Picture};

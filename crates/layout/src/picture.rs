@@ -105,6 +105,7 @@ fn add_visible(frame: &Frame, origin: Point, strip: &mut Frame) {
 #[cfg(test)]
 mod tests {
     use radium_core::calc::Outcome;
+    use radium_core::design::Design;
     use radium_core::doc::{BlockKind, Text};
 
     use crate::{BlockContent, layout_block};
@@ -116,6 +117,7 @@ mod tests {
             kind: &kind,
             number: None,
             outcome: &Outcome::Nothing,
+            design: &Design::default(),
         };
         // Typst panics on a picture that is billions of pixels wide.
         let picture = layout_block(content, 1e7).unwrap().picture;
@@ -130,6 +132,7 @@ mod tests {
             kind: &kind,
             number: None,
             outcome: &Outcome::Nothing,
+            design: &Design::default(),
         };
         // Display scaling of 100%, 125% and 250%.
         for pixels_per_pt in [1.6, 2.0, 4.0] {

@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T2
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T5
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -422,6 +422,7 @@ radium-math/
     core/src/
       doc.rs              Document, Block, Text, settings
       image.rs            image formats, size and place
+      design.rs           paper, margins and themes
       markdown.rs         blocks to and from clipboard text
       edit/               Caret, Selection, Action, apply, undo
       math/               editing tree, text syntax, parser, Expr
@@ -462,7 +463,7 @@ These types are the contract between crates.
 **Document.** Plain data, and the only source of truth.
 
 ```rust
-struct Document { settings: Settings, blocks: Vec<Arc<Block>>, next_id: u64 }   // never without blocks
+struct Document { settings: Settings, design: Design, blocks: Vec<Arc<Block>>, next_id: u64 }   // never without blocks
 
 struct Block { id: BlockId, kind: BlockKind }
 struct BlockId(u64);                     // from next_id, never reused
@@ -492,10 +493,11 @@ enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
 - **Inline math and live values are one character** (TXT-03, TXT-04). The character is U+FFFC, which Unicode reserves for objects in text, and the format of its run says what to draw. The caret, Delete, copying and marks then need no special case. `Text::new` ensures that the character and the format always occur together.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **An image keeps the bytes of its file** (IMG-04), shared by all its copies and undo steps. `ImageStyle` is its width, in percent of the text width, and its side.
+- **`Design` is how the document looks:** its paper and margins (STY-01) and its theme (STY-02). It is apart from `Settings`, on which results depend, so a new theme calculates nothing again. Margins are whole micrometers and font sizes whole half points, so they are saved exactly.
 - **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -865,7 +867,8 @@ The crates below are the approved list; anything else needs your approval. `carg
 - **Tools:** rustfmt, clippy, cargo-deny, cargo-audit, cargo-llvm-cov (coverage), cargo-fuzz.
 - **Fonts** (chosen in M1-T5) are bundled as files, each with its license text. Licenses must allow redistribution, and GPL fonts are excluded (D14, MIT-compatible only).
   - **Text:** New Computer Modern 10, in Book, Book Italic, Bold and Bold Italic. Book is slightly heavier than Regular. GUST Font License.
-  - **Math:** New Computer Modern Math, Book weight. GUST Font License.
+  - **Sans text,** for themes: New Computer Modern Sans 10, in Book, Book Oblique, Bold and Bold Oblique, version 8.1.1 from CTAN. GUST Font License.
+  - **Math:** New Computer Modern Math, Book weight, in every theme. GUST Font License.
   - **Code:** DejaVu Sans Mono. Bitstream Vera license.
   - **Rationale:** in a rendered comparison, the user preferred New Computer Modern to Libertinus Serif and STIX Two. Its text and math match.
   - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so the feature stays off and the files are in `crates/layout/fonts/`.
@@ -1070,15 +1073,18 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Pages and PDF** come from one layout, so the preview and the export cannot differ (EXP-02). "Page n of N" is added after layout, when N is known.
 - **Equation numbers** (STY-04) are switched on or off for the whole document, and can be switched off for single math blocks. Section numbers are a setting of the document too. All are off by default.
 - **The date** in headers and the title block is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
-- **Theme fonts:** the present one, and New Computer Modern Sans if its license allows it.
+- **Theme fonts:** the present one and New Computer Modern Sans, whose license allows it.
 - **Before an export,** the app says how many errors, failed checks and excluded regions the document has.
 - **Before closing M5,** save a golden file of version 3 with everything M5 adds, as for versions 1 and 2 (FIL-02).
 
 - [x] M5-T1 Images: insert, paste, caption, resize, align (IMG-01 to IMG-04 images; SEC-06 SVG isolation; EDT-04 image paste).
   - **Speed:** in the caption of a photo of 12 million pixels, a keystroke takes 24 ms at most in a release build (PRF-03, ≤ 50 ms). Pasting that photo takes 0.3 s, during which the window waits.
   - **Accepted gaps:** files cannot be dropped on the window under Wayland, because winit 0.30.13 does not support it. Text in an SVG uses our fonts. Other programs get only the caption of a copied image.
-  - **Not tried yet** in a real window: the file dialog, pasting from another program, and dropping a file.
-- [ ] M5-T2 Themes and page setup (STY-01 paper, orientation, margins; STY-02 document-wide styles).
+  - **Tried** by the user in a real window on 2026-12-30, and found to work well.
+- [x] M5-T2 Themes and page setup (STY-01 paper, orientation, margins; STY-02 document-wide styles).
+  - **Themes:** Standard, Modern (sans) and Compact are starting points. Fonts, sizes, line spacing, colors and heading styles can then be changed for the document.
+  - **On screen** the text is as wide as on the page, and a page wider than the window scrolls sideways. The other margins show once there are pages (M5-T5).
+  - **Accepted gaps:** math has one font and black ink in every theme. A theme belongs to its document and cannot be saved for others.
 - [ ] M5-T3 Headers, footers and title block (STY-03 header and footer fields; STY-06 title block).
 - [ ] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).
 - [ ] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).

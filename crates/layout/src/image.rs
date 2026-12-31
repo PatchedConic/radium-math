@@ -7,6 +7,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 
 use image::{ExtendedColorType, ImageEncoder, ImageReader};
+use radium_core::design::{Design, PageSetup};
 use radium_core::doc::{BlockKind, Text};
 use radium_core::image::{Align, ImageData, ImageFormat, ImageStyle};
 use typst::foundations::{Bytes, Content, Derived, NativeElement, Smart};
@@ -17,38 +18,38 @@ use typst::syntax::Spanned;
 use typst::text::TextElem;
 use typst::visualize::{ExchangeFormat, ImageElem, RasterImage, SvgImage};
 
-use crate::block::{PAGE_WIDTH, contain};
-use crate::page::{MARGIN, text_size, typeset};
+use crate::block::{block_width, contain};
+use crate::page::{relative_size, typeset};
 use crate::positions::Area;
 
 /// More pixels are refused. Decoded, this many take up 200 MB.
 const MAX_PIXELS: u64 = 50_000_000;
 
-/// The tallest image in points, so that it fits on a page with its caption.
-const MAX_HEIGHT: f64 = 600.0;
+/// The room for the caption of the tallest image on a page, in points.
+const CAPTION_ROOM: f64 = 48.0;
 
 /// The size of a pixel in points, as in web browsers.
 const POINTS_PER_PIXEL: f64 = 0.75;
 
-/// The size of a caption, in points.
-const CAPTION_SIZE: f64 = 10.0;
+/// The size of a caption, as a share of that of the text.
+const CAPTION_SIZE: f64 = 10.0 / 11.0;
 
 /// The space between an image and its caption, in points.
 const CAPTION_GAP: f64 = 6.0;
 
-/// Makes a block of an image file. The error is a message for the user.
-pub fn read_image(bytes: Vec<u8>) -> Result<BlockKind, String> {
+/// Makes a block of an image file, for a page of this design. The error is a message for the user.
+pub fn read_image(bytes: Vec<u8>, design: &Design) -> Result<BlockKind, String> {
     let image = ImageData::new(bytes).ok_or("Only PNG, JPEG, WebP and SVG images can be used.")?;
     let image = Arc::new(image);
     contain(|| {
         let (width, _) = size(&image)?;
         // As large as in a web browser, if there is room.
-        let share = 100.0 * width * POINTS_PER_PIXEL / (PAGE_WIDTH - 2.0 * MARGIN);
+        let share = 100.0 * width * POINTS_PER_PIXEL / design.page.text_width();
         let style = ImageStyle::new(share.round().min(100.0) as u8, Align::default());
         // An SVG can still fail when its parts are read, for example at a link to
         // another file.
-        let content = with_caption(&image, style, Content::empty(), PAGE_WIDTH - 2.0 * MARGIN)?;
-        typeset(content, Some(PAGE_WIDTH)).map_err(|_| broken())?;
+        let content = with_caption(&image, style, Content::empty(), &design.page)?;
+        typeset(content, Some(block_width(&design.page)), &design.theme).map_err(|_| broken())?;
         Ok(BlockKind::Image {
             image,
             style,
@@ -59,7 +60,12 @@ pub fn read_image(bytes: Vec<u8>) -> Result<BlockKind, String> {
 
 /// Makes a block of an image from the clipboard: rows of red, green, blue and alpha
 /// bytes, not multiplied by alpha. It is stored as PNG.
-pub fn image_from_pixels(width: usize, height: usize, rgba: &[u8]) -> Result<BlockKind, String> {
+pub fn image_from_pixels(
+    width: usize,
+    height: usize,
+    rgba: &[u8],
+    design: &Design,
+) -> Result<BlockKind, String> {
     check_pixels(width as u64, height as u64)?;
     let mut png = Vec::new();
     let encoder = image::codecs::png::PngEncoder::new(&mut png);
@@ -68,7 +74,7 @@ pub fn image_from_pixels(width: usize, height: usize, rgba: &[u8]) -> Result<Blo
         let written = encoder.write_image(rgba, width, height, ExtendedColorType::Rgba8);
         written.map_err(|_| broken())
     })?;
-    read_image(png)
+    read_image(png, design)
 }
 
 fn broken() -> String {
@@ -154,20 +160,19 @@ fn check_svg(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The image and its caption, both at the same side. `room` is the width of the text
-/// in points.
+/// The image and its caption, both at the same side.
 pub(crate) fn with_caption(
     image: &Arc<ImageData>,
     style: ImageStyle,
     caption: Content,
-    room: f64,
+    page: &PageSetup,
 ) -> Result<Content, String> {
     let (width, height) = size(image)?;
     if !(width > 0.0 && height > 0.0) {
         return Err(broken());
     }
-    let wanted = room * f64::from(style.width) / 100.0;
-    let shown = wanted.min(MAX_HEIGHT * width / height);
+    let wanted = page.text_width() * f64::from(style.width) / 100.0;
+    let shown = wanted.min((page.text_height() - CAPTION_ROOM) * width / height);
     let bytes = Bytes::new(Shared(Arc::clone(image)));
     let loaded = Loaded::new(Spanned::detached(LoadSource::Bytes), bytes.clone());
     let source = Derived::new(DataSource::Bytes(bytes), loaded);
@@ -177,7 +182,7 @@ pub(crate) fn with_caption(
         Align::Center => HAlignment::Center,
         Align::Right => HAlignment::Right,
     };
-    let caption = ParElem::new(caption.set(TextElem::size, text_size(CAPTION_SIZE)));
+    let caption = ParElem::new(caption.set(TextElem::size, relative_size(CAPTION_SIZE)));
     let gap = Smart::Custom(Abs::pt(CAPTION_GAP).into());
     let row = |content: Content| {
         BlockElem::new()

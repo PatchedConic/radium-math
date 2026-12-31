@@ -8,6 +8,7 @@
 use std::ops::Range;
 
 use radium_core::calc::{Outcome, Shown};
+use radium_core::design::{Color, Theme};
 use radium_core::math::{BigOp, MathCaret, MathNode, MathRow, Part, Step, result_slot};
 use typst::foundations::{Content, IntoValue, NativeElement, Smart, SymbolElem};
 use typst::layout::{Abs, BlockElem, BoxElem, Frame, FrameItem, HElem, Rel};
@@ -19,7 +20,7 @@ use typst::text::{LinebreakElem, TextElem};
 use typst::visualize::Geometry;
 use typst_layout::Page;
 
-use crate::page::{MARGIN, Rgb, colored, part_index, span, text_size, typeset};
+use crate::page::{MARGIN, colored, part_index, relative_size, span, typeset};
 use crate::positions::{Area, CaretRect, Direction, Point};
 
 /// Drawn where a part is empty, or where a power or subscript has no base.
@@ -49,9 +50,9 @@ const MIDDLE_WEIGHT: f64 = 0.25;
 /// place before or after the box.
 const BOX_SIDE: f64 = 0.4;
 
-pub(crate) const ERROR_COLOR: Rgb = (0xb0, 0x1c, 0x1c);
-const PASS_COLOR: Rgb = (0x1a, 0x70, 0x30);
-pub(crate) const QUIET_COLOR: Rgb = (0x70, 0x70, 0x70);
+pub(crate) const ERROR_COLOR: Color = Color([0xb0, 0x1c, 0x1c]);
+const PASS_COLOR: Color = Color([0x1a, 0x70, 0x30]);
+pub(crate) const QUIET_COLOR: Color = Color([0x70, 0x70, 0x70]);
 
 /// The tree again, with the span index of everything that is drawn.
 struct Row {
@@ -301,7 +302,7 @@ impl Builder {
 
     /// What stands on the same line as the expression.
     fn beside(&mut self, outcome: &Outcome, before_slot: bool) -> Option<Content> {
-        let word = |text: &str, color: Rgb| {
+        let word = |text: &str, color: Color| {
             let text = colored(TextElem::packed(text), color);
             Some(Content::sequence([gap(CHECK_GAP), text]))
         };
@@ -880,7 +881,7 @@ fn other_part(part: Part, direction: Direction) -> Option<Part> {
 }
 
 /// The equation and what stands below it.
-fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String> {
+fn page(equation: Content, outcome: &Outcome, width: f64, theme: &Theme) -> Result<Page, String> {
     // A block equation draws fractions at full size, but Typst centers it. In a
     // box it stands at the left.
     let equation = EquationElem::new(equation).with_block(true).pack();
@@ -897,7 +898,7 @@ fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String
     let message = message.map(|(message, color)| {
         // Literal text again (SEC-01): a message can quote the document.
         let text = colored(TextElem::packed(message.as_str()), color);
-        let text = text.set(TextElem::size, text_size(MESSAGE_SIZE));
+        let text = text.set(TextElem::size, relative_size(MESSAGE_SIZE));
         BlockElem::new()
             .with_width(Smart::Custom(Rel::from(Abs::pt(width - 2.0 * MARGIN))))
             .with_body(Some(typst::layout::BlockBody::Content(
@@ -905,11 +906,15 @@ fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String
             )))
             .pack()
     });
-    typeset(Content::sequence([line].into_iter().chain(message)), None)
+    typeset(
+        Content::sequence([line].into_iter().chain(message)),
+        None,
+        theme,
+    )
 }
 
 /// The size of error messages, in points.
-const MESSAGE_SIZE: f64 = 9.0;
+const MESSAGE_SIZE: f64 = 9.0 / 11.0;
 
 /// A place where a new line begins, as an index into a row. The number of nodes in
 /// the row stands for the end, where the result follows.
@@ -928,7 +933,13 @@ struct Drawn {
 }
 
 /// Builds and draws the equation with the given line breaks.
-fn draw(row: &MathRow, outcome: &Outcome, width: f64, breaks: &[Break]) -> Result<Drawn, String> {
+fn draw(
+    row: &MathRow,
+    outcome: &Outcome,
+    width: f64,
+    theme: &Theme,
+    breaks: &[Break],
+) -> Result<Drawn, String> {
     let mut builder = Builder::default();
     let slot = result_slot(row);
     let mut beside = builder.beside(outcome, slot.is_some());
@@ -977,7 +988,7 @@ fn draw(row: &MathRow, outcome: &Outcome, width: f64, breaks: &[Break]) -> Resul
         // Typst lines up what follows these points, so every line is flush left.
         content = Content::sequence([AlignPointElem::shared().clone(), content]);
     }
-    let page = page(content, outcome, width)?;
+    let page = page(content, outcome, width, theme)?;
     let mut inks = vec![None; builder.spans];
     collect(&page.frame, 0.0, 0.0, &mut inks);
     // A result on a line of its own has no caret.
@@ -1014,8 +1025,9 @@ pub(crate) fn layout(
     row: &MathRow,
     outcome: &Outcome,
     width: f64,
+    theme: &Theme,
 ) -> Result<(Page, MathPositions), String> {
-    let drawn = draw(row, outcome, width, &[])?;
+    let drawn = draw(row, outcome, width, theme, &[])?;
     let right = drawn.page.frame.width().to_pt() - MARGIN;
     if right <= width - MARGIN {
         return Ok((drawn.page, drawn.positions));
@@ -1056,7 +1068,7 @@ pub(crate) fn layout(
     if breaks.is_empty() {
         return Ok((drawn.page, drawn.positions));
     }
-    let drawn = draw(row, outcome, width, &breaks)?;
+    let drawn = draw(row, outcome, width, theme, &breaks)?;
     Ok((drawn.page, drawn.positions))
 }
 

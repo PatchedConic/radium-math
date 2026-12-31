@@ -17,6 +17,7 @@ use eframe::egui::{
 };
 use radium_core::calc::Outcome;
 use radium_core::calc::notes::redefined;
+use radium_core::design::Design;
 use radium_core::doc::{Block, BlockId, BlockKind, Text};
 use radium_core::edit::{
     Action, Caret, Clip, Covered, History, Selection, State, TextKind, with_preedit,
@@ -24,7 +25,7 @@ use radium_core::edit::{
 use radium_core::image::{Align, ImageStyle};
 use radium_core::math::MathRow;
 use radium_layout::{
-    BlockContent, BlockLayout, Direction, MARGIN, PAGE_WIDTH, Point, Positions, image_from_pixels,
+    BlockContent, BlockLayout, Direction, MARGIN, Point, Positions, block_width, image_from_pixels,
     layout_block,
 };
 
@@ -37,7 +38,9 @@ use crate::unit_menu::{KeyResult, UnitMenu};
 const ZOOM: f32 = 1.6;
 
 /// The width of the text blocks on screen.
-const TEXT_WIDTH: f32 = PAGE_WIDTH as f32 * ZOOM;
+fn text_width(design: &Design) -> f32 {
+    block_width(&design.page) as f32 * ZOOM
+}
 
 /// The strip left of the text that holds the handles for moving blocks.
 const GUTTER: f32 = 32.0;
@@ -88,6 +91,7 @@ struct Source {
     block: Arc<Block>,
     number: Option<u32>,
     outcome: Outcome,
+    design: Design,
     pixels_per_point: f32,
 }
 
@@ -104,6 +108,7 @@ impl Cached {
             kind: &source.block.kind,
             number: source.number,
             outcome: &source.outcome,
+            design: &source.design,
         };
         let scale = f64::from(ZOOM * source.pixels_per_point);
         Cached {
@@ -141,6 +146,7 @@ impl View<'_> {
             block: Arc::clone(block_ref),
             number: self.numbers[block],
             outcome: outcome.unwrap_or(Outcome::Nothing),
+            design: self.state.doc.design,
             pixels_per_point: self.pixels_per_point,
         }
     }
@@ -158,6 +164,8 @@ pub struct Canvas {
     layouts: HashMap<BlockId, Cached>,
     /// The height of every block that has been laid out before.
     heights: HashMap<BlockId, f32>,
+    /// The design that the heights are for.
+    design: Design,
     /// The top of each block, and the bottom of the last.
     tops: Vec<f32>,
     /// The height of the visible area.
@@ -191,6 +199,7 @@ impl Canvas {
         Canvas {
             layouts: HashMap::new(),
             heights: HashMap::new(),
+            design: Design::default(),
             tops: Vec::new(),
             window_height: 0.0,
             preedit: None,
@@ -291,7 +300,7 @@ impl Canvas {
         let pixels = image.pixels().iter();
         let rgba: Vec<u8> = pixels.flat_map(Color32::to_srgba_unmultiplied).collect();
         let [width, height] = image.resolution();
-        let image = image_from_pixels(width, height, &rgba);
+        let image = image_from_pixels(width, height, &rgba, &history.state().doc.design);
         self.insert_image(history, image);
     }
 
@@ -359,6 +368,8 @@ impl Canvas {
             | Command::InsertImage
             | Command::ImageStyle
             | Command::Numbers
+            | Command::PageSetup
+            | Command::Theme
             | Command::Checks
             | Command::BlockNumbers
             | Command::New
@@ -707,7 +718,7 @@ impl Canvas {
         }
         ui.painter().rect_filled(ui.max_rect(), 0.0, DESK_COLOR);
         self.window_height = ui.available_height();
-        let mut area = ScrollArea::vertical().auto_shrink(false).animated(false);
+        let mut area = ScrollArea::both().auto_shrink(false).animated(false);
         if let Some(offset) = self.scroll_to.take() {
             area = area.vertical_scroll_offset(offset);
         }
@@ -738,6 +749,11 @@ impl Canvas {
             outcomes,
             pixels_per_point: ui.ctx().pixels_per_point(),
         };
+        let design = shown.doc.design;
+        if self.design != design {
+            self.design = design;
+            self.heights.clear();
+        }
         self.update_tops(&shown);
         let first = self.block_at(window.top());
         let old_top = self.tops[first];
@@ -752,17 +768,21 @@ impl Canvas {
         let end = if shift == 0.0 { 0.0 } else { window.bottom() };
         let page_height = bottom.max(window.height()).max(end);
         ui.set_min_height(page_height);
-        let left = content.left() + ((content.width() - TEXT_WIDTH) / 2.0).max(GUTTER);
+        // A wide page can be scrolled sideways.
+        let text_width = text_width(&design);
+        let page_width = (text_width + 2.0 * GUTTER).max(content.width());
+        ui.set_min_width(page_width);
+        let left = content.left() + (page_width - text_width) / 2.0;
         // Whole pixels, so that the pictures of the blocks are sharp.
         let snap = |x: f32| (x * view.pixels_per_point).round() / view.pixels_per_point;
         let origin = pos2(snap(left), content.top() - shift);
 
         let paper = Rect::from_min_size(
             pos2(origin.x - GUTTER, content.top()),
-            vec2(TEXT_WIDTH + 2.0 * GUTTER, page_height),
+            vec2(text_width + 2.0 * GUTTER, page_height),
         );
         ui.painter().rect_filled(paper, 0.0, PAPER_COLOR);
-        let whole = Rect::from_min_size(content.min, vec2(content.width(), page_height));
+        let whole = Rect::from_min_size(content.min, vec2(page_width, page_height));
         let response = ui.interact(whole, Self::id(), Sense::click_and_drag());
 
         let top_of = |tops: &[f32], block: usize| snap(origin.y + tops[block]);
@@ -772,7 +792,7 @@ impl Canvas {
             let corner = pos2(origin.x, top_of(&self.tops, block));
             self.show_block(ui, &view, block, corner);
             if redefined[block] {
-                let right = corner + vec2(TEXT_WIDTH - 4.0, 0.0);
+                let right = corner + vec2(text_width - 4.0, 0.0);
                 let align = egui::Align2::RIGHT_TOP;
                 let font = FontId::proportional(REDEFINED_SIZE);
                 ui.painter()
@@ -855,6 +875,7 @@ impl Canvas {
         let covered = view.state.selection.within(block);
         let is_math = view.state.doc.blocks[block].kind.math().is_some();
         let has_caret = view.state.selection.focus.block == block;
+        let text_width = text_width(&view.state.doc.design);
         let cached = self.layout(view, block);
         let pixels_per_point = view.pixels_per_point;
         let result = match &cached.layout {
@@ -874,7 +895,7 @@ impl Canvas {
             ui.painter().text(at, align, message, font, ERROR_COLOR);
         }
         let painter = ui.painter();
-        let whole = Rect::from_min_size(corner, vec2(TEXT_WIDTH, cached.height()));
+        let whole = Rect::from_min_size(corner, vec2(text_width, cached.height()));
         if covered == Covered::Whole {
             painter.rect_filled(whole, 0.0, SELECTION_COLOR);
         }
@@ -928,9 +949,9 @@ impl Canvas {
             None => Rect::from_min_size(corner, vec2(1.5, height)),
         };
         if self.reveal > 0 {
-            let wanted = bar.expand2(vec2(0.0, 12.0));
+            let wanted = bar.expand(12.0);
             let window = ui.clip_rect();
-            if window.top() <= wanted.top() && wanted.bottom() <= window.bottom() {
+            if window.contains_rect(wanted) {
                 self.reveal = 0;
             } else {
                 self.reveal -= 1;
@@ -1045,7 +1066,7 @@ impl Canvas {
                 Align::Right => CursorIcon::ResizeNeSw,
             });
         }
-        let room = TEXT_WIDTH - 2.0 * MARGIN as f32 * ZOOM;
+        let room = text_width(&view.state.doc.design) - 2.0 * MARGIN as f32 * ZOOM;
         if response.dragged()
             && let Some(pointer) = response.interact_pointer_pos()
         {
@@ -1086,7 +1107,7 @@ impl Canvas {
         let (top, bottom) = (self.tops[block], self.tops[block + 1]);
         let band = Rect::from_min_max(
             pos2(origin.x - GUTTER, origin.y + top),
-            pos2(origin.x + TEXT_WIDTH, origin.y + bottom),
+            pos2(origin.x + text_width(&state.doc.design), origin.y + bottom),
         );
         let handle = state.doc.blocks[block].id;
         let id = Id::unique(("handle", handle));
@@ -1142,7 +1163,10 @@ impl Canvas {
         }
         if let Some(top) = self.tops.get(to) {
             let y = origin.y + top;
-            let ends = [pos2(origin.x, y), pos2(origin.x + TEXT_WIDTH, y)];
+            let ends = [
+                pos2(origin.x, y),
+                pos2(origin.x + text_width(&history.state().doc.design), y),
+            ];
             ui.painter()
                 .line_segment(ends, Stroke::new(2.0, CARET_COLOR));
         }

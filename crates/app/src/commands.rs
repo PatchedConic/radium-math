@@ -42,6 +42,10 @@ pub enum Command {
     Units(UnitSystem),
     /// Asks for the number format of the document.
     Numbers,
+    /// Asks for the paper and the margins.
+    PageSetup,
+    /// Asks for the look of the whole document.
+    Theme,
     /// Shows or hides the list of checks.
     Checks,
     /// Shows or hides the substituted values of the selected math.
@@ -254,6 +258,10 @@ pub const MENUS: [Menu; 5] = [
         title: "Document",
         groups: &[
             &[entry(C::Checks, "List of checks", CTRL_ALT, Key::K)],
+            &[
+                entry(C::PageSetup, "Page setup…", CTRL_SHIFT, Key::P),
+                entry(C::Theme, "Theme…", CTRL_SHIFT, Key::T),
+            ],
             &[entry(C::Numbers, "Number format…", CTRL_ALT, Key::F)],
             &[
                 entry(C::Units(UnitSystem::Si), "SI units", CTRL_ALT, Key::S),

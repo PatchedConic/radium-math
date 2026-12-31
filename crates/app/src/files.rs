@@ -5,6 +5,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use radium_core::design::Design;
 use radium_core::doc::{BlockKind, Document};
 use radium_core::format::{self, MAX_FILE_SIZE};
 use radium_core::image::MAX_IMAGE_BYTES;
@@ -34,15 +35,15 @@ pub fn open(path: &Path) -> Result<Document, String> {
     format::read(&bytes).map_err(|error| failed(error.to_string()))
 }
 
-/// Reads an image and makes a block of it. The error is a message for the user.
-pub fn open_image(path: &Path) -> Result<BlockKind, String> {
+/// Reads an image and makes a block of it, for a page of this design. The error is a message for the user.
+pub fn open_image(path: &Path, design: &Design) -> Result<BlockKind, String> {
     let failed = |error: String| format!("{} was not inserted. {error}", name(path));
     let bytes = read(path, MAX_IMAGE_BYTES as u64).map_err(|error| failed(error.to_string()))?;
     if bytes.len() > MAX_IMAGE_BYTES {
         let limit = MAX_IMAGE_BYTES / (1024 * 1024);
         return Err(failed(format!("It is larger than {limit} MB.")));
     }
-    radium_layout::read_image(bytes).map_err(failed)
+    radium_layout::read_image(bytes, design).map_err(failed)
 }
 
 /// Reads a file, but at most one byte more than `limit`. That is enough to know that

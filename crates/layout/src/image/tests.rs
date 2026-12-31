@@ -2,11 +2,20 @@ use radium_core::calc::Outcome;
 use radium_core::edit::{Place, TextCaret};
 
 use super::*;
+use crate::page::MARGIN;
 use crate::{BlockContent, BlockLayout, layout_block};
+
+fn read(bytes: Vec<u8>) -> Result<BlockKind, String> {
+    read_image(bytes, &Design::default())
+}
+
+fn from_pixels(width: usize, height: usize, rgba: &[u8]) -> Result<BlockKind, String> {
+    image_from_pixels(width, height, rgba, &Design::default())
+}
 
 /// A red image.
 fn pixels(width: usize, height: usize) -> BlockKind {
-    image_from_pixels(width, height, &[200, 0, 0, 255].repeat(width * height)).unwrap()
+    from_pixels(width, height, &[200, 0, 0, 255].repeat(width * height)).unwrap()
 }
 
 fn parts(kind: &BlockKind) -> (&Arc<ImageData>, ImageStyle) {
@@ -21,6 +30,7 @@ fn lay_out(kind: &BlockKind) -> Result<BlockLayout, String> {
             kind,
             number: None,
             outcome,
+            design: &Design::default(),
         },
         1.0,
     )
@@ -37,7 +47,7 @@ fn styled(kind: &BlockKind, width: u8, align: Align, text: &str) -> BlockKind {
 fn svg(body: &str) -> Result<BlockKind, String> {
     let start = "<svg xmlns=\"http://www.w3.org/2000/svg\" \
                  xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"40\" height=\"20\">";
-    read_image(format!("{start}{body}</svg>").into_bytes())
+    read(format!("{start}{body}</svg>").into_bytes())
 }
 
 /// Stores a small image in another format.
@@ -55,7 +65,7 @@ fn img_01_every_format_can_be_shown() {
         image::ImageFormat::Jpeg,
         image::ImageFormat::WebP,
     ]
-    .map(|format| read_image(encoded(format)));
+    .map(|format| read(encoded(format)));
     let vector = svg("<rect width=\"40\" height=\"20\"/><text y=\"9\">a</text>");
     for kind in from_file.into_iter().chain([vector]) {
         let kind = kind.unwrap();
@@ -63,27 +73,23 @@ fn img_01_every_format_can_be_shown() {
         let ratio = (area.right - area.left) / (area.bottom - area.top);
         assert!((ratio - 2.0).abs() < 1e-6, "{kind:?}");
     }
-    assert!(
-        read_image(b"GIF89a".to_vec())
-            .unwrap_err()
-            .contains("Only PNG")
-    );
+    assert!(read(b"GIF89a".to_vec()).unwrap_err().contains("Only PNG"));
 }
 
 #[test]
 fn img_01_pasted_pixels_keep_their_colors() {
     let half_clear = [10, 20, 30, 128, 255, 255, 255, 0];
-    let kind = image_from_pixels(2, 1, &half_clear).unwrap();
+    let kind = from_pixels(2, 1, &half_clear).unwrap();
     let decoded = image::load_from_memory(parts(&kind).0.bytes()).unwrap();
     assert_eq!(decoded.to_rgba8().into_raw(), half_clear);
     // Too few bytes for the size.
-    assert!(image_from_pixels(2, 2, &half_clear).is_err());
-    assert!(image_from_pixels(0, 0, &[]).is_err());
+    assert!(from_pixels(2, 2, &half_clear).is_err());
+    assert!(from_pixels(0, 0, &[]).is_err());
 }
 
 #[test]
 fn img_03_the_width_is_kept_and_the_shape_too() {
-    let room = PAGE_WIDTH - 2.0 * MARGIN;
+    let room = 468.0;
     // 312 pixels are 234 points, half of the width of the text.
     let small = pixels(312, 78);
     assert_eq!(parts(&small).1, ImageStyle::new(50, Align::Center));
@@ -103,7 +109,7 @@ fn img_03_the_width_is_kept_and_the_shape_too() {
     }
     // A tall image still fits on a page.
     let area = lay_out(&pixels(400, 4000)).unwrap().image.unwrap();
-    assert!((area.bottom - area.top - MAX_HEIGHT).abs() < 1e-6);
+    assert!((area.bottom - area.top - 600.0).abs() < 1e-6);
     // Shapes so extreme that a side rounds to nothing.
     for (width, height) in [(60_000, 1), (1, 60_000)] {
         let layout = lay_out(&pixels(width, height)).unwrap();
@@ -126,7 +132,7 @@ fn img_02_the_caption_stands_below_the_image() {
                 let place = Place::Text(TextCaret::at(byte));
                 let rect = layout.positions.caret_rect(&place).unwrap();
                 assert!(rect.top > area.bottom, "{align:?} {text:?}");
-                assert!((MARGIN - 0.1..=PAGE_WIDTH).contains(&rect.x));
+                assert!((MARGIN - 0.1..=480.0).contains(&rect.x));
             }
             // A click on the image puts the caret in the caption.
             let click = crate::Point {
@@ -162,7 +168,7 @@ fn sec_06_an_svg_cannot_load_anything() {
     assert!(svg(&format!("<image href = '{png}'/>")).is_err());
     let entity =
         "<!DOCTYPE svg [<!ENTITY a \"data:\">]><svg xmlns=\"http://www.w3.org/2000/svg\"/>";
-    assert!(read_image(entity.into()).unwrap_err().contains("entities"));
+    assert!(read(entity.into()).unwrap_err().contains("entities"));
     // Scripts are ignored, and fonts inside the file are allowed.
     let harmless = "<script>alert(1)</script><style>@font-face{src:url(data:font/woff,x)}</style>\
                     <rect width=\"9\" height=\"9\" onclick=\"alert(1)\"/>&#955;&#0;&#xffffffff;";
@@ -179,7 +185,7 @@ fn sec_06_the_number_of_pixels_is_checked_before_decoding() {
     bytes[20..24].copy_from_slice(&60_000_u32.to_be_bytes());
     let head: Vec<u8> = bytes[12..29].to_vec();
     bytes[29..33].copy_from_slice(&crc32(&head).to_be_bytes());
-    let error = read_image(bytes.clone()).unwrap_err();
+    let error = read(bytes.clone()).unwrap_err();
     assert!(error.contains("60000 × 60000"), "{error}");
     // The same in a document that was opened.
     let kind = BlockKind::Image {
@@ -189,7 +195,7 @@ fn sec_06_the_number_of_pixels_is_checked_before_decoding() {
     };
     assert!(lay_out(&kind).is_err());
     assert!(
-        image_from_pixels(10_000, 10_000, &[])
+        from_pixels(10_000, 10_000, &[])
             .unwrap_err()
             .contains("million")
     );
@@ -215,12 +221,9 @@ fn sec_10_damaged_images_are_refused() {
     ] {
         let bytes = encoded(format);
         for end in [12, bytes.len() / 3] {
-            assert!(
-                read_image(bytes[..end].to_vec()).is_err(),
-                "{format:?} {end}"
-            );
+            assert!(read(bytes[..end].to_vec()).is_err(), "{format:?} {end}");
         }
     }
-    assert!(read_image(b"<svg".to_vec()).is_err());
-    assert!(read_image(b"<svg xmlns='http://www.w3.org/2000/svg' width='0'/>".to_vec()).is_err());
+    assert!(read(b"<svg".to_vec()).is_err());
+    assert!(read(b"<svg xmlns='http://www.w3.org/2000/svg' width='0'/>".to_vec()).is_err());
 }

@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{FileError, assets, damaged};
 use crate::calc::UnitSystem;
+use crate::design::{self, Color, Design, FontFamily, Margins, PageSetup};
 use crate::doc::{
     self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
     OBJECT, is_link_address,
@@ -23,6 +24,12 @@ const MAX_ID: u64 = 1 << 53;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Document {
     settings: Settings,
+    /// Left out for the usual page. Since version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<Page>,
+    /// Left out for the standard theme. Since version 3.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    theme: Option<Theme>,
     next_id: u64,
     blocks: Vec<Block>,
 }
@@ -33,6 +40,53 @@ struct Settings {
     units: Units,
     digits: Digits,
     notation: Notation,
+}
+
+/// The margins are in micrometers.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Page {
+    paper: Paper,
+    landscape: bool,
+    left: u32,
+    right: u32,
+    top: u32,
+    bottom: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Paper {
+    Letter,
+    A4,
+}
+
+/// Sizes are in half points.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Theme {
+    text_font: Font,
+    text_size: u8,
+    line_spacing: u8,
+    heading_font: Font,
+    heading_color: String,
+    headings: [HeadingStyle; 4],
+    link_color: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Font {
+    Serif,
+    Sans,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct HeadingStyle {
+    size: u8,
+    bold: bool,
+    italic: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -158,6 +212,7 @@ fn is_off(mark: &bool) -> bool {
 impl From<&doc::Document> for Document {
     fn from(doc: &doc::Document) -> Document {
         let doc::Settings { units, numbers } = doc.settings;
+        let Design { page, theme } = doc.design;
         let Numbers { digits, notation } = write_numbers(numbers);
         let settings = Settings {
             units: match units {
@@ -169,6 +224,8 @@ impl From<&doc::Document> for Document {
         };
         Document {
             settings,
+            page: (page != PageSetup::default()).then(|| write_page(page)),
+            theme: (theme != design::Theme::default()).then(|| write_theme(theme)),
             next_id: doc.next_id(),
             blocks: {
                 let files = assets(doc);
@@ -177,6 +234,97 @@ impl From<&doc::Document> for Document {
             },
         }
     }
+}
+
+fn write_page(page: PageSetup) -> Page {
+    let Margins {
+        left,
+        right,
+        top,
+        bottom,
+    } = page.margins;
+    Page {
+        paper: match page.paper {
+            design::Paper::Letter => Paper::Letter,
+            design::Paper::A4 => Paper::A4,
+        },
+        landscape: page.is_landscape,
+        left,
+        right,
+        top,
+        bottom,
+    }
+}
+
+fn read_page(page: Page) -> PageSetup {
+    PageSetup {
+        paper: match page.paper {
+            Paper::Letter => design::Paper::Letter,
+            Paper::A4 => design::Paper::A4,
+        },
+        is_landscape: page.landscape,
+        margins: Margins {
+            left: page.left,
+            right: page.right,
+            top: page.top,
+            bottom: page.bottom,
+        },
+    }
+}
+
+fn write_theme(theme: design::Theme) -> Theme {
+    let font = |font| match font {
+        FontFamily::Serif => Font::Serif,
+        FontFamily::Sans => Font::Sans,
+    };
+    let color = |Color([red, green, blue])| format!("#{red:02x}{green:02x}{blue:02x}");
+    Theme {
+        text_font: font(theme.text_font),
+        text_size: theme.text_size,
+        line_spacing: theme.line_spacing,
+        heading_font: font(theme.heading_font),
+        heading_color: color(theme.heading_color),
+        headings: theme.headings.map(|heading| HeadingStyle {
+            size: heading.size,
+            bold: heading.bold,
+            italic: heading.italic,
+        }),
+        link_color: color(theme.link_color),
+    }
+}
+
+fn read_theme(theme: Theme) -> Result<design::Theme, FileError> {
+    let font = |font| match font {
+        Font::Serif => FontFamily::Serif,
+        Font::Sans => FontFamily::Sans,
+    };
+    Ok(design::Theme {
+        text_font: font(theme.text_font),
+        text_size: theme.text_size,
+        line_spacing: theme.line_spacing,
+        heading_font: font(theme.heading_font),
+        heading_color: read_color(&theme.heading_color)?,
+        headings: theme.headings.map(|heading| design::HeadingStyle {
+            size: heading.size,
+            bold: heading.bold,
+            italic: heading.italic,
+        }),
+        link_color: read_color(&theme.link_color)?,
+    })
+}
+
+/// A color such as `#1a4fa0`.
+fn read_color(text: &str) -> Result<Color, FileError> {
+    let digits = text.strip_prefix('#').filter(|digits| {
+        let is_digit = |c: char| matches!(c, '0'..='9' | 'a'..='f');
+        digits.len() == 6 && digits.chars().all(is_digit)
+    });
+    let number = digits.and_then(|digits| u32::from_str_radix(digits, 16).ok());
+    let Some(number) = number else {
+        return damaged("a color of its theme is not valid");
+    };
+    let [_, red, green, blue] = number.to_be_bytes();
+    Ok(Color([red, green, blue]))
 }
 
 fn write_numbers(numbers: NumberFormat) -> Numbers {
@@ -343,6 +491,13 @@ impl Document {
             },
             numbers: read_numbers(Numbers { digits, notation })?,
         };
+        let design = Design {
+            page: file.page.map(read_page).unwrap_or_default(),
+            theme: file.theme.map(read_theme).transpose()?.unwrap_or_default(),
+        };
+        if design.clamped() != design {
+            return damaged("a size of its page or theme is not valid");
+        }
         if file.blocks.len() > MAX_BLOCKS {
             return Err(FileError::TooLarge);
         }
@@ -350,7 +505,7 @@ impl Document {
         let blocks = file.blocks.into_iter().map(read);
         let blocks = blocks.collect::<Result<_, _>>()?;
         let doc = if file.next_id <= MAX_ID {
-            doc::Document::from_saved(settings, blocks, file.next_id)
+            doc::Document::from_saved(settings, design, blocks, file.next_id)
         } else {
             None
         };

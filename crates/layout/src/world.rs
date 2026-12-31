@@ -21,15 +21,20 @@ pub struct BundledWorld {
 
 /// The names by which Typst knows the bundled fonts. It chooses the font for math
 /// itself: New Computer Modern Math.
-pub const TEXT_FONT: &str = "New Computer Modern";
+pub const SERIF_FONT: &str = "New Computer Modern";
+pub const SANS_FONT: &str = "New Computer Modern Sans";
 pub const CODE_FONT: &str = "DejaVu Sans Mono";
 
 /// The license of each font lies beside it (plan Section 18).
-const FONTS: [&[u8]; 6] = [
+const FONTS: [&[u8]; 10] = [
     include_bytes!("../fonts/NewCM10-Book.otf"),
     include_bytes!("../fonts/NewCM10-BookItalic.otf"),
     include_bytes!("../fonts/NewCM10-Bold.otf"),
     include_bytes!("../fonts/NewCM10-BoldItalic.otf"),
+    include_bytes!("../fonts/NewCMSans10-Book.otf"),
+    include_bytes!("../fonts/NewCMSans10-BookOblique.otf"),
+    include_bytes!("../fonts/NewCMSans10-Bold.otf"),
+    include_bytes!("../fonts/NewCMSans10-BoldOblique.otf"),
     include_bytes!("../fonts/NewCMMath-Book.otf"),
     include_bytes!("../fonts/DejaVuSansMono.ttf"),
 ];
@@ -95,7 +100,7 @@ mod tests {
     fn sty_02_every_font_is_found_by_its_name() {
         let families: Vec<_> = WORLD.book().families().map(|(name, _)| name).collect();
         assert_eq!(WORLD.fonts.len(), FONTS.len());
-        for name in [TEXT_FONT, CODE_FONT, "New Computer Modern Math"] {
+        for name in [SERIF_FONT, SANS_FONT, CODE_FONT, "New Computer Modern Math"] {
             assert!(families.contains(&name), "{name} not in {families:?}");
         }
     }

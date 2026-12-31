@@ -38,6 +38,10 @@ fn row(text: &str) -> MathRow {
     text.parse().unwrap()
 }
 
+fn lay_out(row: &MathRow, outcome: &Outcome, width: f64) -> Result<(Page, MathPositions), String> {
+    layout(row, outcome, width, &Theme::default())
+}
+
 fn positions(text: &str, width: f64) -> (MathRow, MathPositions) {
     let row = match text {
         // Not valid as saved text, but possible while editing.
@@ -47,7 +51,7 @@ fn positions(text: &str, width: f64) -> (MathRow, MathPositions) {
         }]),
         _ => row(text),
     };
-    let (_, positions) = layout(&row, &Outcome::Nothing, width).unwrap();
+    let (_, positions) = lay_out(&row, &Outcome::Nothing, width).unwrap();
     (row, positions)
 }
 
@@ -184,7 +188,7 @@ fn value(text: &str) -> Outcome {
 fn mth_03_the_result_stands_beside_the_expression() {
     let expression = row("F/A=");
     let width = |outcome: &Outcome| {
-        let (page, positions) = layout(&expression, outcome, WIDE).unwrap();
+        let (page, positions) = lay_out(&expression, outcome, WIDE).unwrap();
         assert_eq!(positions.stops.len(), expression.carets().len());
         (page.frame.width().to_pt(), page.frame.height().to_pt())
     };
@@ -208,7 +212,7 @@ fn mth_03_the_result_stands_beside_the_expression() {
     }
     // A message goes below, and wraps within the width.
     let message = "The units #do *not* fit. ".repeat(12);
-    let (page, _) = layout(&expression, &Outcome::Error(message), 480.0).unwrap();
+    let (page, _) = lay_out(&expression, &Outcome::Error(message), 480.0).unwrap();
     assert!(page.frame.height().to_pt() > bare.1 + 30.0);
     assert!(page.frame.width().to_pt() < 481.0);
 }
@@ -225,7 +229,7 @@ fn unt_03_the_number_stands_between_the_equals_sign_and_the_unit() {
         index: 0,
     };
     let place = |outcome: &Outcome| {
-        let (page, positions) = layout(&expression, outcome, WIDE).unwrap();
+        let (page, positions) = lay_out(&expression, outcome, WIDE).unwrap();
         assert_eq!(positions.stops.len(), expression.carets().len());
         for Stop { caret, rect } in &positions.stops {
             let y = (rect.top + rect.bottom) / 2.0;
@@ -250,10 +254,10 @@ fn unt_03_a_wide_equation_keeps_the_number_with_its_unit() {
     let mut slot_starts_a_line = false;
     for width in (200..480).step_by(20).map(f64::from) {
         let expression = row(&format!("y:={sum}={{MPa}}"));
-        let (page, positions) = layout(&expression, &value("123.4{MPa}"), width).unwrap();
+        let (page, positions) = lay_out(&expression, &value("123.4{MPa}"), width).unwrap();
         // No wider than the same equation with the default unit.
         let plain = row(&format!("y:={sum}="));
-        let (plain, _) = layout(&plain, &value("123.4{MPa}"), width).unwrap();
+        let (plain, _) = lay_out(&plain, &value("123.4{MPa}"), width).unwrap();
         let limit = plain.frame.width().to_pt().max(width);
         assert!(page.frame.width().to_pt() <= limit + 0.01, "{width}");
         assert_eq!(positions.stops.len(), expression.carets().len());
@@ -279,7 +283,7 @@ fn exp_02_a_wide_equation_breaks_at_operators() {
         (480.0, value("123.4{MPa}")),
         (200.0, value("123.4{MPa}")),
     ] {
-        let (page, positions) = layout(&expression, &outcome, width).unwrap();
+        let (page, positions) = lay_out(&expression, &outcome, width).unwrap();
         assert!(page.frame.width().to_pt() <= width + 0.01);
         assert!(positions.breaks.len() >= 2);
         for &at in &positions.breaks {
@@ -344,7 +348,7 @@ fn sec_05_the_deepest_expression_lays_out() {
 #[test]
 fn sec_01_typst_code_in_a_message_stays_literal() {
     let message = Outcome::Error("#panic() $x$ *a*".into());
-    assert!(layout(&row("a"), &message, 480.0).is_ok());
+    assert!(lay_out(&row("a"), &message, 480.0).is_ok());
 }
 
 /// A value with the expression that led to it.
@@ -362,9 +366,9 @@ fn with_work(result: &str, work: &str) -> Outcome {
 fn mth_10_the_work_stands_between_the_expression_and_the_result() {
     for text in ["σ:=F/A=", "σ:=F/A={MPa}"] {
         let expression = row(text);
-        let (plain, _) = layout(&expression, &value("5{MPa}"), WIDE).unwrap();
+        let (plain, _) = lay_out(&expression, &value("5{MPa}"), WIDE).unwrap();
         let outcome = with_work("5{MPa}", "(10{N})/(2{mm^2})");
-        let (page, positions) = layout(&expression, &outcome, WIDE).unwrap();
+        let (page, positions) = lay_out(&expression, &outcome, WIDE).unwrap();
         assert!(page.frame.width() > plain.frame.width(), "{text}");
         // On the same line, though the values can be a little taller.
         let taller = page.frame.height() - plain.frame.height();
@@ -380,7 +384,7 @@ fn mth_10_the_work_stands_between_the_expression_and_the_result() {
         pass: true,
         work: None,
     };
-    let width = |outcome| layout(&row("σ<F"), outcome, WIDE).unwrap().0.frame.width();
+    let width = |outcome| lay_out(&row("σ<F"), outcome, WIDE).unwrap().0.frame.width();
     assert!(width(&check) > width(&bare));
 }
 
@@ -394,7 +398,7 @@ fn mth_10_wide_work_breaks_at_operators() {
         let expression = row(&text);
         for width in (200..600).step_by(40).map(f64::from) {
             let outcome = with_work("5{MPa}", &sum("12.5{MPa}*3.25"));
-            let (page, positions) = layout(&expression, &outcome, width).unwrap();
+            let (page, positions) = lay_out(&expression, &outcome, width).unwrap();
             assert!(page.frame.width().to_pt() <= width + 0.01, "{width}");
             assert_eq!(positions.stops.len(), expression.carets().len());
             for Stop { caret, rect } in &positions.stops {

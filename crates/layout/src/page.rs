@@ -5,26 +5,30 @@
 
 use std::num::NonZeroU64;
 
+use radium_core::design::{self, HalfPoints, Theme};
 use typst::World;
 use typst::comemo::Track;
 use typst::engine::{Engine, Route, Sink, Traced};
 use typst::foundations::{Content, Smart, StyleChain};
 use typst::introspection::{EmptyIntrospector, Introspector};
-use typst::layout::{Abs, Length, Margin, PageElem, Sides};
+use typst::layout::{Abs, Em, Length, Margin, PageElem, Sides};
+use typst::model::ParElem;
 use typst::syntax::Span;
 use typst::text::{FontFamily, FontList, TextElem, TextSize};
 use typst::utils::Protected;
 use typst::visualize::Color;
 use typst_layout::{Page, layout_document};
 
-use crate::world::{TEXT_FONT, WORLD};
+use crate::world::{SANS_FONT, SERIF_FONT, WORLD};
 
 /// Blank border around a block in Typst points (1/72 inch), so that the caret
 /// at its edges is not cut off.
 pub const MARGIN: f64 = 6.0;
 
-/// The size of ordinary text, in points.
-pub(crate) const TEXT_SIZE: f64 = 11.0;
+/// Typst's own distance between the ink of two lines, and that between their
+/// baselines, both as shares of the font size.
+const LEADING: f64 = 0.65;
+const LINE: f64 = 1.33;
 
 /// Span numbers 0 and 1 are reserved by Typst.
 const FIRST_SPAN_NUMBER: u64 = 2;
@@ -48,15 +52,16 @@ pub(crate) fn part_index(span: Span) -> Option<usize> {
 /// Lays out `body` on one page as tall as its content. `width` is in Typst
 /// points and includes the margins. Without it, the page is as wide as the
 /// content.
-pub(crate) fn typeset(body: Content, width: Option<f64>) -> Result<Page, String> {
+pub(crate) fn typeset(body: Content, width: Option<f64>, theme: &Theme) -> Result<Page, String> {
     let margin = Smart::Custom(Abs::pt(MARGIN).into());
     let width = width.map_or(Smart::Auto, |width| {
         Smart::Custom(Length::from(Abs::pt(width)))
     });
-    let fonts = FontList(vec![FontFamily::new(TEXT_FONT)]);
+    let more = f64::from(theme.line_spacing) / 100.0 - 1.0;
     let body = body
-        .set(TextElem::font, fonts)
-        .set(TextElem::size, text_size(TEXT_SIZE))
+        .set(TextElem::font, font(theme.text_font))
+        .set(TextElem::size, text_size(points(theme.text_size)))
+        .set(ParElem::leading, Em::new(LEADING + more * LINE).into())
         .set(PageElem::width, width)
         .set(PageElem::height, Smart::Auto)
         .set(
@@ -71,14 +76,28 @@ pub(crate) fn typeset(body: Content, width: Option<f64>) -> Result<Page, String>
     page.ok_or_else(|| "layout made no page".into())
 }
 
+pub(crate) fn font(family: design::FontFamily) -> FontList {
+    let name = match family {
+        design::FontFamily::Serif => SERIF_FONT,
+        design::FontFamily::Sans => SANS_FONT,
+    };
+    FontList(vec![FontFamily::new(name)])
+}
+
+pub(crate) fn points(size: HalfPoints) -> f64 {
+    f64::from(size) / 2.0
+}
+
+/// A size as a share of that of the text around it.
+pub(crate) fn relative_size(share: f64) -> TextSize {
+    TextSize(Em::new(share).into())
+}
+
 pub(crate) fn text_size(points: f64) -> TextSize {
     TextSize(Abs::pt(points).into())
 }
 
-/// Red, green and blue.
-pub(crate) type Rgb = (u8, u8, u8);
-
-pub(crate) fn colored(content: Content, (r, g, b): Rgb) -> Content {
+pub(crate) fn colored(content: Content, design::Color([r, g, b]): design::Color) -> Content {
     content.set(TextElem::fill, Color::from_u8(r, g, b, u8::MAX).into())
 }
 
