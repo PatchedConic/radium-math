@@ -55,6 +55,9 @@ pub enum BlockKind {
     Math(MathRow),
 }
 
+/// A document with more blocks is not saved or opened: about 5,000 pages.
+pub const MAX_BLOCKS: usize = 100_000;
+
 pub const MAX_HEADING_LEVEL: u8 = 4;
 pub const MAX_LIST_DEPTH: u8 = 8;
 

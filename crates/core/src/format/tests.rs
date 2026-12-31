@@ -205,6 +205,21 @@ fn sec_10_a_file_with_a_changed_byte_is_refused() {
     }
 }
 
+#[test]
+fn sec_10_a_document_too_large_to_open_is_not_written() {
+    use crate::doc::MAX_BLOCKS;
+    let blocks = |count: usize| std::iter::repeat_n(BlockKind::default(), count);
+    let most = Document::new(Default::default(), blocks(MAX_BLOCKS));
+    assert_eq!(read(&write(&most).unwrap()), Ok(most));
+    let more = Document::new(Default::default(), blocks(MAX_BLOCKS + 1));
+    assert_eq!(write(&more), Err(FileError::TooLarge));
+    // A paste cannot make one.
+    let state = crate::edit::State::new(Document::default());
+    let paste: Vec<_> = blocks(MAX_BLOCKS).collect();
+    assert!(state.check_paste(&paste).is_err());
+    assert_eq!(state.check_paste(&paste[1..]), Ok(()));
+}
+
 proptest! {
     /// Every document that editing can make is saved without loss.
     #[test]

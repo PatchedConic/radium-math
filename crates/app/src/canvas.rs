@@ -266,7 +266,11 @@ impl Canvas {
             Some(clip) => Ok(clip.blocks.clone()),
             None => history.state().read_clip(&text),
         };
-        match blocks {
+        let checked = blocks.and_then(|blocks| {
+            history.state().check_paste(&blocks)?;
+            Ok(blocks)
+        });
+        match checked {
             Ok(blocks) => self.act(history, Action::Paste(blocks)),
             Err(message) => self.notify(message),
         }

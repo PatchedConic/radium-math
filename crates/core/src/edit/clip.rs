@@ -2,6 +2,7 @@
 //! it into text for the clipboard, and back.
 
 use super::{BlockKind, Caret, Covered, MathEdit, Place, State, Text};
+use crate::doc::MAX_BLOCKS;
 use crate::markdown;
 use crate::math::MathRow;
 
@@ -70,6 +71,16 @@ impl State {
             blocks = vec![BlockKind::Math(row)];
         }
         Ok(blocks)
+    }
+
+    /// Refuses blocks that would make the document too large to save.
+    pub fn check_paste(&self, blocks: &[BlockKind]) -> Result<(), String> {
+        if self.doc.blocks.len() + blocks.len() > MAX_BLOCKS {
+            return Err(format!(
+                "This is too much to paste: a document can have at most {MAX_BLOCKS} blocks."
+            ));
+        }
+        Ok(())
     }
 
     /// Replaces the selection by blocks. The first and last join the text around

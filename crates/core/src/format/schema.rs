@@ -5,11 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{FileError, damaged};
 use crate::calc::UnitSystem;
-use crate::doc::{self, BlockId, BlockKind, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, is_link_address};
+use crate::doc::{
+    self, BlockId, BlockKind, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, is_link_address,
+};
 use crate::numfmt::{self, NumberFormat};
-
-/// More than this does not open: about 5,000 pages.
-const MAX_BLOCKS: usize = 100_000;
 
 /// Beyond this, JSON numbers are not exact in every program.
 const MAX_ID: u64 = 1 << 53;

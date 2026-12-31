@@ -13,7 +13,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use self::archive::Entry;
-use crate::doc::Document;
+use crate::doc::{Document, MAX_BLOCKS};
 
 /// The version of the layout and schema that this app writes.
 const SCHEMA_VERSION: u32 = 1;
@@ -75,6 +75,10 @@ struct Manifest {
 }
 
 pub fn write(doc: &Document) -> Result<Vec<u8>, FileError> {
+    // It could not be opened again.
+    if doc.blocks.len() > MAX_BLOCKS {
+        return Err(FileError::TooLarge);
+    }
     let manifest = to_json(&Manifest {
         format: FORMAT_NAME.into(),
         schema_version: SCHEMA_VERSION,
