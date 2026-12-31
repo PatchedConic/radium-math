@@ -190,6 +190,100 @@ fn fil_02_a_file_of_version_2_still_opens() {
     assert_eq!(document(&write(&sample_2()).unwrap()), document(bytes));
 }
 
+/// Two red pixels, as a whole file.
+#[rustfmt::skip]
+const RED_PNG: [u8; 72] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0, 123, 64, 232, 221, 0, 0, 0, 15, 73, 68, 65, 84, 120, 218, 99, 56, 97, 99, 115, 194, 198, 6, 0, 9, 223, 2, 129, 80, 143, 199, 195, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+/// Everything that version 3 added.
+fn sample_3() -> Document {
+    use crate::design::{Design, MILLIMETER, Margins, Numbering, PageSetup, Paper, THEMES};
+    use crate::doc::Inline;
+    use crate::edit::{Action, State, apply};
+    use crate::image::{Align, ImageData, ImageStyle};
+    use crate::info::Info;
+    let top = Action::MoveToEnd {
+        forward: false,
+        extend: false,
+    };
+    let margins = Margins {
+        left: 21 * MILLIMETER,
+        ..PageSetup::default().margins
+    };
+    let mut state = State::new(sample_2());
+    for action in [
+        Action::SetPage(PageSetup {
+            paper: Paper::A4,
+            is_landscape: true,
+            margins,
+        }),
+        Action::SetTheme(THEMES[1].1),
+        Action::SetNumbering(Numbering {
+            equations: true,
+            figures: false,
+            sections: Some(1),
+        }),
+        Action::SetInfo(Box::new(Info {
+            title: "Bracket".into(),
+            number: "C-12".into(),
+            revision: "B".into(),
+            author: "A".into(),
+            checker: "C".into(),
+            date: "2026-12-30".into(),
+            header: ["{title}".into(), String::new(), "{number}".into()],
+            footer: [
+                String::new(),
+                "Page {page} of {pages}".into(),
+                String::new(),
+            ],
+        })),
+        top,
+        Action::InsertBlock(BlockKind::Image {
+            image: Arc::new(ImageData::new(RED_PNG.to_vec()).unwrap()),
+            style: ImageStyle::new(100, Align::Left),
+            caption: Text::default(),
+        }),
+        Action::SetImageStyle(ImageStyle {
+            width: 40,
+            align: Align::Right,
+        }),
+        Action::Type("The bracket".into()),
+        Action::InsertBlock(BlockKind::from("a:=1".parse::<MathRow>().unwrap())),
+        Action::SetComment("Shigley's, Eq. 3-68".into()),
+        Action::InsertBlock(BlockKind::from("b:=2".parse::<MathRow>().unwrap())),
+        Action::SetNumbered(false),
+        Action::SetExcluded(true),
+        Action::InsertBlock(BlockKind::default()),
+        Action::TogglePageBreak,
+        Action::Type("See ".into()),
+    ] {
+        state = apply(&state, action);
+    }
+    let first = |state: &State, found: fn(&BlockKind) -> bool| {
+        let mut blocks = state.doc.blocks.iter();
+        blocks.position(|block| found(&block.kind)).unwrap()
+    };
+    let equation = first(&state, |kind| kind.comment().is_some_and(|c| !c.is_empty()));
+    let target = Inline::Reference(state.doc.blocks[equation].id);
+    state = apply(&state, Action::SetInline(target));
+    let heading = first(&state, |kind| matches!(kind, BlockKind::Heading { .. }));
+    state = apply(&state, Action::ToggleCollapsed(heading));
+    let doc = state.doc;
+    assert!(doc.design != Design::default());
+    assert!(doc.blocks.iter().any(|block| block.is_collapsed));
+    assert!(doc.blocks.iter().any(|block| block.is_excluded));
+    assert!(doc.blocks.iter().any(|block| block.starts_page));
+    doc
+}
+
+/// As for version 1.
+#[test]
+fn fil_02_a_file_of_version_3_still_opens() {
+    let bytes = include_bytes!("../../../../tests/golden/files/v3.rmath");
+    assert_eq!(read(bytes).unwrap(), sample_3());
+    let document = |bytes: &[u8]| archive::read(bytes, 3).unwrap()[1].content.to_vec();
+    assert_eq!(document(&write(&sample_3()).unwrap()), document(bytes));
+}
+
 #[test]
 fn fil_02_a_newer_version_is_refused_with_its_name() {
     let manifest = r#"{ "format": "radium-math", "schemaVersion": 4, "appVersion": "3.0\n!",

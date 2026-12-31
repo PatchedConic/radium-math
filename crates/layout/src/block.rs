@@ -27,7 +27,7 @@ pub struct BlockContent<'a> {
     pub kind: &'a BlockKind,
     /// The number drawn with the block, such as `3.` or `Figure 3:`.
     pub number: Option<&'a str>,
-    /// What the references in its text show. `None` for one that leads nowhere.
+    /// What the references in its text show, as in `numbering::Numbers`.
     pub references: &'a [(BlockId, Option<String>)],
     /// What to show beside a math block, or the live values in a text.
     pub outcome: &'a Outcome,

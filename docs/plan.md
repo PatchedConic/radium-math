@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: close M5
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: close M5 (list at the end of its section)
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -1096,7 +1096,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **The date** in headers is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
 - **Theme fonts:** the present one and New Computer Modern Sans, whose license allows it.
 - **Before an export,** the app says how many errors, failed checks and excluded regions the document has.
-- **Before closing M5,** save a golden file of version 3 with everything M5 adds, as for versions 1 and 2 (FIL-02).
+- **`tests/golden/files/v3.rmath`** holds everything that file version 3 added, as for versions 1 and 2 (FIL-02).
+- **Speed after all tasks,** in a release build with numbering on: the longest keystroke in about 44 pages takes 13 ms, and the pages follow after 7 ms (PRF-03, ≤ 50 ms).
 
 - [x] M5-T1 Images: insert, paste, caption, resize, align (IMG-01 to IMG-04 images; SEC-06 SVG isolation; EDT-04 image paste).
   - **Speed:** in the caption of a photo of 12 million pixels, a keystroke takes 24 ms at most in a release build (PRF-03, ≤ 50 ms). Pasting that photo takes 0.3 s, during which the window waits.
@@ -1130,6 +1131,13 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
   - **Comment on this equation…** (Ctrl+Alt+M) takes one line of at most 500 characters. It stands below the equation at the right, small and gray, on the canvas and on the page. An equation without a number can have one too.
   - **Accepted gap:** a comment is plain text. It is lost when math is copied to another program.
+
+**To close M5:**
+
+- [ ] **Exit criterion:** the user judges the exported Maxwell analysis fit to hand to a checker.
+- [ ] CI passes on all three systems. This needs a push, which the user allows.
+- [ ] **Review** in a fresh session.
+- [ ] The user tries what no test covers in a real window: the dialogs, the preview, and the marks of collapsed and excluded blocks.
 
 ### M6 Release
 

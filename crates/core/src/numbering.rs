@@ -2,7 +2,7 @@
 //! the references to them show. They follow from the document, so they are never saved
 //! (FIL-03).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::design::Numbering;
 use crate::doc::{Block, BlockId, BlockKind, Document, Inline, MAX_HEADING_LEVEL, OBJECT, Text};
@@ -12,9 +12,17 @@ use crate::doc::{Block, BlockId, BlockKind, Document, Inline, MAX_HEADING_LEVEL,
 pub struct Numbers {
     /// Drawn with the block: `3.`, `1.2`, `(3)` or `Figure 3:`.
     pub own: Option<String>,
-    /// What each reference in its text shows. `None` if its target has no number, or is
-    /// gone.
-    pub references: Vec<(BlockId, Option<String>)>,
+    pub references: References,
+}
+
+/// What references show, in the order of their targets, so that they are found fast even
+/// in a hostile file. `None` if the target has no number, or is gone.
+pub type References = Vec<(BlockId, Option<String>)>;
+
+/// What a reference to this block shows.
+pub fn name_of(references: &[(BlockId, Option<String>)], id: BlockId) -> Option<&str> {
+    let place = references.binary_search_by_key(&id, |(id, _)| *id).ok()?;
+    references[place].1.as_deref()
 }
 
 /// Something that a reference can lead to.
@@ -100,7 +108,9 @@ pub fn numbers(doc: &Document) -> Vec<Numbers> {
     // A reference can stand above its target.
     for (block, numbers) in doc.blocks.iter().zip(&mut found) {
         let targets = block.kind.text().into_iter().flat_map(Text::references);
-        numbers.references = targets.map(|id| (id, names.get(&id).cloned())).collect();
+        let targets: BTreeSet<BlockId> = targets.collect();
+        let named = targets.into_iter().map(|id| (id, names.get(&id).cloned()));
+        numbers.references = named.collect();
     }
     found
 }
@@ -138,8 +148,7 @@ pub fn spelled_out(text: &Text, references: &[(BlockId, Option<String>)]) -> Tex
         let end = start + run.text.len();
         let mut part = text.slice(start..end);
         if let Some(Inline::Reference(id)) = run.format.inline {
-            let name = references.iter().find(|(other, _)| *other == id);
-            let name = name.and_then(|(_, name)| name.as_deref()).unwrap_or("?");
+            let name = name_of(references, id).unwrap_or("?");
             let mut format = run.format.clone();
             format.inline = None;
             let count = run.text.chars().count();
@@ -248,6 +257,28 @@ mod tests {
             ("Equation (2)", "x"),
         ];
         assert_eq!(names, expected);
+    }
+
+    #[test]
+    fn sec_05_many_references_are_found_fast() {
+        let kinds = (0..20_000).map(|_| reference(BlockId(1)));
+        let mut doc = document(kinds.collect(), false, Some(1));
+        doc.blocks[0] = doc.new_block(heading(1));
+        // Each leads somewhere else.
+        for index in 1..doc.blocks.len() {
+            let target = reference(doc.blocks[index - 1].id);
+            std::sync::Arc::make_mut(&mut doc.blocks[index]).kind = target;
+        }
+        let start = std::time::Instant::now();
+        let mut all: References = Vec::new();
+        numbers(&doc)
+            .into_iter()
+            .for_each(|n| all.extend(n.references));
+        all.sort();
+        for block in &doc.blocks {
+            block.kind.text().map(|text| spelled_out(text, &all));
+        }
+        assert!(start.elapsed().as_secs() < 5);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::doc::MAX_BLOCKS;
 use crate::image::{MAX_IMAGE_BYTES, MAX_IMAGES, add_distinct};
 use crate::markdown;
 use crate::math::MathRow;
-use crate::numbering;
+use crate::numbering::{self, References};
 
 /// More text than this is not pasted: about 1,000 pages.
 pub const MAX_PASTE: usize = 4 * 1024 * 1024;
@@ -82,7 +82,9 @@ impl State {
             }
         }
         let numbers = numbering::numbers(&self.doc);
-        let references: Vec<_> = numbers.into_iter().flat_map(|n| n.references).collect();
+        let mut references: References = numbers.into_iter().flat_map(|n| n.references).collect();
+        references.sort();
+        references.dedup();
         let mut words = blocks.clone();
         for text in words.iter_mut().filter_map(BlockKind::text_mut) {
             if text.references().next().is_some() {

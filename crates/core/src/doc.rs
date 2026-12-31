@@ -13,7 +13,7 @@ use crate::math::{MathRow, plain_name};
 use crate::numfmt::NumberFormat;
 
 /// A block's permanent number (FIL-04).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct BlockId(pub u64);
 
 #[derive(Debug, Clone, PartialEq, Eq)]

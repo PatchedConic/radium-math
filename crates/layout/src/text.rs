@@ -8,6 +8,7 @@ use radium_core::calc::Outcome;
 use radium_core::design::Theme;
 use radium_core::doc::{BlockKind, Format, Inline, OBJECT, Text, TextScript};
 use radium_core::math::MathRow;
+use radium_core::numbering::name_of;
 use typst::foundations::{Content, NativeElement, Smart};
 use typst::layout::{Abs, BoxElem, Em, HAlignment, HElem, PadElem, Sizing};
 use typst::model::{Destination, LinkElem, ParElem, Url};
@@ -153,8 +154,7 @@ fn object(inline: &Inline, block: BlockContent, piece: usize) -> Content {
     match inline {
         Inline::Math(row) => math::inline(row, piece),
         Inline::Reference(id) => {
-            let found = block.references.iter().find(|(other, _)| other == id);
-            let name = found.and_then(|(_, name)| name.as_deref());
+            let name = name_of(block.references, *id);
             let text = TextElem::packed(name.unwrap_or("?")).spanned(span(piece));
             // In a box it never breaks, like a letter.
             let text = BoxElem::new().with_body(Some(text)).pack();
