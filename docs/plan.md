@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (CI, file dialog and browser on a real desktop)
+Dec 30, 2026 · Isaiah Ware · Status: M3 closed · Next task: M4-T1
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -958,14 +958,14 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M3-T11 `=` at the end of a definition shows its value; `:` types `:=` (MTH-01 natural-notation entry; MTH-03 result beside expression). Asked for by the user before the M3 review.
 - [x] M3-T12 Display unit of a result, typed in the math block (UNT-03 display unit). Moved from M4-T2.
 
-**State on 2026-12-26.** T1 to T12 are done.
+**Closed on 2026-12-30.** T1 to T12 are done, and the review found no gap that is still open.
 
 - **Works in the window:** typing, math entry with live results, typed Markdown, copy and paste, marks, headings, lists, selection, undo, and moving blocks by key or by dragging a handle. Checked under X11 in WSL only.
 - **Exit criterion:** met under X11 in WSL. A document was written, saved and opened again, and another was recovered after `kill -9`.
 - **Typing speed** (PRF-03, ≤ 50 ms): 1 ms per keystroke at the median and 15 ms at most, in a 50-page document with 201 math blocks, in a release build in WSL. This covers the app's own work, from the key to the finished image, in a window of 960 × 600 pixels without a screen. It leaves out the graphics card and the wait for the screen, up to 17 ms at 60 Hz. Repeat it with `cargo test --release -p radium-app prf_03 -- --ignored --nocapture`.
-- **Not tested:** a real file dialog, because the dialog service of this WSL cannot open a window. A stand-in for `zenity` worked. Opening a real browser is untested too.
 - **Review on 2026-12-30:** it found five gaps, all fixed: "Don't save" followed by Open, three security advisories in zbus and zvariant, a panic while drawing a block, a paste too large to save, and blocks with only invisible characters. The other checks passed on Fedora.
-- **Still open:** CI on all three systems with these fixes, and a try of the file dialog and the browser on a real desktop.
+- **After the fixes:** the user reported on 2026-12-30 that CI passed and that the app works on the Fedora desktop.
+- **Moves on:** the Fedora Wayland test above has no recorded result for its five runs, so it stays open until M6-T6 at the latest.
 - **Windows build in CI:** each push also builds `radium-app.exe`, kept for 14 days under "Artifacts" on the run's page. The user asked for this part of M6-T5 (portable builds) early, to try the app on Windows.
 
 ### M4 Engineering completeness
@@ -1017,3 +1017,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-25: Stopped M3 after T3. Its section records what works, what is untested, and the planned approach for T4 to T10.
 - 2026-12-26: Continued M3. The file format uses our own zip code instead of the `zip` crate, because of security advisories (Section 17). D8 (one zip file) is unchanged.
 - 2026-12-26: The user added two tasks to M3 before its review. M3-T11 changes D12 (math syntax): a definition can end with `=` to show its value, so that no second math block is needed. M3-T12 takes the display unit (UNT-03) from M4-T2.
+- 2026-12-30: Reviewed M3 and closed it. Fixed the five gaps listed in its section. No decision changed. The Fedora Wayland test stays open.
