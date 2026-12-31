@@ -661,6 +661,7 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
             .prop_map(Action::InsertTemplate),
         1 => prop::sample::select(vec![UnitSystem::Si, UnitSystem::UsCustomary])
             .prop_map(Action::SetUnits),
+        2 => Just(Action::TogglePageBreak),
         1 => prop::sample::select(THEMES.to_vec())
             .prop_map(|(_, theme)| Action::SetTheme(theme)),
         1 => any::<(bool, u32)>().prop_map(|(is_landscape, left)| {
@@ -686,6 +687,74 @@ fn sty_02_page_and_theme_are_steps_to_undo() {
     assert_eq!(history.state().doc.design.page, PageSetup::default());
     history.undo();
     assert_eq!(history.state().doc.design, Design::default());
+}
+
+/// The blocks as `lines` gives them, with `|` for a page break above.
+fn paged(state: &State) -> Vec<String> {
+    let blocks = lines(state).into_iter().zip(&state.doc.blocks);
+    let mark = |starts_page| if starts_page { "|" } else { "" };
+    blocks
+        .map(|(line, block)| format!("{}{line}", mark(block.starts_page)))
+        .collect()
+}
+
+#[test]
+fn sty_07_a_page_break_splits_text_and_moves_whole_blocks() {
+    for (blocks, caret, expected) in [
+        (&["ab", "c"][..], t(0, 1), &["a", "|b", "c"][..]),
+        (&["ab", "c"], t(1, 0), &["ab", "|c"]),
+        (&["ab"], t(0, 2), &["ab", "|"]),
+        // Above the first block it leaves an empty page.
+        (&["ab"], t(0, 0), &["", "|ab"]),
+        (&["$x"], m(0, 0), &["", "|$x"]),
+        (&["a", "$x"], m(1, 0), &["a", "|$x"]),
+        (&["a", "!b"], t(1, 0), &["a", "|!b"]),
+        (&["a", "# bc"], t(1, 1), &["a", "# b", "|c"]),
+        (&["a", "- "], t(1, 0), &["a", "|- "]),
+    ] {
+        let after = apply(&at(blocks, caret), Action::TogglePageBreak);
+        assert_eq!(paged(&after), expected);
+        assert!(after.is_at_page_break());
+        // The same command takes it away again.
+        let without = apply(&after, Action::TogglePageBreak);
+        assert_eq!(lines(&without), lines(&after));
+        assert!(without.doc.blocks.iter().all(|block| !block.starts_page));
+        // And so does Backspace, before it changes anything else.
+        assert_eq!(apply(&after, BACKSPACE), without);
+    }
+}
+
+#[test]
+fn sty_07_page_breaks_stay_where_they_are_in_other_edits() {
+    let broken = |blocks: &[&str], block: usize| {
+        let mut state = at(blocks, t(0, 0));
+        state.selection = Selection::caret(state.start_of(block));
+        apply(&state, Action::TogglePageBreak)
+    };
+    let go =
+        |state: &State, anchor, focus| apply(state, Action::Select(Selection { anchor, focus }));
+    let state = broken(&["ab", "# cd", "ef"], 1);
+    // Delete at the end of the page removes only the break.
+    let end = go(&state, t(0, 2), t(0, 2));
+    assert_eq!(paged(&apply(&end, DELETE)), ["ab", "# cd", "ef"]);
+    // Enter makes room below the break.
+    let entered = apply(&state, Action::Enter);
+    assert_eq!(paged(&entered), ["ab", "|", "# cd", "ef"]);
+    let across = go(&state, t(0, 1), t(1, 1));
+    assert_eq!(paged(&apply(&across, BACKSPACE)), ["ad", "ef"]);
+    let below = go(&state, t(1, 1), t(2, 1));
+    assert_eq!(paged(&apply(&below, BACKSPACE)), ["ab", "|# cf"]);
+    let moved = apply(&state, Action::MoveBlocks { down: true });
+    assert_eq!(paged(&moved), ["ab", "ef", "|# cd"]);
+    // An empty paragraph below the break gives it to what takes its place.
+    let state = broken(&["ab", "", "cd"], 1);
+    assert_eq!(paged(&apply(&state, DELETE)), ["ab", "|cd"]);
+    let paste = Action::Paste(vec![kind("# x"), kind("y")]);
+    assert_eq!(paged(&apply(&state, paste)), ["ab", "|# x", "y", "cd"]);
+    let insert = Action::InsertBlock(kind("$x"));
+    assert_eq!(paged(&apply(&state, insert)), ["ab", "|$x", "cd"]);
+    let state = broken(&["ab", "", "$x"], 1);
+    assert_eq!(paged(&apply(&state, DELETE)), ["ab", "|$x"]);
 }
 
 #[test]

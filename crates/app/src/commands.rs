@@ -42,6 +42,10 @@ pub enum Command {
     Units(UnitSystem),
     /// Asks for the number format of the document.
     Numbers,
+    /// Starts a new page at the caret, or takes the page break there away.
+    PageBreak,
+    /// Shows the pages as they will be printed, or goes back to editing.
+    Preview,
     /// Asks for the paper and the margins.
     PageSetup,
     /// Asks for the look of the whole document.
@@ -110,6 +114,7 @@ pub const MENUS: [Menu; 5] = [
                 entry(C::Save, "Save", CTRL, Key::S),
                 entry(C::SaveAs, "Save as…", CTRL_SHIFT, Key::S),
             ],
+            &[entry(C::Preview, "Page preview", CTRL, Key::P)],
             &[entry(C::Tutorial, "Tutorial", Modifiers::NONE, Key::F1)],
             &[entry(C::Quit, "Quit", CTRL, Key::Q)],
         ],
@@ -153,7 +158,10 @@ pub const MENUS: [Menu; 5] = [
                 entry(C::EditLink, "Link…", CTRL, Key::K),
                 entry(C::OpenLink, "Open link", CTRL_SHIFT, Key::O),
             ],
-            &[entry(C::InsertImage, "Image…", CTRL_SHIFT, Key::I)],
+            &[
+                entry(C::InsertImage, "Image…", CTRL_SHIFT, Key::I),
+                entry(C::PageBreak, "Page break", CTRL, Key::Enter),
+            ],
             &[
                 template(Template::Fraction, "Fraction", "/"),
                 template(Template::Power, "Power", "^"),
@@ -300,8 +308,8 @@ pub const TOOLBAR: &[&[(Command, &str)]] = &[
     ],
 ];
 
-/// The button at the right edge of the toolbar.
-pub const TOOLBAR_END: (Command, &str) = (C::Tutorial, "Tutorial");
+/// The buttons at the right edge of the toolbar, from the right.
+pub const TOOLBAR_END: [(Command, &str); 2] = [(C::Tutorial, "Tutorial"), (C::Preview, "Preview")];
 
 /// The kinds of text in the list of the toolbar.
 pub const KINDS: [TextKind; 5] = [
@@ -362,7 +370,7 @@ mod tests {
             .iter()
             .copied()
             .flatten()
-            .chain([&TOOLBAR_END])
+            .chain(&TOOLBAR_END)
             .map(|(command, _)| *command);
         for command in buttons.chain(KINDS.map(Command::Kind)) {
             assert!(entry_for(command).is_some(), "{command:?} is in no menu");

@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T5
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T7
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -124,7 +124,7 @@ A document is an ordered list of blocks plus metadata and a theme. User input is
 | Term | Definition |
 | --- | --- |
 | Document | Metadata (title, number, revision, author, checker), theme, page setup, and an ordered list of blocks |
-| Block | One unit of content with a stable unique ID. v1 types: heading, paragraph, list item, math region, image, page break |
+| Block | One unit of content with a stable unique ID. v1 types: heading, paragraph, list item, math region, image. A page break is a mark on the block below it |
 | Math region | A block holding one math expression (stored as plain text, D4) of a given kind: definition, evaluation, or check |
 | Definition | `name := expr` — binds `name` for every block below it. With `=` at the end, it also displays the value |
 | Evaluation | `expr =` — displays the computed result |
@@ -436,7 +436,7 @@ radium-math/
       image.rs            checks images, and puts one above its caption
       positions.rs        caret places in text
       picture.rs          a typeset block and its pixels
-      paged.rs            pages, page breaks, PDF
+      paged.rs            typeset blocks on pages, PDF
       world.rs            Typst's environment: bundled fonts, no files
     layout/fonts/         bundled fonts and their licenses
     app/src/
@@ -444,7 +444,9 @@ radium-math/
       canvas.rs, strip.rs the document on screen
       unit_menu.rs        units offered while typing one
       commands.rs         names and shortcuts of all commands
-      files.rs, calc_thread.rs
+      calc_thread.rs, page_thread.rs   work in the background
+      preview.rs          the pages as they will be printed
+      files.rs
   assets/
     icon/                 the icon as SVG, PNG, ICO and ICNS
     linux/                .desktop file, and a script that installs it for development
@@ -465,7 +467,7 @@ These types are the contract between crates.
 ```rust
 struct Document { settings: Settings, design: Design, blocks: Vec<Arc<Block>>, next_id: u64 }   // never without blocks
 
-struct Block { id: BlockId, kind: BlockKind }
+struct Block { id: BlockId, starts_page: bool, kind: BlockKind }   // starts_page: a page break above it
 struct BlockId(u64);                     // from next_id, never reused
 
 enum BlockKind {
@@ -497,7 +499,7 @@ enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
 - **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: title and other metadata (M5-T3), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -632,7 +634,12 @@ impl Positions {
 - **Canvas.** The app draws block images in a scrolling column, then the caret and selection on top. Only blocks near the visible area are laid out as images. A layout is reused until the block, its number, its outcome or the screen scale changes. A block taller than the window is drawn as a strip: its visible rows and a margin, without the text outside them (M1-T4).
 - **Heights.** A block that has not been laid out yet gets a guessed height. The app measures these blocks a few milliseconds per frame, and scrolls by the difference when a block above the window changes height, so what is visible stays in place.
 - **Keystroke budget** (PRF-03, ≤ 50 ms per keystroke). A keystroke lays out only the block being edited, on the UI thread. Calculation, page breaks and other blocks follow from background threads.
-- **Page breaks** (STY-07, continuous editing with page markers). A background thread lays out the whole document into pages. It uses the same block content and width as the canvas, so line breaks agree. M1-T4 confirmed this for paragraphs.
+- **Page ends** (STY-07, continuous editing with page markers). A background thread puts the document on pages (`page_thread.rs`). It keeps the typeset blocks, so an edit typesets only what it changes. Until it is done, the canvas shows the marks of the last pages, each with its block.
+- **Our own pages** (`paged.rs`, decided in M5-T5). Typst typesets each block, by the same function as for the canvas, and we stack the blocks on pages. A line then cannot break differently on screen and on paper (EXP-02), and each page begins at a known place in the document. Typst could make the pages itself, but would tell neither. The rules:
+  - A paragraph is cut only between lines, with at least two on each side.
+  - Math and images with their captions stay in one piece. Math taller than a page is cut at its widest gap, and an image too tall for its caption shrinks, so nothing is lost.
+  - A heading stays with the beginning of what follows it.
+- **Page breaks of the author** are a mark on the block below. It moves with that block, and Backspace at its start takes it away.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
 
 ### 13.5 Wide equations
@@ -1070,6 +1077,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 **Plan, approved by the user on 2026-12-30.** Build order: T1, T2, T5, T7, T3, T4, T8, T6. Headers and numbers show only on real pages, so pages and the PDF come first. The user also approved the commits in advance, task by task.
 
 - **Tried in a scratch copy** with Typst 0.15.1: 41 pages took 49 ms and their PDF 13 ms in a release build. All 2,081 lines broke as on the canvas, two exports were identical, and the PDF text could be extracted. Results, show-work and lists were not part of it.
+- **Changed in M5-T5:** we make the pages ourselves from blocks that Typst has typeset (Section 13.4), and not with Typst's page layout as in this trial.
 - **Pages and PDF** come from one layout, so the preview and the export cannot differ (EXP-02). "Page n of N" is added after layout, when N is known.
 - **Equation numbers** (STY-04) are switched on or off for the whole document, and can be switched off for single math blocks. Section numbers are a setting of the document too. All are off by default.
 - **The date** in headers and the title block is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
@@ -1087,7 +1095,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Accepted gaps:** math has one font and black ink in every theme. A theme belongs to its document and cannot be saved for others.
 - [ ] M5-T3 Headers, footers and title block (STY-03 header and footer fields; STY-06 title block).
 - [ ] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).
-- [ ] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).
+- [x] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).
+  - **Speed,** in a release build: in a document of about 40 pages, the pages follow 3 ms after a keystroke. The longest keystroke takes 10 ms with this running beside it (PRF-03, ≤ 50 ms).
+  - **Preview:** Ctrl+P. It cannot be edited, but undo, theme and page setup work and are seen at once.
+  - **Accepted gaps:** copied blocks lose their page breaks. The preview has no zoom of its own.
 - [ ] M5-T6 Collapse regions and exclude them from export (STY-05).
 - [ ] M5-T7 PDF export (EXP-01 vector, searchable PDF; EXP-02 matches screen layout).
 - [ ] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
@@ -1136,3 +1147,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user added M4-T11 to M4, which settles the last open decision of its review: values too small for an `f64` count as zero in integrals and sums if they provably do not matter (Section 14). The user's Maxwell coupling analysis meets the exit criterion of M4. No decision in Section 2 changed.
 - 2026-12-30: Closed M4. All its exit conditions are met, and CI passes on all three systems. No decision in Section 2 changed.
 - 2026-12-30: Planned M5 and approved its commits in advance. Images in a file are named after their block instead of a hash, which drops `sha2` and the 8 crates it brings into core. `image` replaces `arboard` on the approved list, because egui already delivers pasted images. Added M5-T8 and STY-08 (equation comments), asked for by the user. No decision in Section 2 changed.
+- 2026-12-30: M5-T5 puts typeset blocks on pages with our own code instead of Typst's page layout (Section 13.4). D10 is unchanged: Typst still typesets everything. A page break is a mark on a block and not a block of its own.

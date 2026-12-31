@@ -119,6 +119,7 @@ struct Numbers {
     notation: Notation,
 }
 
+/// `page_break` puts a block at the top of a page. Since version 3.
 #[derive(Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -129,15 +130,21 @@ struct Numbers {
 enum Block {
     Heading {
         id: u64,
+        #[serde(default, skip_serializing_if = "is_off")]
+        page_break: bool,
         level: u8,
         text: Vec<Run>,
     },
     Paragraph {
         id: u64,
+        #[serde(default, skip_serializing_if = "is_off")]
+        page_break: bool,
         text: Vec<Run>,
     },
     ListItem {
         id: u64,
+        #[serde(default, skip_serializing_if = "is_off")]
+        page_break: bool,
         ordered: bool,
         depth: u8,
         text: Vec<Run>,
@@ -145,6 +152,8 @@ enum Block {
     /// The math is in the text syntax of `math::text`.
     Math {
         id: u64,
+        #[serde(default, skip_serializing_if = "is_off")]
+        page_break: bool,
         math: String,
         /// Left out when the format of the document applies. Since version 2.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -156,6 +165,8 @@ enum Block {
     /// Since version 3.
     Image {
         id: u64,
+        #[serde(default, skip_serializing_if = "is_off")]
+        page_break: bool,
         /// The name of its file in `assets`.
         file: String,
         /// In percent of the width of the text.
@@ -361,14 +372,17 @@ fn read_numbers(numbers: Numbers) -> Result<NumberFormat, FileError> {
 
 fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block {
     let id = block.id.0;
+    let page_break = block.starts_page;
     match &block.kind {
         BlockKind::Heading { level, text } => Block::Heading {
             id,
+            page_break,
             level: *level,
             text: write_text(text),
         },
         BlockKind::Paragraph(text) => Block::Paragraph {
             id,
+            page_break,
             text: write_text(text),
         },
         BlockKind::ListItem {
@@ -377,12 +391,14 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
             text,
         } => Block::ListItem {
             id,
+            page_break,
             ordered: *ordered,
             depth: *depth,
             text: write_text(text),
         },
         BlockKind::Math { row, style } => Block::Math {
             id,
+            page_break,
             math: row.to_string(),
             numbers: style.numbers.map(write_numbers),
             show_work: style.show_work,
@@ -395,6 +411,7 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
             let file = files.iter().find(|(_, other)| *other == image);
             Block::Image {
                 id,
+                page_break,
                 file: file.map(|(name, _)| name.clone()).unwrap_or_default(),
                 width: style.width,
                 align: match style.align {
@@ -514,17 +531,27 @@ impl Document {
 }
 
 fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Block, FileError> {
-    let (id, kind) = match block {
-        Block::Heading { id, level, text } => {
+    let (id, starts_page, kind) = match block {
+        Block::Heading {
+            id,
+            page_break,
+            level,
+            text,
+        } => {
             if !(1..=MAX_HEADING_LEVEL).contains(&level) {
                 return damaged(format!("the level of heading {id} is not valid"));
             }
             let text = read_text(id, text)?;
-            (id, BlockKind::Heading { level, text })
+            (id, page_break, BlockKind::Heading { level, text })
         }
-        Block::Paragraph { id, text } => (id, BlockKind::Paragraph(read_text(id, text)?)),
+        Block::Paragraph {
+            id,
+            page_break,
+            text,
+        } => (id, page_break, BlockKind::Paragraph(read_text(id, text)?)),
         Block::ListItem {
             id,
+            page_break,
             ordered,
             depth,
             text,
@@ -538,10 +565,11 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 depth,
                 text,
             };
-            (id, kind)
+            (id, page_break, kind)
         }
         Block::Math {
             id,
+            page_break,
             math,
             numbers,
             show_work,
@@ -551,10 +579,11 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
             })?;
             let numbers = numbers.map(read_numbers).transpose()?;
             let style = MathStyle { numbers, show_work };
-            (id, BlockKind::Math { row, style })
+            (id, page_break, BlockKind::Math { row, style })
         }
         Block::Image {
             id,
+            page_break,
             file,
             width,
             align,
@@ -576,11 +605,15 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 style: ImageStyle { width, align },
                 caption: read_text(id, caption)?,
             };
-            (id, kind)
+            (id, page_break, kind)
         }
     };
     let id = BlockId(id);
-    Ok(doc::Block { id, kind })
+    Ok(doc::Block {
+        id,
+        starts_page,
+        kind,
+    })
 }
 
 fn read_inline(

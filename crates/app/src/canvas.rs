@@ -31,11 +31,12 @@ use radium_layout::{
 
 use crate::calc_thread::Outcomes;
 use crate::commands::{self, Command};
+use crate::page_thread::Paged;
 use crate::strip::Strip;
 use crate::unit_menu::{KeyResult, UnitMenu};
 
 /// Screen units per Typst point, so that 11 pt text is easy to read.
-const ZOOM: f32 = 1.6;
+pub const ZOOM: f32 = 1.6;
 
 /// The width of the text blocks on screen.
 fn text_width(design: &Design) -> f32 {
@@ -65,8 +66,8 @@ const REVEAL_FRAMES: u8 = 10;
 /// The height of a block that could not be laid out.
 const FAILED_HEIGHT: f32 = 40.0;
 
-const DESK_COLOR: Color32 = Color32::from_gray(228);
-const PAPER_COLOR: Color32 = Color32::WHITE;
+pub const DESK_COLOR: Color32 = Color32::from_gray(228);
+pub const PAPER_COLOR: Color32 = Color32::WHITE;
 const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(20, 60, 110, 90);
 const CARET_COLOR: Color32 = Color32::from_rgb(20, 60, 200);
 const HANDLE_COLOR: Color32 = Color32::from_gray(150);
@@ -75,7 +76,10 @@ const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
 /// above the math, in the margin of its block.
 const REDEFINED_COLOR: Color32 = Color32::from_rgb(150, 90, 0);
 const REDEFINED_SIZE: f32 = 9.0;
-const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
+pub const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
+/// The line where a page ends: dashed, or whole at a page break of the author.
+const PAGE_END_COLOR: Color32 = Color32::from_gray(150);
+const PAGE_NUMBER_SIZE: f32 = 9.0;
 
 /// Unfinished text from the input method.
 #[derive(PartialEq)]
@@ -369,6 +373,7 @@ impl Canvas {
             | Command::ImageStyle
             | Command::Numbers
             | Command::PageSetup
+            | Command::Preview
             | Command::Theme
             | Command::Checks
             | Command::BlockNumbers
@@ -390,6 +395,7 @@ impl Canvas {
                 Action::SetShowWork(!style.is_some_and(|style| style.show_work))
             }
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
+            Command::PageBreak => Action::TogglePageBreak,
             Command::DeleteBlocks => Action::DeleteBlocks,
         };
         self.act(history, action);
@@ -712,7 +718,14 @@ impl Canvas {
         Some(Caret { block: next, place })
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, history: &mut History, outcomes: &Outcomes) {
+    /// `paged` is the document on pages, perhaps in a slightly older state.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        history: &mut History,
+        outcomes: &Outcomes,
+        paged: Option<&Paged>,
+    ) {
         if let Some(text) = self.to_clipboard.take() {
             ui.ctx().copy_text(text);
         }
@@ -723,7 +736,7 @@ impl Canvas {
             area = area.vertical_scroll_offset(offset);
         }
         let output = area.show_viewport(ui, |ui, window| {
-            self.show_page(ui, window, history, outcomes)
+            self.show_page(ui, window, history, outcomes, paged)
         });
         // Blocks above the window turned out taller or shorter than expected. Scroll
         // by the difference, so that what is visible stays in place.
@@ -741,6 +754,7 @@ impl Canvas {
         window: Rect,
         history: &mut History,
         outcomes: &Outcomes,
+        paged: Option<&Paged>,
     ) -> f32 {
         let (shown, preedit, caret) = self.displayed(history.state());
         let view = View {
@@ -799,6 +813,7 @@ impl Canvas {
                     .text(right, align, "redefined", font, REDEFINED_COLOR);
             }
         }
+        self.show_page_ends(ui, &shown, paged, &visible, origin);
         if visible.contains(&caret.block) {
             let corner = pos2(origin.x, top_of(&self.tops, caret.block));
             let bar = self.show_caret(ui, &view, &caret, preedit, corner);
@@ -817,6 +832,50 @@ impl Canvas {
         }
         self.finish_drag(ui, history, origin);
         shift
+    }
+
+    /// Marks where pages end (STY-07): with a dashed line, or with a whole one at a page
+    /// break of the author.
+    fn show_page_ends(
+        &self,
+        ui: &egui::Ui,
+        state: &State,
+        paged: Option<&Paged>,
+        visible: &[usize],
+        origin: Pos2,
+    ) {
+        let left = origin.x - GUTTER;
+        let right = origin.x + text_width(&self.design) + GUTTER;
+        let stroke = Stroke::new(1.0, PAGE_END_COLOR);
+        let painter = ui.painter();
+        for &block in visible {
+            let Block {
+                id, starts_page, ..
+            } = *state.doc.blocks[block];
+            let (top, bottom) = (self.tops[block], self.tops[block + 1]);
+            // Between two rows of pixels a thin line would be blurred.
+            let line = |y: f32| {
+                let y = ui.painter().round_to_pixel_center(origin.y + y);
+                [pos2(left, y), pos2(right, y)]
+            };
+            // This one does not wait for the pages.
+            let has_break = starts_page && block > 0;
+            if has_break {
+                painter.line_segment(line(top), stroke);
+            }
+            let starts = paged.into_iter().flat_map(Paged::starts);
+            for (page, _, y) in starts.filter(|(_, at, _)| *at == id) {
+                let line = line((top + y as f32 * ZOOM).min(bottom));
+                if !(has_break && y == 0.0) {
+                    painter.extend(egui::Shape::dashed_line(&line, stroke, 6.0, 4.0));
+                }
+                let at = line[1] + vec2(-3.0, 1.0);
+                let font = FontId::proportional(PAGE_NUMBER_SIZE);
+                let align = egui::Align2::RIGHT_TOP;
+                let text = format!("page {}", page + 1);
+                painter.text(at, align, text, font, PAGE_END_COLOR);
+            }
+        }
     }
 
     /// Lays out some of the blocks that have never been laid out, so that the

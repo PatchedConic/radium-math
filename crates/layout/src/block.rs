@@ -6,6 +6,7 @@ use radium_core::calc::Outcome;
 use radium_core::design::{Design, PageSetup};
 use radium_core::doc::BlockKind;
 use radium_core::edit::{Covered, Place};
+use typst_layout::Page;
 
 use crate::image;
 use crate::math::{self, MathPositions};
@@ -48,22 +49,8 @@ pub enum Positions {
 /// Typesets one block. A failure or panic is an error for this block only
 /// (REL-02).
 pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLayout, String> {
-    let width = block_width(&content.design.page);
     contain(|| {
-        let (page, positions) = match content.kind {
-            BlockKind::Math { row, .. } => {
-                let (page, positions) =
-                    math::layout(row, content.outcome, width, &content.design.theme)?;
-                (page, Positions::Math(positions))
-            }
-            BlockKind::Heading { .. }
-            | BlockKind::Paragraph(_)
-            | BlockKind::ListItem { .. }
-            | BlockKind::Image { .. } => {
-                let (page, positions) = text::layout(content, width)?;
-                (page, Positions::Text(positions))
-            }
-        };
+        let (page, positions) = typeset_block(content)?;
         let image = image::area(&page.frame);
         let picture = Picture::new(page, pixels_per_pt);
         Ok(BlockLayout {
@@ -72,6 +59,25 @@ pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLa
             image,
         })
     })
+}
+
+/// The same for the canvas and for pages, so that the two agree (EXP-02).
+pub(crate) fn typeset_block(content: BlockContent) -> Result<(Page, Positions), String> {
+    let width = block_width(&content.design.page);
+    match content.kind {
+        BlockKind::Math { row, .. } => {
+            let theme = &content.design.theme;
+            let (page, positions) = math::layout(row, content.outcome, width, theme)?;
+            Ok((page, Positions::Math(positions)))
+        }
+        BlockKind::Heading { .. }
+        | BlockKind::Paragraph(_)
+        | BlockKind::ListItem { .. }
+        | BlockKind::Image { .. } => {
+            let (page, positions) = text::layout(content, width)?;
+            Ok((page, Positions::Text(positions)))
+        }
+    }
 }
 
 /// Runs `f`, turning a panic into an error. The next layout starts from new

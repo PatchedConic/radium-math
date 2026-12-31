@@ -20,6 +20,8 @@ mod inline_dialog;
 mod links;
 mod number_dialog;
 mod page_dialog;
+mod page_thread;
+mod preview;
 mod recovery;
 mod session;
 mod strip;

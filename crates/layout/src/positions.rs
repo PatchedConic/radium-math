@@ -125,6 +125,12 @@ impl TextPositions {
         Ok(Self { lines })
     }
 
+    /// A height in the middle of each line, top to bottom.
+    pub(crate) fn line_middles(&self) -> Vec<f64> {
+        let middle = |line: &Line| (line.top + line.bottom) / 2.0;
+        self.lines.iter().map(middle).collect()
+    }
+
     /// Every caret position, line by line. A wrap gives two.
     #[cfg(test)]
     pub fn carets(&self) -> Vec<TextCaret> {

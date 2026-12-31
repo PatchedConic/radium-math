@@ -96,7 +96,9 @@ pub struct CalcThread {
     /// `None` if the thread could not start, or has ended because of a fault.
     worker: Option<Worker>,
     input: Input,
-    outcomes: Outcomes,
+    /// A new map for every change, so that comparing pointers shows whether there was
+    /// one.
+    outcomes: Arc<Outcomes>,
     number: u64,
     is_busy: bool,
 }
@@ -108,7 +110,7 @@ impl CalcThread {
             context: context.clone(),
             worker: None,
             input: Input::default(),
-            outcomes: Outcomes::new(),
+            outcomes: Arc::default(),
             number: 0,
             is_busy: false,
         }
@@ -118,7 +120,10 @@ impl CalcThread {
         &self.outcomes
     }
 
-    #[cfg(test)]
+    pub fn shared_outcomes(&self) -> &Arc<Outcomes> {
+        &self.outcomes
+    }
+
     pub fn is_busy(&self) -> bool {
         self.is_busy
     }
@@ -143,7 +148,7 @@ impl CalcThread {
             let left = deadline.saturating_duration_since(Instant::now());
             match worker.done.recv_timeout(left) {
                 Ok(done) if done.number == self.number => {
-                    self.outcomes = done.outcomes;
+                    self.outcomes = Arc::new(done.outcomes);
                     self.is_busy = false;
                 }
                 // The results of an older edit.
@@ -158,12 +163,13 @@ impl CalcThread {
         // A result depends only on the blocks above it, so those before the first
         // change stay.
         let same = self.input.same_until(&input);
-        let mut old = std::mem::take(&mut self.outcomes);
+        let mut old = Arc::unwrap_or_clone(std::mem::take(&mut self.outcomes));
+        let mut outcomes = Outcomes::new();
         for (index, block) in input.blocks.iter().enumerate() {
             let kept = old.remove(&block.id).filter(|_| index < same);
-            self.outcomes
-                .insert(block.id, kept.unwrap_or(Outcome::Pending));
+            outcomes.insert(block.id, kept.unwrap_or(Outcome::Pending));
         }
+        self.outcomes = Arc::new(outcomes);
         self.input = input.clone();
         self.number += 1;
         self.is_busy = true;
@@ -184,11 +190,13 @@ impl CalcThread {
     fn fail(&mut self) {
         self.worker = None;
         self.is_busy = false;
-        for outcome in self.outcomes.values_mut() {
+        let mut outcomes = Outcomes::clone(&self.outcomes);
+        for outcome in outcomes.values_mut() {
             let message = "The calculation stopped because of a fault in the app. Any change to \
                            the math starts it again.";
             *outcome = Outcome::Error(message.into());
         }
+        self.outcomes = Arc::new(outcomes);
     }
 }
 

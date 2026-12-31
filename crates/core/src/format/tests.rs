@@ -362,6 +362,17 @@ fn sample_with_images() -> Document {
 }
 
 #[test]
+fn sty_07_page_breaks_are_saved() {
+    let docs = [sample_with_images(), sample()];
+    let blocks = docs.iter().flat_map(|doc| &doc.blocks);
+    let mut doc = Document::new(Settings::default(), blocks.map(|block| block.kind.clone()));
+    for block in doc.blocks.iter_mut().skip(1) {
+        Arc::make_mut(block).starts_page = true;
+    }
+    assert_eq!(read(&write(&doc).unwrap()), Ok(doc));
+}
+
+#[test]
 fn sty_02_page_and_theme_are_saved() {
     use crate::design::{Design, MILLIMETER, Paper, THEMES};
     let document = |doc: &Document| {

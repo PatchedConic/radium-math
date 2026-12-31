@@ -37,6 +37,8 @@ pub struct Settings {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Block {
     pub id: BlockId,
+    /// Whether there is a page break above it. The first block does not need one.
+    pub starts_page: bool,
     pub kind: BlockKind,
 }
 
@@ -221,7 +223,11 @@ impl Document {
     pub fn new_block(&mut self, kind: BlockKind) -> Arc<Block> {
         let id = BlockId(self.next_id);
         self.next_id += 1;
-        Arc::new(Block { id, kind })
+        Arc::new(Block {
+            id,
+            starts_page: false,
+            kind,
+        })
     }
 
     /// Keeps the rule that a document has at least one block.
@@ -603,6 +609,7 @@ mod tests {
 
         let block = |id| Block {
             id: BlockId(id),
+            starts_page: false,
             kind: BlockKind::default(),
         };
         let saved = |ids: &[u64], next| {

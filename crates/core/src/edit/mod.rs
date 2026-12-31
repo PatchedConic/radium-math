@@ -246,6 +246,8 @@ pub enum Action {
     },
     /// Puts a new block after the current one, or in place of an empty paragraph.
     InsertBlock(BlockKind),
+    /// Starts a new page at the caret, or takes the page break there away (STY-07).
+    TogglePageBreak,
     /// Deletes every block that the selection touches.
     DeleteBlocks,
     /// Moves those blocks past the next or previous one.
@@ -341,6 +343,7 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::NextSlot { forward } => {
             state.edit_math(|edit| edit.next_slot(forward));
         }
+        Action::TogglePageBreak => state.toggle_page_break(),
         Action::DeleteBlocks => state.delete_blocks(),
         Action::MoveBlocks { down } => state.move_blocks(down),
         Action::MoveBlocksTo { to } => state.move_blocks_to(to),
@@ -427,6 +430,22 @@ impl State {
 
     fn kind_mut(&mut self, block: usize) -> &mut BlockKind {
         &mut Arc::make_mut(&mut self.doc.blocks[block]).kind
+    }
+
+    /// Puts a page break above a block, or takes it away.
+    fn set_page_break(&mut self, block: usize, starts_page: bool) {
+        // Looks first, because `make_mut` makes a new copy of a shared block.
+        if self.doc.blocks[block].starts_page != starts_page {
+            Arc::make_mut(&mut self.doc.blocks[block]).starts_page = starts_page;
+        }
+    }
+
+    /// True if the caret is right below a page break.
+    pub fn is_at_page_break(&self) -> bool {
+        let block = self.selection.focus.block;
+        self.selection.is_empty()
+            && self.doc.blocks[block].starts_page
+            && self.selection.focus == self.start_of(block)
     }
 
     /// Changes the text of a block that has one.

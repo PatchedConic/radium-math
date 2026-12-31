@@ -14,6 +14,15 @@ fn flowing(kind: &BlockKind) -> Option<&Text> {
 impl State {
     pub(super) fn delete_selection(&mut self) {
         let (first, last) = self.selection.blocks();
+        // The break above the first block is outside the selection. Those between are
+        // inside it.
+        let starts_page = self.doc.blocks[first].starts_page;
+        self.set_page_break(last, false);
+        self.delete_selected(first, last);
+        self.set_page_break(first, starts_page);
+    }
+
+    fn delete_selected(&mut self, first: usize, last: usize) {
         if first == last {
             match self.selection.within(first) {
                 Covered::Text(range) => {
@@ -93,6 +102,9 @@ impl State {
     /// Deletes the character or word beside the caret, or joins two blocks.
     pub(super) fn delete_next(&mut self, forward: bool, word: bool) {
         let block = self.selection.focus.block;
+        if !forward && self.is_at_page_break() {
+            return self.set_page_break(block, false);
+        }
         match &self.selection.focus.place {
             Place::Text(at) => {
                 let byte = at.byte;
@@ -163,10 +175,16 @@ impl State {
         if lower >= self.doc.blocks.len() {
             return;
         }
+        // The page break between them goes first.
+        if self.doc.blocks[lower].starts_page {
+            return self.set_page_break(lower, false);
+        }
+        let starts_page = self.doc.blocks[upper].starts_page;
         let text = |block: usize| flowing(&self.doc.blocks[block].kind).cloned();
         match (text(upper), text(lower)) {
             (Some(text), Some(_)) if text.is_empty() => {
                 self.doc.blocks.remove(upper);
+                self.set_page_break(upper, starts_page);
                 self.place_caret(Caret::text(upper, 0));
             }
             (Some(text), Some(added)) => {
@@ -186,6 +204,9 @@ impl State {
                 let text_is_empty = is_empty(if forward { upper_text } else { lower_text });
                 if text_is_empty {
                     self.doc.blocks.remove(text);
+                    if text == upper {
+                        self.set_page_break(upper, starts_page);
+                    }
                 }
                 let math = if text_is_empty && text < math {
                     math - 1
@@ -224,14 +245,12 @@ impl State {
             (BlockKind::Heading { .. } | BlockKind::Math { .. }, _)
                 if at_start && !kind.is_empty() =>
             {
-                let above = self.doc.new_block(BlockKind::default());
-                self.doc.blocks.insert(block, above);
+                self.insert_above(block);
                 self.selection.focus.block += 1;
                 return self.place_caret(self.selection.focus.clone());
             }
             (BlockKind::Image { caption, .. }, _) if at_start && !caption.is_empty() => {
-                let above = self.doc.new_block(BlockKind::default());
-                self.doc.blocks.insert(block, above);
+                self.insert_above(block);
                 return self.place_caret(self.start_of(block + 1));
             }
             (BlockKind::Math { .. }, _) => BlockKind::from(MathRow::default()),
@@ -257,6 +276,32 @@ impl State {
         let new = self.doc.new_block(new);
         self.doc.blocks.insert(block + 1, new);
         self.place_caret(self.start_of(block + 1));
+    }
+
+    /// Inserts an empty paragraph above a block, on the same page.
+    fn insert_above(&mut self, block: usize) {
+        let above = self.doc.new_block(BlockKind::default());
+        let starts_page = self.doc.blocks[block].starts_page;
+        self.set_page_break(block, false);
+        self.doc.blocks.insert(block, above);
+        self.set_page_break(block, starts_page);
+    }
+
+    /// In the middle of a text, a break also splits it.
+    pub(super) fn toggle_page_break(&mut self) {
+        if !self.selection.is_empty() {
+            self.delete_selection();
+        }
+        let block = self.selection.focus.block;
+        let at_start = self.selection.focus == self.start_of(block);
+        if block == 0 || !at_start {
+            self.enter();
+        }
+        let below = self.selection.focus.block;
+        if below > 0 {
+            let has_break = self.doc.blocks[below].starts_page;
+            self.set_page_break(below, !has_break);
+        }
     }
 
     pub(super) fn insert_block(&mut self, kind: BlockKind) {

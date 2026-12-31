@@ -11,6 +11,8 @@ use radium_core::image::Align;
 use radium_core::math::{MathRow, Template};
 use radium_core::numfmt::{Digits, Notation, NumberFormat};
 
+use std::sync::Arc;
+
 use super::*;
 
 struct Window {
@@ -843,6 +845,13 @@ fn prf_03_a_keystroke_takes_less_than_50_ms_in_50_pages() {
         times.sort_by(f64::total_cmp);
         let (median, longest) = (times[50], times[99]);
         println!("{name}: median {median:.1} ms, longest {longest:.1} ms");
+        window.turn_pages();
+        window.text("1");
+        let start = std::time::Instant::now();
+        window.turn_pages();
+        let pages = window.app.pages.paged().unwrap().pages.len();
+        let time = start.elapsed().as_secs_f64() * 1000.0;
+        println!("{name}: {pages} pages follow after {time:.0} ms");
         assert!(longest < 50.0);
     }
 }
@@ -1192,6 +1201,87 @@ fn sty_01_margins_are_set_in_a_dialog() {
         ..PageSetup::default()
     };
     assert_eq!(page, expected);
+}
+
+impl Window {
+    /// Waits for the pages.
+    fn turn_pages(&mut self) {
+        self.frame(vec![]);
+        while !self.app.pages.is_current() {
+            assert!(!self.app.pages.has_failed());
+            std::thread::sleep(std::time::Duration::from_millis(1));
+            self.frame(vec![]);
+        }
+    }
+}
+
+#[test]
+fn sty_07_page_ends_are_marked_while_editing() {
+    let mut window = Window::new(&["one", "two", "three"]);
+    window.turn_pages();
+    let output = window.frame(vec![]);
+    assert_eq!(find_text(&output, "page 2"), None);
+    // In the middle of a word.
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::ArrowRight);
+    window.key(CTRL, Key::Enter);
+    assert_eq!(window.lines(), ["o", "ne", "two", "three"]);
+    window.turn_pages();
+    let caret = window.caret();
+    let output = window.frame(vec![]);
+    let mark = find_text(&output, "page 2").unwrap();
+    assert!((mark.top() - caret.top()).abs() < 20.0, "{mark} {caret}");
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.turn_pages();
+    let output = window.frame(vec![]);
+    assert_eq!(find_text(&output, "page 2"), None);
+
+    // A long paragraph is marked between two of its lines.
+    let mut window = Window::new(&[&"word ".repeat(1500)]);
+    window.turn_pages();
+    let paged = Arc::clone(window.app.pages.paged().unwrap());
+    let (page, _, y) = paged.starts().next().unwrap();
+    assert!(page == 1 && y > 600.0, "{y}");
+    (0..3).for_each(|_| window.key(Modifiers::NONE, Key::PageDown));
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "page 2").is_some());
+}
+
+#[test]
+fn sty_07_the_preview_shows_the_pages_and_changes_nothing() {
+    let mut window = Window::new(&["one", "$1+1=", "three"]);
+    window.settle();
+    window.key(CTRL, Key::End);
+    window.key(CTRL, Key::Enter);
+    window.turn_pages();
+    let before = window.lines();
+    // It begins at the page with the caret.
+    window.key(CTRL, Key::P);
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "Page 2 of 2").is_some());
+    window.key(Modifiers::NONE, Key::Home);
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "Page 1 of 2").is_some());
+    // Typing and commands for the text do nothing here.
+    window.text("x");
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.key(CTRL, Key::A);
+    window.key(CTRL, Key::M);
+    assert_eq!(window.lines(), before);
+    // Undo does, and is seen at once.
+    window.key(CTRL, Key::Z);
+    window.turn_pages();
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "Page 1 of 1").is_some());
+    window.key(CTRL, Key::Y);
+    window.key(Modifiers::NONE, Key::Escape);
+    assert!(window.app.preview.is_none());
+    window.frame(vec![]);
+    window.text("x");
+    assert_eq!(window.lines().last().unwrap(), "x");
 }
 
 fn square() -> Event {

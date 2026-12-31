@@ -21,6 +21,8 @@ use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
 use crate::page_dialog::PageDialog;
+use crate::page_thread::PageThread;
+use crate::preview::Preview;
 use crate::recovery::Recovery;
 use crate::session::{Session, Update};
 use crate::theme_dialog::ThemeDialog;
@@ -33,6 +35,9 @@ pub struct RadiumApp {
     history: History,
     canvas: Canvas,
     calculation: CalcThread,
+    pages: PageThread,
+    /// Shown in place of the canvas.
+    preview: Option<Preview>,
     session: Session,
     recovery: Recovery,
     link_dialog: Option<LinkDialog>,
@@ -58,6 +63,8 @@ impl RadiumApp {
             history: History::new(State::new(doc)),
             canvas: Canvas::new(),
             calculation: CalcThread::new(context),
+            pages: PageThread::new(context),
+            preview: None,
             recovery,
             link_dialog: None,
             number_dialog: None,
@@ -77,6 +84,7 @@ impl RadiumApp {
 
     fn apply(&mut self, update: Update) {
         if update.is_replaced {
+            self.preview = None;
             self.canvas.reset();
         }
         if let Some(message) = update.message {
@@ -146,6 +154,17 @@ impl RadiumApp {
                 self.number_dialog = Some(NumberDialog::for_document(numbers));
                 Update::default()
             }
+            Command::Preview => {
+                self.preview = match self.preview {
+                    Some(_) => None,
+                    None => {
+                        let state = history.state();
+                        let block = &state.doc.blocks[state.selection.focus.block];
+                        Some(Preview::new(block.id))
+                    }
+                };
+                Update::default()
+            }
             Command::PageSetup => {
                 self.page_dialog = Some(PageDialog::new(history.state().doc.design.page));
                 Update::default()
@@ -184,6 +203,7 @@ impl RadiumApp {
             | Command::InsertTemplate(_)
             | Command::Units(_)
             | Command::ShowWork
+            | Command::PageBreak
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => Update::default(),
         };
@@ -193,6 +213,9 @@ impl RadiumApp {
     }
 
     fn is_enabled(&self, command: Command) -> bool {
+        if self.preview.is_some() && !works_in_preview(command) {
+            return false;
+        }
         match command {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
@@ -224,6 +247,8 @@ impl RadiumApp {
             | Command::PageSetup
             | Command::Theme
             | Command::Checks
+            | Command::Preview
+            | Command::PageBreak
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
         }
@@ -239,6 +264,8 @@ impl RadiumApp {
             Command::EditLink => state.link().is_some(),
             Command::Units(units) => state.doc.settings.units == units,
             Command::Checks => self.shows_checks,
+            Command::Preview => self.preview.is_some(),
+            Command::PageBreak => state.is_at_page_break(),
             Command::ShowWork => state.math_style().is_some_and(|style| style.show_work),
             Command::BlockNumbers => state
                 .math_style()
@@ -306,9 +333,10 @@ impl RadiumApp {
                 }
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let (command, label) = TOOLBAR_END;
-                if self.show_button(ui, command, label.into()) {
-                    chosen = Some(command);
+                for (command, label) in TOOLBAR_END {
+                    if self.show_button(ui, command, label.into()) {
+                        chosen = Some(command);
+                    }
                 }
             });
         });
@@ -329,6 +357,9 @@ impl RadiumApp {
     /// The address of the link at the caret, so that the user sees it before
     /// opening it (SEC-09).
     fn show_link(&self, ui: &mut egui::Ui) -> Option<Command> {
+        if self.preview.is_some() {
+            return None;
+        }
         let address = self.history.state().link()?.to_owned();
         let mut chosen = None;
         Panel::bottom("link").show(ui, |ui| {
@@ -417,6 +448,9 @@ impl RadiumApp {
     /// The math or live value at the caret, which cannot be edited in the text, and
     /// why a value is missing.
     fn show_inline(&self, ui: &mut egui::Ui) -> Option<Command> {
+        if self.preview.is_some() {
+            return None;
+        }
         let state = self.history.state();
         let text = match state.inline()? {
             Inline::Math(row) => row.to_string(),
@@ -569,12 +603,20 @@ impl RadiumApp {
             let doc = &self.history.state().doc;
             let list = |ui: &mut egui::Ui| check_list::show(ui, doc, self.calculation.outcomes());
             if let Some(block) = panel.show(ui, list).inner {
+                self.preview = None;
                 self.canvas.go_to_block(&mut self.history, block);
             }
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             if self.is_asking() {
                 self.canvas.leave_focus(ui);
+            } else if let Some(preview) = &mut self.preview {
+                self.canvas.leave_focus(ui);
+                for command in preview.handle_input(ui) {
+                    if self.is_enabled(command) {
+                        self.run(command);
+                    }
+                }
             } else {
                 self.canvas
                     .handle_input(ui, &mut self.history, self.calculation.outcomes());
@@ -582,14 +624,62 @@ impl RadiumApp {
             for command in self.canvas.take_requests() {
                 self.run(command);
             }
-            self.calculation.update(&self.history.state().doc);
-            self.canvas
-                .show(ui, &mut self.history, self.calculation.outcomes());
+            let doc = &self.history.state().doc;
+            self.calculation.update(doc);
+            self.pages.update(doc, &self.calculation);
+            match &mut self.preview {
+                Some(preview) => preview.show(ui, &self.pages),
+                None => {
+                    let paged = self.pages.paged().map(|paged| &**paged);
+                    let outcomes = self.calculation.outcomes();
+                    self.canvas.show(ui, &mut self.history, outcomes, paged);
+                }
+            }
             // The mouse can move blocks too.
             if self.calculation.is_outdated(&self.history.state().doc) {
                 ui.ctx().request_repaint();
             }
         });
+    }
+}
+
+/// True for a command that does not depend on the caret, which the preview does not
+/// show.
+fn works_in_preview(command: Command) -> bool {
+    match command {
+        Command::New
+        | Command::Open
+        | Command::Save
+        | Command::SaveAs
+        | Command::Tutorial
+        | Command::Quit
+        | Command::Undo
+        | Command::Redo
+        | Command::Units(_)
+        | Command::Numbers
+        | Command::Preview
+        | Command::PageSetup
+        | Command::Theme
+        | Command::Checks => true,
+        Command::Cut
+        | Command::Copy
+        | Command::Paste
+        | Command::SelectAll
+        | Command::Mark(_)
+        | Command::Kind(_)
+        | Command::Indent { .. }
+        | Command::InsertMath
+        | Command::InsertTemplate(_)
+        | Command::InsertImage
+        | Command::ImageStyle
+        | Command::EditInline
+        | Command::EditLink
+        | Command::OpenLink
+        | Command::ShowWork
+        | Command::BlockNumbers
+        | Command::PageBreak
+        | Command::MoveBlocks { .. }
+        | Command::DeleteBlocks => false,
     }
 }
 

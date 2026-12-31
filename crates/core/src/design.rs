@@ -74,7 +74,18 @@ impl PageSetup {
         }
     }
 
-    /// The width of the text, in points (1/72 inch).
+    /// The width and height of the paper, in points (1/72 inch).
+    pub fn paper_points(&self) -> (f64, f64) {
+        let (width, height) = self.paper_size();
+        (points(width), points(height))
+    }
+
+    /// The left and top margin, in points: where the text begins.
+    pub fn corner(&self) -> (f64, f64) {
+        (points(self.margins.left), points(self.margins.top))
+    }
+
+    /// The width of the text, in points.
     pub fn text_width(&self) -> f64 {
         let Margins { left, right, .. } = self.margins;
         points(self.paper_size().0.saturating_sub(left + right))
@@ -205,8 +216,10 @@ mod tests {
     fn sty_01_the_room_for_text_follows_paper_and_margins() {
         let mut page = PageSetup::default();
         assert_eq!((page.text_width(), page.text_height()), (468.0, 648.0));
+        assert_eq!(page.corner(), (72.0, 72.0));
         page.is_landscape = true;
         assert_eq!((page.text_width(), page.text_height()), (648.0, 468.0));
+        assert_eq!(page.paper_points(), (792.0, 612.0));
         page.paper = Paper::A4;
         page.margins.left = 20 * MILLIMETER;
         page.margins.right = 27 * MILLIMETER;
