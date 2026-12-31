@@ -38,7 +38,8 @@ const LINK_COLOR: Rgb = (0x1a, 0x4f, 0xa0);
 /// `i` has the span `span(i)`.
 pub(crate) struct Pieces {
     starts: Vec<usize>,
-    /// The span of the character that keeps the line of an empty block open.
+    /// The span of the character that keeps the line open in a block where
+    /// nothing else is drawn.
     placeholder: Option<usize>,
 }
 
@@ -56,8 +57,8 @@ impl Pieces {
     }
 }
 
-/// Builds the runs of a text.
-fn runs(text: &Text) -> (Content, Pieces) {
+/// Builds the runs of a text. `is_blank` is true if nothing in it is drawn.
+fn runs(text: &Text, is_blank: bool) -> (Content, Pieces) {
     let mut starts = Vec::new();
     let mut parts = Vec::new();
     let mut byte = 0;
@@ -72,12 +73,13 @@ fn runs(text: &Text) -> (Content, Pieces) {
             rest = tail;
         }
     }
-    let placeholder = parts.is_empty().then(|| {
+    let placeholder = (is_blank || parts.is_empty()).then(|| {
         // Typst makes no line for an empty paragraph. A no-break space draws
         // nothing but does make one. (A zero-width space gets no glyph, and so
         // no line.)
-        parts.push(TextElem::packed("\u{A0}").spanned(span(0)));
-        0
+        let index = starts.len();
+        parts.push(TextElem::packed("\u{A0}").spanned(span(index)));
+        index
     });
     let pieces = Pieces {
         starts,
@@ -136,9 +138,9 @@ fn list_item(content: Content, marker: &str, depth: u8) -> Content {
     PadElem::new(line.pack()).with_left(left.into()).pack()
 }
 
-fn content(kind: &BlockKind, number: Option<u32>) -> (Content, Pieces) {
+fn content(kind: &BlockKind, number: Option<u32>, is_blank: bool) -> (Content, Pieces) {
     let empty = Text::default();
-    let (content, pieces) = runs(kind.text().unwrap_or(&empty));
+    let (content, pieces) = runs(kind.text().unwrap_or(&empty), is_blank);
     let content = match kind {
         BlockKind::Heading { level, .. } => {
             let index = usize::from(*level).saturating_sub(1);
@@ -165,7 +167,18 @@ pub(crate) fn layout(
     number: Option<u32>,
     width: f64,
 ) -> Result<(Page, TextPositions), String> {
-    let (body, pieces) = content(kind, number);
+    // Text of invisible characters only, such as a zero-width space, has no line.
+    // Then lay it out again with a line held open.
+    lay_out(kind, number, width, false).or_else(|_| lay_out(kind, number, width, true))
+}
+
+fn lay_out(
+    kind: &BlockKind,
+    number: Option<u32>,
+    width: f64,
+    is_blank: bool,
+) -> Result<(Page, TextPositions), String> {
+    let (body, pieces) = content(kind, number, is_blank);
     let body = body.set(TextElem::hyphenate, Smart::Custom(false));
     let page = typeset(body, Some(width))?;
     let text = kind.text().map(Text::to_string).unwrap_or_default();
@@ -221,7 +234,7 @@ mod tests {
 
     fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
         let text = kind.text().unwrap().to_string();
-        let (body, pieces) = content(kind, Some(12));
+        let (body, pieces) = content(kind, Some(12), false);
         let page = typeset(body, Some(width)).unwrap();
         let mut covered = vec![false; text.len()];
         check(&page.frame, &pieces, &text, &mut covered);
@@ -261,6 +274,24 @@ mod tests {
         for kind in &kinds {
             for width in [90.0, 200.0, 1000.0] {
                 assert_every_letter_is_drawn(kind, width);
+            }
+        }
+    }
+
+    #[test]
+    fn txt_01_the_caret_can_stand_beside_invisible_characters() {
+        for text in [
+            "\u{200b}",
+            "\u{202e}",
+            "\u{200b}a",
+            "a\u{200b}",
+            "a\u{200b}\u{200b}b",
+        ] {
+            let kind = BlockKind::Paragraph(Text::plain(text));
+            let (_, positions) = layout(&kind, None, 200.0).unwrap();
+            for byte in radium_core::edit::boundaries(text) {
+                let caret = radium_core::edit::TextCaret::at(byte);
+                assert!(positions.caret_rect(caret).is_some(), "{text:?} at {byte}");
             }
         }
     }

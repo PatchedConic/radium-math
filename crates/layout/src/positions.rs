@@ -109,7 +109,9 @@ impl TextPositions {
             .enumerate()
             .map(|(i, line)| {
                 let end = starts.get(i + 1).copied().unwrap_or(text.len());
-                line.finish(&boundaries, end, width - MARGIN)
+                // Invisible characters may come before the first glyph.
+                let start = if i == 0 { 0 } else { starts[i] };
+                line.finish(&boundaries, start, end, width - MARGIN)
             })
             .collect();
         Ok(Self { lines })
@@ -230,11 +232,27 @@ impl RawLine {
         self.clusters.first().map_or(0, |cluster| cluster.start)
     }
 
-    /// Finds the caret stops. `end` is the byte where the next line starts.
-    fn finish(&self, boundaries: &[usize], end: usize, right_edge: f64) -> Line {
+    /// Finds the caret stops. The line holds the bytes from `start` to `end`,
+    /// where the next line starts.
+    fn finish(&self, boundaries: &[usize], start: usize, end: usize, right_edge: f64) -> Line {
         let mut stops = Vec::new();
+        // Characters that draw nothing, such as a zero-width space, can have no
+        // glyph. The caret can still stand before each, at the next glyph.
+        let is_drawn = |byte: &usize| {
+            let mut clusters = self.clusters.iter();
+            clusters.any(|cluster| (cluster.start..cluster.end).contains(byte))
+        };
+        let invisible = |from: usize, to: usize, x: f64| {
+            let bytes = boundaries.get(from..to).unwrap_or_default().iter();
+            bytes
+                .filter(|byte| !is_drawn(byte))
+                .map(move |&byte| Stop { byte, x })
+                .collect::<Vec<_>>()
+        };
+        let mut next = boundaries.partition_point(|&byte| byte < start);
         for cluster in &self.clusters {
             let first = boundaries.partition_point(|&byte| byte < cluster.start);
+            stops.extend(invisible(next, first, cluster.left));
             let after = boundaries.partition_point(|&byte| byte < cluster.end);
             let inside = &boundaries[first..after];
             // A ligature has stops inside it. Space them evenly, because the
@@ -244,8 +262,11 @@ impl RawLine {
                 let x = cluster.left + share * (cluster.right - cluster.left);
                 stops.push(Stop { byte, x });
             }
+            next = next.max(after);
         }
         let right = self.clusters.last().map_or(self.left, |c| c.right);
+        let last = boundaries.partition_point(|&byte| byte < end);
+        stops.extend(invisible(next, last, right));
         stops.push(Stop {
             byte: end,
             x: right,
