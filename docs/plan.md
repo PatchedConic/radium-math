@@ -633,6 +633,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 
 - **Keys.** Space after a number, `)` or a fraction opens the unit slot (D11). `/` starts a fraction, `^` a power, `_` a subscript. Greek letters are typed by name, and convert when the name ends.
 - **`:` types `:=`.** An `=` typed after it is ignored, and Backspace removes both characters. This applies to the first `:` outside any structure.
+- **`=` finishes the entry.** It goes to the end of the block, wherever the caret is, so `F/A=` needs no arrow key to leave the fraction. If an `=` is there already, only the caret moves. Right after `<`, `>` or `:` it completes that sign instead.
 - **Space after the last `=`** opens a unit slot for the result (UNT-03, author-set display unit). The number is drawn between the `=` and the slot, and has no caret positions. A wrong or unfinished unit is reported at its own region and hides the number, but the value stays available below. Backspace at the start of the slot removes it, and the default unit returns.
 - **Structures by name.** `sqrt(`, `cbrt(`, `nthroot(`, `sum(` and `int(` insert the structure. Tab goes to the next empty part, or out of the structure if there is none.
 - **Subscripts end by themselves.** A subscript can hold only letters, digits and commas, so any other key continues after it: `sigma_max:=`. A power stays open, because it can hold a sum.
@@ -1019,6 +1020,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T5 Settle Q6 (Section 13.8), then implement show-work (MTH-10 formula, substituted values, result).
 - [x] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [x] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
+- [x] M4-T8 `=` goes to the end of the entry, wherever the caret is (MTH-01 natural-notation entry). Asked for by the user before the M4 review.
 
 **Closing M4:**
 
@@ -1072,3 +1074,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: File format version 2 covers all of M4, because it only adds optional fields. The rule in Section 17 now asks for a migration function only when older files change their meaning. Approved with the plan for M4.
 - 2026-12-30: Settled Q13 (convergence tolerance): 1e-12, with roots measured against the root itself (Section 14).
 - 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.8).
+- 2026-12-30: The user added M4-T8 to M4 before its review: `=` typed in a math block goes to the end of the entry (Section 13.6).

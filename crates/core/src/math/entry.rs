@@ -181,6 +181,15 @@ impl MathRow {
     }
 }
 
+impl MathRow {
+    /// True if an = is at the end already, perhaps with the unit of the result
+    /// after it. The = of := does not count.
+    fn ends_with_equals(&self) -> bool {
+        let ends = self.0.last().is_some_and(|node| node.is_char('='));
+        (ends && shows_result(self)) || result_slot(self).is_some()
+    }
+}
+
 /// True if the unit of the result may follow: after the = at the end.
 fn takes_result_unit(row: &MathRow, caret: &MathCaret) -> bool {
     // The rest looks at the outermost row only.
@@ -265,6 +274,13 @@ impl MathEdit {
                 edit.caret.leave(edit.caret.path.len() - 1);
             }
         }
+        // An = finishes the entry, so it goes to the end, wherever the caret is.
+        if typed == '=' && !edit.completes_a_sign() {
+            edit.caret = edit.row.end();
+            if edit.row.ends_with_equals() {
+                return Some(edit);
+            }
+        }
         let template = match typed {
             '/' => Template::Fraction,
             '^' => Template::Power,
@@ -288,6 +304,21 @@ impl MathEdit {
             }
         };
         edit.with_template(template)
+    }
+
+    /// True if an = typed here belongs to the sign before the caret: ≤, ≥ or :=.
+    fn completes_a_sign(&self) -> bool {
+        let Some(row) = self.here() else {
+            return false;
+        };
+        let before = &row.0[..self.caret.index];
+        let is_definition = self.caret.path.is_empty()
+            && definition_sign(&row.0)
+                .is_some_and(|sign| (sign + 1..=sign + 2).contains(&self.caret.index));
+        is_definition
+            || before
+                .last()
+                .is_some_and(|node| node.is_char('<') || node.is_char('>'))
     }
 
     fn insert_char(&mut self, typed: char) -> Option<()> {
@@ -755,6 +786,31 @@ mod tests {
     }
 
     #[test]
+    fn mth_01_equals_goes_to_the_end() {
+        check("F/A=", "F/A=");
+        check("a+b<<=", "a+b=");
+        check("x/sigma=", "x/σ=");
+        check("F:2 kN=", "F:=2{kN}=");
+        check("x^2=", "x^2=");
+        check("sqrt((a+b/c=", "√((a+b/c))=");
+        // Also from before the := of a definition.
+        check("x:2<<<=", "x:=2=");
+        // An = at the end is not repeated, and the caret goes after it.
+        check("F/A=<<=", "F/A=");
+        check("F/A= MPa>", "F/A={MPa}");
+        for typed in ["F/A=<<=", "F/A= MPa<<<<<<=", "a+b<<="] {
+            let edit = keys(typed);
+            assert_eq!(edit.caret, edit.row.end(), "{typed}");
+        }
+        // It completes a sign where it stands.
+        check("x:2<=", "x:=2");
+        for (sign, expected) in [('<', "(a≤b)"), ('>', "(a≥b)")] {
+            let edit = keys("(ab<").typed(sign).and_then(|edit| edit.typed('='));
+            assert_eq!(edit.unwrap().row.to_string(), expected);
+        }
+    }
+
+    #[test]
     fn mth_01_an_operator_ends_a_subscript() {
         check("sigma_max:=F", "σ_max:=F");
         check("x_1,2^2>/3", "(x_(1,2)^2)/3");
@@ -808,7 +864,8 @@ mod tests {
         check("F= kN<<#", "F=");
         // The = of := shows nothing, and neither does one in the middle.
         check("x: m", "x:=m");
-        check("(F= m", "(F=m)");
+        // An = typed in parentheses goes to the end, so a slot can follow it.
+        check("(F= m", "(F)={m}");
         check("^a* ", "^(a*)");
         check("F=2< m", "F=m2");
     }

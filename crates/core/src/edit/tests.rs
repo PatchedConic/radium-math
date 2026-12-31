@@ -720,6 +720,24 @@ fn edt_03_math_edits_can_be_undone() {
     assert_eq!(lines(history.state()), ["$x/2"]);
 }
 
+#[test]
+fn mth_01_undo_takes_back_an_equals_that_went_to_the_end() {
+    let step = Step {
+        index: 0,
+        part: crate::math::Part::Den,
+    };
+    let caret = MathCaret {
+        path: vec![step],
+        index: 1,
+    };
+    let start = at(&["$F/A"], Caret::math(0, caret));
+    let mut history = History::new(start.clone());
+    history.act(typed("="));
+    assert_eq!(*history.state(), at(&["$F/A="], m(0, 2)));
+    history.undo();
+    assert_eq!(*history.state(), start);
+}
+
 /// Types one character at a time.
 fn type_keys(history: &mut History, text: &str) {
     for c in text.chars() {
