@@ -215,10 +215,11 @@ The app shall meet the following requirements, grouped by area.
 | STY-01 | Page setup: Letter and A4, portrait and landscape, margins. | Must |
 | STY-02 | A theme sets fonts, sizes, colors and heading styles; changing it restyles the whole document. | Must |
 | STY-03 | Headers and footers with fields: title, document number, revision, date, page n of N. | Must |
-| STY-04 | Auto-numbered equations and sections, with cross-references that update. | Should |
+| STY-04 | Auto-numbered equations and sections, with cross-references that update. Equation numbers are switched for the whole document, and can be off for single equations. | Should |
 | STY-05 | Regions can be collapsed in the editor and excluded from export. | Should |
 | STY-06 | Title block from document metadata: title, number, revision, author, checker, date. | Should |
 | STY-07 | Editing is continuous, with page-break markers showing where pages end; a paged preview matches export. | Should |
+| STY-08 | An equation can have a comment, such as a reference or a remark, shown with it and its number. | Should |
 
 ### 4.7 Export (EXP)
 
@@ -803,7 +804,7 @@ A document is a `.rmath` zip with a fixed layout, written so that the same docum
 example.rmath
   manifest.json     { "format": "radium-math", "schemaVersion": 2, "appVersion": "0.1.0" }
   document.json     metadata, settings, theme, page setup, blocks
-  assets/<sha256>.png
+  assets/7.png      named after the block that first uses the image
 ```
 
 - **Our own zip code** (`format/archive.rs`), on bytes in memory. Nothing is compressed, so a small file can never unpack into a huge one (SEC-11, zip limits). The reader accepts only a file that is byte for byte what the writer gives, so other programs can open a document but not repack it.
@@ -844,10 +845,9 @@ The crates below are the approved list; anything else needs your approval. `carg
 | Typesetting, images, PDF | typst 0.15.1 family (pinned exactly): typst, typst-layout, typst-render; typst-pdf from M5 | Apache-2.0 | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
-| Image clipboard | arboard | MIT or Apache-2.0 | app |
+| Image sizes, and pasted images as PNG | image 0.25.10, which Typst uses too | MIT or Apache-2.0 | layout |
 | Atomic saves | tempfile 3.27.0 | MIT or Apache-2.0 | app |
 | JSON | serde, serde_json | MIT or Apache-2.0 | core |
-| Asset names | sha2 | MIT or Apache-2.0 | core |
 | Exact fractions | num-rational 0.4.2, without its default features. It uses num-integer and num-traits | MIT or Apache-2.0 | core |
 | Caret steps over whole characters | unicode-segmentation | MIT or Apache-2.0 | core |
 | Pasted Markdown | pulldown-cmark | MIT | core |
@@ -864,7 +864,7 @@ The crates below are the approved list; anything else needs your approval. `carg
   - **Rationale:** in a rendered comparison, the user preferred New Computer Modern to Libertinus Serif and STIX Two. Its text and math match.
   - **Not the Regular weight:** `NewCM10-Regular` is under the GPL version 3 with exceptions for embedding. The `fonts` feature of typst-assets includes that file, so the feature stays off and the files are in `crates/layout/fonts/`.
   - **No Asian font:** Noto Sans JP was only for testing. Revisit if a user needs Asian text.
-- **Not covered yet:** reading an image's dimensions before decoding (M5-T1), and building the `.dmg` and AppImage (M6-T5). Each task proposes its tool or crate.
+- **Not covered yet:** building the `.dmg` and AppImage (M6-T5). That task proposes its tool or crate.
 
 **Test layers.** Test names start with the requirement they verify, for example `unt_10_mixed_lengths_multiply`.
 
@@ -1058,6 +1058,15 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 ### M5 Report quality
 
+**Plan, approved by the user on 2026-12-30.** Build order: T1, T2, T5, T7, T3, T4, T8, T6. Headers and numbers show only on real pages, so pages and the PDF come first. The user also approved the commits in advance, task by task.
+
+- **Tried in a scratch copy** with Typst 0.15.1: 41 pages took 49 ms and their PDF 13 ms in a release build. All 2,081 lines broke as on the canvas, two exports were identical, and the PDF text could be extracted. Results, show-work and lists were not part of it.
+- **Pages and PDF** come from one layout, so the preview and the export cannot differ (EXP-02). "Page n of N" is added after layout, when N is known.
+- **Equation numbers** (STY-04) are switched on or off for the whole document, and can be switched off for single math blocks. Section numbers are a setting of the document too. All are off by default.
+- **The date** in headers and the title block is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
+- **Theme fonts:** the present one, and New Computer Modern Sans if its license allows it.
+- **Before an export,** the app says how many errors, failed checks and excluded regions the document has.
+
 - [ ] M5-T1 Images: insert, paste, caption, resize, align (IMG-01 to IMG-04 images; SEC-06 SVG isolation; EDT-04 image paste).
 - [ ] M5-T2 Themes and page setup (STY-01 paper, orientation, margins; STY-02 document-wide styles).
 - [ ] M5-T3 Headers, footers and title block (STY-03 header and footer fields; STY-06 title block).
@@ -1065,6 +1074,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [ ] M5-T5 Page-break markers and paged preview (STY-07 continuous editing with page markers).
 - [ ] M5-T6 Collapse regions and exclude them from export (STY-05).
 - [ ] M5-T7 PDF export (EXP-01 vector, searchable PDF; EXP-02 matches screen layout).
+- [ ] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
 
 ### M6 Release
 
@@ -1109,3 +1119,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user added M4-T10 to M4 after its review: an application icon, and "Radium Notebook" as the displayed name. Embedding the icon in the Windows and macOS files is left to M6-T5. No decision in Section 2 changed.
 - 2026-12-30: The user added M4-T11 to M4, which settles the last open decision of its review: values too small for an `f64` count as zero in integrals and sums if they provably do not matter (Section 14). The user's Maxwell coupling analysis meets the exit criterion of M4. No decision in Section 2 changed.
 - 2026-12-30: Closed M4. All its exit conditions are met, and CI passes on all three systems. No decision in Section 2 changed.
+- 2026-12-30: Planned M5 and approved its commits in advance. Images in a file are named after their block instead of a hash, which drops `sha2` and the 8 crates it brings into core. `image` replaces `arboard` on the approved list, because egui already delivers pasted images. Added M5-T8 and STY-08 (equation comments), asked for by the user. No decision in Section 2 changed.
