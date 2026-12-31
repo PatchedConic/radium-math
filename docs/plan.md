@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 26, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (review, CI)
+Dec 30, 2026 · Isaiah Ware · Status: M3 in progress · Next task: close M3 (CI, file dialog and browser on a real desktop)
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -964,7 +964,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **Exit criterion:** met under X11 in WSL. A document was written, saved and opened again, and another was recovered after `kill -9`.
 - **Typing speed** (PRF-03, ≤ 50 ms): 1 ms per keystroke at the median and 15 ms at most, in a 50-page document with 201 math blocks, in a release build in WSL. This covers the app's own work, from the key to the finished image, in a window of 960 × 600 pixels without a screen. It leaves out the graphics card and the wait for the screen, up to 17 ms at 60 Hz. Repeat it with `cargo test --release -p radium-app prf_03 -- --ignored --nocapture`.
 - **Not tested:** a real file dialog, because the dialog service of this WSL cannot open a window. A stand-in for `zenity` worked. Opening a real browser is untested too.
-- **Not run:** Windows, macOS and CI, because the M3 commits were not pushed.
+- **Review on 2026-12-30:** it found five gaps, all fixed: "Don't save" followed by Open, three security advisories in zbus and zvariant, a panic while drawing a block, a paste too large to save, and blocks with only invisible characters. The other checks passed on Fedora.
+- **Still open:** CI on all three systems with these fixes, and a try of the file dialog and the browser on a real desktop.
 - **Windows build in CI:** each push also builds `radium-app.exe`, kept for 14 days under "Artifacts" on the run's page. The user asked for this part of M6-T5 (portable builds) early, to try the app on Windows.
 
 ### M4 Engineering completeness
