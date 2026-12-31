@@ -4,11 +4,13 @@
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::f64::consts::{E, PI};
+use std::sync::Arc;
 
+use super::function::Function;
 use super::quantity::{Quantity, TempKind, not_lost};
 use crate::error::{ErrorCode, MathError};
 use crate::math::expr::{Comparison, Term};
-use crate::math::{Expr, Symbol};
+use crate::math::{Expr, Name, Symbol};
 use crate::units::expr::DefinedUnit;
 use crate::units::written::WrittenUnit;
 use crate::units::{Dimension, Exponent, UnitExpr};
@@ -20,16 +22,44 @@ type Evaluated = Result<Quantity, MathError>;
 pub enum Lookup {
     /// For a unit, the value of one of it.
     Value(Quantity),
+    Function(Arc<Function>),
     /// Defined only further down, which does not count (MTH-04).
     DefinedBelow,
     Unknown,
 }
+
+impl Lookup {
+    /// The error for a name that is needed here but has no value.
+    pub fn missing(&self, name: &str) -> MathError {
+        let message = match self {
+            Lookup::DefinedBelow => {
+                format!("{name} is defined only further down. Move its definition above this.")
+            }
+            Lookup::Function(function) => format!(
+                "{name} is a function. Give it values, as in {name}({}).",
+                function.params.join(", ")
+            ),
+            Lookup::Value(_) | Lookup::Unknown => format!("{name} is not defined."),
+        };
+        MathError::new(ErrorCode::UnknownName, message)
+    }
+}
+
+/// Steps inside steps, at most, counted through every function call (SEC-05). One
+/// expression needs at most five for each of its 64 levels. This many need about 5 MB of
+/// stack in a debug build, and the calculation thread has 16 MB.
+pub const MAX_STEPS: usize = 1000;
 
 pub struct Evaluator<'a> {
     /// Finds what the document defines. An error stops the evaluation.
     pub lookup: &'a mut dyn FnMut(&Symbol) -> Result<Lookup, MathError>,
     /// Called at every step. An error stops the evaluation (SEC-04).
     pub tick: &'a dyn Fn() -> Result<(), MathError>,
+    /// The parameters of a function, and the variables of sums and integrals. The
+    /// last one with a name counts.
+    pub locals: Vec<(Name, Quantity)>,
+    /// How many steps this one is inside of.
+    pub depth: usize,
 }
 
 /// The unit that was written, which can use units that the document defines.
@@ -44,19 +74,14 @@ pub fn written_unit<'a>(
                 si: one.si,
                 dimension: one.dim,
             })),
-            Lookup::DefinedBelow => Err(defined_below(symbol)),
-            Lookup::Unknown => Ok(None),
+            Lookup::DefinedBelow => Err(Lookup::DefinedBelow.missing(symbol)),
+            Lookup::Function(_) | Lookup::Unknown => Ok(None),
         },
     )
 }
 
-fn defined_below(name: &str) -> MathError {
-    let message = format!("{name} is defined only further down. Move its definition above this.");
-    MathError::new(ErrorCode::UnknownName, message)
-}
-
 /// Built-in constants (MTH-13). A definition in the document replaces them.
-fn constant(name: &str) -> Option<Quantity> {
+pub fn constant(name: &str) -> Option<Quantity> {
     let (si, dim) = match name {
         "π" | "pi" => (PI, Dimension::NONE),
         "e" => (E, Dimension::NONE),
@@ -70,6 +95,17 @@ fn constant(name: &str) -> Option<Quantity> {
 impl Evaluator<'_> {
     pub fn value(&mut self, expr: &Expr) -> Evaluated {
         (self.tick)()?;
+        if self.depth >= MAX_STEPS {
+            let message = "Functions, sums and integrals are nested too deep here.";
+            return Err(MathError::new(ErrorCode::TooComplex, message));
+        }
+        self.depth += 1;
+        let value = self.step(expr);
+        self.depth -= 1;
+        value
+    }
+
+    fn step(&mut self, expr: &Expr) -> Evaluated {
         match expr {
             Expr::Number { value, exact: _ } => Quantity::number(*value),
             Expr::WithUnit { value, unit } => {
@@ -82,7 +118,7 @@ impl Evaluator<'_> {
                     .iter()
                     .map(|arg| self.value(arg))
                     .collect::<Result<Vec<_>, _>>()?;
-                call(function, &args)
+                self.call(function, &args)
             }
             Expr::Negate(inner) => self.value(inner)?.negated(),
             Expr::Sum(terms) => self.sum(terms),
@@ -148,18 +184,46 @@ impl Evaluator<'_> {
     }
 
     fn name(&mut self, name: &str) -> Evaluated {
+        if let Some((_, value)) = self.locals.iter().rfind(|(local, _)| local == name) {
+            return Ok(*value);
+        }
         let found = (self.lookup)(&Symbol::Name(name.to_owned()))?;
-        if let Lookup::Value(value) = found {
-            return Ok(value);
+        match (&found, constant(name)) {
+            (Lookup::Value(value), _) => Ok(*value),
+            (Lookup::DefinedBelow | Lookup::Unknown, Some(value)) => Ok(value),
+            (Lookup::Function(_), _) | (_, None) => Err(found.missing(name)),
         }
-        if let Some(value) = constant(name) {
-            return Ok(value);
+    }
+
+    /// Calls a function of the document, or else a built-in one.
+    fn call(&mut self, name: &str, args: &[Quantity]) -> Evaluated {
+        let function = match (self.lookup)(&Symbol::Name(name.to_owned()))? {
+            Lookup::Function(function) => function,
+            found @ Lookup::DefinedBelow if !is_built_in(name) => return Err(found.missing(name)),
+            Lookup::Value(_) | Lookup::DefinedBelow | Lookup::Unknown => return call(name, args),
+        };
+        let params = &function.params;
+        if params.len() != args.len() {
+            let message = format!(
+                "{name} takes {}: {}.",
+                counted(params.len()),
+                params.join(", ")
+            );
+            return Err(MathError::new(ErrorCode::Syntax, message));
         }
-        if found == Lookup::DefinedBelow {
-            return Err(defined_below(name));
-        }
-        let message = format!("{name} is not defined.");
-        Err(MathError::new(ErrorCode::UnknownName, message))
+        let mut inside = Evaluator {
+            lookup: &mut |symbol| Ok(function.look_up(symbol)),
+            tick: self.tick,
+            locals: params.iter().cloned().zip(args.iter().copied()).collect(),
+            depth: self.depth,
+        };
+        inside
+            .value(&function.body)
+            .map_err(|error| match error.code {
+                // It is about the whole region.
+                ErrorCode::TimedOut => error,
+                code => MathError::new(code, format!("In {name}: {}", error.message)),
+            })
     }
 
     fn sum(&mut self, terms: &[Term]) -> Evaluated {
@@ -210,6 +274,19 @@ fn root_index(index: &Expr) -> Result<Exponent, MathError> {
             "The index of a root must be a whole number above zero.",
         )),
     }
+}
+
+fn counted(count: usize) -> String {
+    match count {
+        1 => "one value".to_owned(),
+        count => format!("{count} values"),
+    }
+}
+
+/// True for the name of a function in the table below.
+pub fn is_built_in(name: &str) -> bool {
+    // Without arguments every known function gives a syntax error.
+    call(name, &[]).is_err_and(|error| error.code == ErrorCode::Syntax)
 }
 
 /// Built-in functions (MTH-13).
@@ -356,6 +433,8 @@ mod tests {
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
             tick: &|| Ok(()),
+            locals: Vec::new(),
+            depth: 0,
         };
         match parse_region(&format!("{text}=").parse()?).region? {
             Region::Evaluation(expr) => evaluator.value(&expr),
@@ -368,6 +447,8 @@ mod tests {
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
             tick: &|| Ok(()),
+            locals: Vec::new(),
+            depth: 0,
         };
         match parse_region(&text.parse()?).region? {
             Region::Check {

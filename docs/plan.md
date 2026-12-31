@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T3
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T4
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -535,6 +535,7 @@ Exponent arithmetic uses the checked operations (`checked_add` and so on), and o
 ```rust
 enum RegionResult {
     Value(Quantity),                      // of a definition or an evaluation
+    Function(Arc<Function>),              // a definition with parameters
     Check(bool),
     Error(MathError),                     // a code and a plain-language message
     Blocked { by: BlockId, name: Name },  // `by` holds the error itself
@@ -654,10 +655,11 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 - **Scope.** An ordered map from each name to its latest definition above the current region.
 - **Change detection.** Each region remembers its own input and what it found for each name it read. If these are the same, its result is used again. If a definition is edited but its value stays the same, nothing below it is evaluated again.
 - **Errors.** A failed definition enters the scope marked failed. Regions that use it show as blocked, never with a stale value (MTH-12, errors in plain language). Each names the block with the original error, not the nearest one in the chain. A definition with a syntax error also blocks its name, so an earlier value cannot take its place.
+- **Functions** (MTH-08, user-defined functions). `f(x):=…` captures what its body uses at the place of the definition, so a later definition of the same name does not change `f`, and a function cannot call itself. An unknown name is reported at the definition. Units are checked at every call, and an error there starts with "In f:".
 - **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error; tolerances are Q13.
 - **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every step of the evaluator checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. A timeout is not remembered, so the region is tried again at the next calculation. The app passes in the clock, because tests need one they control. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
 - **Showing results.** After an edit, the window waits up to 10 ms for new results, so most never flicker. After that, every region from the edit down shows "…" until they arrive, never an old value (MTH-12). A newer edit cancels the calculation in progress.
-- **Size limits** (SEC-05). The parser limits expression size and depth, and the evaluator limits call depth.
+- **Size limits** (SEC-05). The parser limits expression size and depth. The evaluator allows 1,000 steps inside each other, counted through all calls, and 64 functions that build on each other. A limit on calls alone is not enough, because each body can be deep. The calculation thread has a 16 MB stack; 1,000 steps need about 5 MB in a debug build.
 - **Panics** (REL-02, one failure never closes the app). Each region runs inside `catch_unwind`, which turns a panic into an error result.
 
 `catch_unwind` needs release builds to keep `panic = "unwind"`. It cannot catch a stack overflow, which is why the depth limits are Must.
@@ -980,7 +982,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 - [x] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
 - [x] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
-- [ ] M4-T3 User-defined functions (MTH-08).
+- [x] M4-T3 User-defined functions (MTH-08).
 - [ ] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Needs Q13.
 - [ ] M4-T5 Settle Q6, then implement show-work (MTH-10 formula, substituted values, result).
 - [ ] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).

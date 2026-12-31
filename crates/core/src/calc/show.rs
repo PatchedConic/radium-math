@@ -203,6 +203,7 @@ pub fn outcome(
                 Err(error) => failed(&error),
             }
         }
+        RegionResult::Function(_) => Outcome::Nothing,
         RegionResult::Check(pass) => Outcome::Check(*pass),
         RegionResult::Error(error) => failed(error),
         RegionResult::Blocked { by: _, name } => {

@@ -69,6 +69,8 @@ fn compare(
         (RegionResult::Error(error), _) => Err(error.to_string()),
         (RegionResult::Blocked { name, .. }, _) => Err(format!("{name} has no value")),
         (RegionResult::Value(_), None) if is_definition => Ok(()),
+        (RegionResult::Function(_), None) => Ok(()),
+        (RegionResult::Function(_), Some(_)) => Err("a function has no result".to_owned()),
         (_, None) => Err("there is no expected result".to_owned()),
         (RegionResult::Check(true), Some("pass")) | (RegionResult::Check(false), Some("fail")) => {
             Ok(())

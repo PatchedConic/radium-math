@@ -5,9 +5,11 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::eval::{Evaluator, Lookup, written_unit};
+use super::function::Function;
 use super::quantity::Quantity;
 use crate::doc::BlockId;
 use crate::error::{ErrorCode, MathError};
@@ -25,6 +27,8 @@ pub struct MathBlock<'a> {
 pub enum RegionResult {
     /// The value of a definition or an evaluation.
     Value(Quantity),
+    /// The definition of a function.
+    Function(Arc<Function>),
     /// Whether a check passes.
     Check(bool),
     Error(MathError),
@@ -41,6 +45,7 @@ pub enum RegionResult {
 #[derive(Debug, Clone, PartialEq)]
 enum Binding {
     Value(Quantity),
+    Function(Arc<Function>),
     /// Its definition failed, because of an error in this block.
     Failed(BlockId),
 }
@@ -181,6 +186,7 @@ fn walk(
         if let Some(name) = &entry.parsed.defines {
             let binding = match &result {
                 RegionResult::Value(value) => Binding::Value(*value),
+                RegionResult::Function(function) => Binding::Function(Arc::clone(function)),
                 RegionResult::Blocked { by, name: _ } => Binding::Failed(*by),
                 RegionResult::Check(_) | RegionResult::Error(_) => Binding::Failed(block.id),
             };
@@ -206,6 +212,7 @@ enum Read {
 fn to_lookup(symbol: &Symbol, read: Read) -> Result<Lookup, MathError> {
     match read {
         Read::Bound(Binding::Value(value)) => Ok(Lookup::Value(value)),
+        Read::Bound(Binding::Function(function)) => Ok(Lookup::Function(function)),
         Read::Bound(Binding::Failed(_)) => {
             let message = format!("{symbol} has no value, because of an error above.");
             Err(MathError::new(ErrorCode::Blocked, message))
@@ -271,11 +278,13 @@ fn evaluate(
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
             tick: &tick,
+            locals: Vec::new(),
+            depth: 0,
         };
         match region {
-            Region::Definition { params, .. } if !params.is_empty() => {
-                let message = "Defining a function is not supported yet.";
-                Err(MathError::new(ErrorCode::NotSupported, message))
+            Region::Definition { name, params, expr } if !params.is_empty() => {
+                let function = Function::define(name, params, expr, evaluator.lookup);
+                function.map(RegionResult::Function)
             }
             Region::Definition { expr, .. } | Region::Evaluation(expr) => {
                 evaluator.value(expr).map(RegionResult::Value)
@@ -461,6 +470,94 @@ mod tests {
     }
 
     #[test]
+    fn mth_08_functions_are_defined_and_called() {
+        let results = run(&[
+            "c:=10",
+            "f(x,y):=x*y+c",
+            "f(2,3)=",
+            // Later changes of c do not reach f, and x stays its own.
+            "c:=20",
+            "x:=7",
+            "f(1,1)+x=",
+            "g(z):=f(z,z)*2",
+            "g(3)=",
+            // A definition replaces a built-in function.
+            "sin(a):=a+1",
+            "sin(1)=",
+            // Units pass through, and are checked at every call.
+            "A(d):=π*(d^2)/4",
+            "(A(2{m}))/(π*1{m^2})=",
+        ]);
+        assert_eq!(results[2], number(16.0));
+        assert_eq!(results[5], number(18.0));
+        assert_eq!(results[7], number(38.0));
+        assert_eq!(results[9], number(2.0));
+        assert_eq!(results[11], number(1.0));
+    }
+
+    #[test]
+    fn mth_08_mistakes_with_functions_are_explained() {
+        let results = run(&[
+            "f(x):=x+1{m}",
+            "f=",
+            "f(1,2)=",
+            "f(2)=",
+            "g(x):=x+k",
+            "g(1)=",
+            "h(x):=h(x-1)",
+            "p(x):=f(x)*2",
+            "p(1)=",
+            "f:=2",
+            "f(3)=",
+            "q(1)=",
+            "q(x):=x",
+            "k:=1",
+        ]);
+        for (index, code, part) in [
+            (
+                1,
+                ErrorCode::UnknownName,
+                "f is a function. Give it values, as in f(x).",
+            ),
+            (2, ErrorCode::Syntax, "f takes one value: x."),
+            (3, ErrorCode::Dimension, "In f: Units do not match"),
+            // The mistake is in the definition, not where it is used.
+            (4, ErrorCode::UnknownName, "k is defined only further down"),
+            (6, ErrorCode::UnknownName, "h is not defined"),
+            (8, ErrorCode::Dimension, "In p: In f: Units"),
+            (10, ErrorCode::UnknownName, "To multiply, type *"),
+            (11, ErrorCode::UnknownName, "q is defined only further down"),
+        ] {
+            assert_error(&results[index], code, part);
+        }
+        assert_eq!(results[5], blocked(4, "g"));
+    }
+
+    #[test]
+    fn mth_07_a_changed_function_recalculates_what_calls_it() {
+        let mut calculator = Calculator::default();
+        let mut run = |lines: &[&str]| rerun(&mut calculator, lines, UNLIMITED).unwrap();
+        run(&["c:=1", "f(x):=x+c", "f(1)=", "2+2="]);
+        assert_eq!(run(&["c:=1", "f(x):=x+c", "f(1)=", "2+2="]).evaluated, []);
+        let edited = run(&["c:=2", "f(x):=x+c", "f(1)=", "2+2="]);
+        assert_eq!(edited.evaluated, ids(&[0, 1, 2]));
+        assert_eq!(edited.results[2], number(3.0));
+    }
+
+    #[test]
+    fn sec_05_a_chain_of_functions_has_a_limit() {
+        let mut lines = vec!["f_0(x):=x".to_owned()];
+        // Each calls the one before twice. Without a time limit this would never
+        // end, so only the definitions are calculated.
+        lines.extend((1..70).map(|i| format!("f_{i}(x):=f_{0}(x)+f_{0}(x)", i - 1)));
+        let lines: Vec<_> = lines.iter().map(String::as_str).collect();
+        let results = run(&lines);
+        assert!(matches!(results[63], RegionResult::Function(_)));
+        assert_error(&results[64], ErrorCode::TooComplex, "64 functions");
+        assert_eq!(results[69], blocked(64, "f_68"));
+    }
+
+    #[test]
     fn mth_05_a_redefinition_holds_from_there_down() {
         let results = run(&["a:=2", "a=", "a:=a+1", "a=", "e:=1", "e="]);
         assert_eq!(results[1], number(2.0));
@@ -489,7 +586,6 @@ mod tests {
             "a:=2*",
             "a:=2x",
             "a:=zz",
-            "a(x):=x",
             "a(x,x):=x",
             "a(2):=5",
             &deep,
@@ -556,7 +652,7 @@ mod tests {
                 prop::collection::vec(
                     prop::sample::select(vec![
                         "a:=1", "a:=2", "a:=b", "b:=a+1", "b:=1/0", "b:=", "c:=a*b", "a=", "c=",
-                        "a<b", "a:=a+1", "1{u}:=a*1{m}", "1{u}:=2{s}", "b:=3{u}", "a={u}", "e:=a", "e=", "d:=20{°C}", "a:=d-d", "kelvin(d)=",
+                        "a<b", "a:=a+1", "1{u}:=a*1{m}", "1{u}:=2{s}", "b:=3{u}", "a={u}", "a(x):=x*b", "c:=a(2)", "c:=a(c)", "e:=a", "e=", "d:=20{°C}", "a:=d-d", "kelvin(d)=",
                     ]),
                     0..8,
                 ),
@@ -567,7 +663,9 @@ mod tests {
             for lines in versions {
                 let done = rerun(&mut calculator, &lines, UNLIMITED).unwrap();
                 let fresh = rerun(&mut Calculator::default(), &lines, UNLIMITED).unwrap();
-                prop_assert_eq!(done.results, fresh.results);
+                // Two definitions of a function are never equal, so compare their text.
+                let text = |done: &Calculation| format!("{:?}", done.results);
+                prop_assert_eq!(text(&done), text(&fresh));
                 prop_assert_eq!(done.units, fresh.units);
             }
         }

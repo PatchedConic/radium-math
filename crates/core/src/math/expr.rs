@@ -106,6 +106,79 @@ pub enum Region {
 }
 
 impl Expr {
+    /// The names and units used here that are not in `bound`, each once.
+    pub fn free_symbols(&self, bound: &[Name]) -> Vec<Symbol> {
+        let mut found = Vec::new();
+        self.collect_symbols(&mut bound.to_vec(), &mut found);
+        found
+    }
+
+    fn collect_symbols(&self, bound: &mut Vec<Name>, found: &mut Vec<Symbol>) {
+        let mut add = |symbol: Symbol| {
+            if !found.contains(&symbol) {
+                found.push(symbol);
+            }
+        };
+        match self {
+            Expr::Number { .. } => {}
+            Expr::WithUnit { value, unit } => {
+                for symbol in unit.names() {
+                    add(Symbol::Unit(symbol.to_owned()));
+                }
+                value.collect_symbols(bound, found);
+            }
+            Expr::Name(name) => {
+                if !bound.contains(name) {
+                    add(Symbol::Name(name.clone()));
+                }
+            }
+            Expr::Call { function, args } => {
+                add(Symbol::Name(function.clone()));
+                for arg in args {
+                    arg.collect_symbols(bound, found);
+                }
+            }
+            Expr::Negate(inner) => inner.collect_symbols(bound, found),
+            Expr::Sum(terms) => {
+                for term in terms {
+                    term.expr.collect_symbols(bound, found);
+                }
+            }
+            Expr::Product(factors) => {
+                for factor in factors {
+                    factor.collect_symbols(bound, found);
+                }
+            }
+            Expr::Quotient(a, b)
+            | Expr::Power {
+                base: a,
+                exponent: b,
+            } => {
+                a.collect_symbols(bound, found);
+                b.collect_symbols(bound, found);
+            }
+            Expr::Root { index, body } => {
+                if let Some(index) = index {
+                    index.collect_symbols(bound, found);
+                }
+                body.collect_symbols(bound, found);
+            }
+            Expr::Big {
+                op: _,
+                var,
+                from,
+                to,
+                body,
+            } => {
+                from.collect_symbols(bound, found);
+                to.collect_symbols(bound, found);
+                bound.push(var.clone());
+                body.collect_symbols(bound, found);
+                bound.pop();
+            }
+        }
+    }
+
     /// The value as an exact fraction, if the expression is only written
     /// numbers, such as 2, -0.5 or 1/3 (plan Section 15, "Exponents").
     pub fn exact_fraction(&self) -> Option<Result<Exponent, MathError>> {

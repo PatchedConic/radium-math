@@ -20,9 +20,9 @@ use radium_core::doc::{Block, BlockId, Document, Settings};
 /// What to show with each math block.
 pub type Outcomes = HashMap<BlockId, Outcome>;
 
-/// The deepest allowed expression needs up to 1.75 MB in a debug build, close to
-/// the default of 2 MB, and a stack overflow would close the app (SEC-05).
-const STACK_SIZE: usize = 8 * 1024 * 1024;
+/// Function calls inside each other need up to 5 MB in a debug build
+/// (`eval::MAX_STEPS`), and a stack overflow would close the app (SEC-05).
+const STACK_SIZE: usize = 16 * 1024 * 1024;
 
 /// How long an edit waits for its results. Most calculations finish sooner, and
 /// results then never flicker.
@@ -334,5 +334,20 @@ mod tests {
         for outcome in shown {
             assert_eq!(value(&outcome), "1.000");
         }
+    }
+
+    /// Functions that call each other, each with the deepest body that is allowed.
+    #[test]
+    fn sec_05_nested_calls_fit_the_stack() {
+        let body = |inner: &str| format!("{}{inner}{}", "-(1+2*".repeat(60), ")^1".repeat(60));
+        let mut lines = vec![format!("f_0(x):={}", body("x"))];
+        lines.extend((1..20).map(|i| format!("f_{i}(x):={}", body(&format!("f_{}(x)", i - 1)))));
+        lines.extend((0..20).map(|i| format!("f_{i}(1)=")));
+        let lines: Vec<_> = lines.iter().map(String::as_str).collect();
+        let mut calc = CalcThread::new(&egui::Context::default());
+        let shown = settled(&mut calc, &doc(&lines));
+        assert!(matches!(shown[20], Outcome::Value(_)), "{:?}", shown[20]);
+        let last = value(&shown[39]);
+        assert!(last.contains("nested too deep"), "{last}");
     }
 }

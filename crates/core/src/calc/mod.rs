@@ -1,7 +1,8 @@
 //! Evaluation engine (plan Section 14).
 
 pub mod eval;
-pub mod quantity;
+pub mod function;
+mod quantity;
 pub mod show;
 pub mod walk;
 

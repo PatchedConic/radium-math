@@ -42,6 +42,16 @@ impl WrittenUnit {
         }
     }
 
+    /// The symbols that are not built in.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        let terms = match self {
+            WrittenUnit::Known(_) => &[],
+            WrittenUnit::Named(terms) => terms.as_slice(),
+        };
+        let symbols = terms.iter().map(|term| term.symbol.as_str());
+        symbols.filter(|symbol| registry::find(symbol).is_none())
+    }
+
     /// The unit, where `find` gives the units that the document defines.
     pub fn resolve(
         &self,
