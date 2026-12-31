@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: close M4
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T9
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -1021,6 +1021,11 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [x] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 - [x] M4-T8 `=` goes to the end of the entry, wherever the caret is (MTH-01 natural-notation entry). Asked for by the user before the M4 review.
+- [ ] M4-T9 Tab works in text (EDT-06 keyboard access). Reported by the user before the M4 review.
+  - **Now:** Tab does nothing in a paragraph or heading, because `on_key` in `crates/app/src/canvas.rs` ignores it there. It already indents list items and moves between the parts of an equation.
+  - **Decision, 2026-12-30:** Tab inserts a tab character. This needs a change in core, because `doc.rs` removes control characters from text, and a tab width in the layout.
+  - **To settle in the proposal:** the tab width, and what Shift+Tab does.
+  - **Done when:** Tab has a visible effect in paragraphs and headings that undo reverses and that survives save and reopen, Tab in lists, equations and the unit menu is unchanged, and tests cover each case.
 
 **Closing M4:**
 
@@ -1075,3 +1080,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Settled Q13 (convergence tolerance): 1e-12, with roots measured against the root itself (Section 14).
 - 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.8).
 - 2026-12-30: The user added M4-T8 to M4 before its review: `=` typed in a math block goes to the end of the entry (Section 13.6).
+- 2026-12-30: The user added M4-T9 to M4 before its review: Tab does nothing in paragraphs and headings.
