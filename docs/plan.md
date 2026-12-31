@@ -598,7 +598,7 @@ impl Positions {
 
 `number` is the number of a list item, and `outcome` is what the calculation says about a math block: a result, a check, an error, or that it is still pending. `Picture` holds the typeset block and draws any range of its pixel rows.
 
-- **Containment** (REL-02, a failure stays in its block): `layout_block` catches a Typst error or panic and returns it as a message. The canvas shows the message in place of the block, and the block can still be edited.
+- **Containment** (REL-02, a failure stays in its block): `layout_block` and `Picture::draw` catch a Typst error or panic and return it as a message. The canvas shows the message in place of the block, and the block can still be edited.
 - **Gaps to fill.** Some places need explicit handling. An empty paragraph gets a no-break space, which draws nothing but gives the caret a line. Spaces at a line end keep their glyphs but have zero width, so their width comes from the font. Empty math slots are drawn as small boxes.
 - **Neighboring math positions** can fall on the same spot, for example after the last symbol under a root and after the root itself. A gap of 1.5 pt after roots, units and integrals keeps them apart, so that a click can reach both.
 - **Line wraps.** The position at a wrap has two places on screen, so `TextCaret` also records a side: line end or line start.

@@ -8,6 +8,8 @@ use std::ops::Range;
 use typst::layout::{Abs, Frame, FrameItem, Point, Size, Transform};
 use typst_layout::Page;
 
+use crate::block::contain;
+
 /// Pixels as rows of red, green, blue and alpha bytes, with the colors already
 /// multiplied by alpha.
 pub struct Image {
@@ -44,8 +46,13 @@ impl Picture {
         (length.to_pt() * self.pixels_per_pt).round().max(1.0) as usize
     }
 
-    /// Draws the given pixel rows, counted from the top of the block.
-    pub fn draw(&self, rows: Range<usize>) -> Image {
+    /// Draws the given pixel rows, counted from the top of the block. A panic is
+    /// an error for this block only (REL-02).
+    pub fn draw(&self, rows: Range<usize>) -> Result<Image, String> {
+        contain(|| Ok(self.render(rows)))
+    }
+
+    fn render(&self, rows: Range<usize>) -> Image {
         let points = |rows: usize| Abs::pt(rows as f64 / self.pixels_per_pt);
         let full = &self.page.frame;
         // The same page moved up, on a frame that ends below the last row.
@@ -103,6 +110,19 @@ mod tests {
     use crate::{BlockContent, layout_block};
 
     #[test]
+    fn rel_02_a_panic_while_drawing_is_an_error() {
+        let kind = BlockKind::Paragraph(Text::plain("a"));
+        let content = BlockContent {
+            kind: &kind,
+            number: None,
+            outcome: &Outcome::Nothing,
+        };
+        // Typst panics on a picture that is billions of pixels wide.
+        let picture = layout_block(content, 1e7).unwrap().picture;
+        assert!(picture.draw(0..1).is_err());
+    }
+
+    #[test]
     fn prf_03_a_strip_equals_the_same_rows_of_the_whole_image() {
         let text = "The load path of the bracket, as in the office (é) test. ".repeat(50);
         let kind = BlockKind::Paragraph(Text::plain(&text));
@@ -114,12 +134,12 @@ mod tests {
         // Display scaling of 100%, 125% and 250%.
         for pixels_per_pt in [1.6, 2.0, 4.0] {
             let picture = layout_block(content, pixels_per_pt).unwrap().picture;
-            let whole = picture.draw(0..picture.height());
+            let whole = picture.draw(0..picture.height()).unwrap();
             assert_eq!(whole.width, picture.width());
             assert_eq!(whole.height, picture.height());
             for start in [0, 1, 37, 250, 401] {
                 let rows = start..start + 200;
-                let strip = picture.draw(rows.clone());
+                let strip = picture.draw(rows.clone()).unwrap();
                 assert_eq!((strip.width, strip.height), (whole.width, 200));
                 let row = whole.width * 4;
                 let expected = &whole.rgba[rows.start * row..rows.end * row];

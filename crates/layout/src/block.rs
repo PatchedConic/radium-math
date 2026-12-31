@@ -60,7 +60,7 @@ pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLa
 
 /// Runs `f`, turning a panic into an error. The next layout starts from new
 /// values, so nothing half changed is seen.
-fn contain<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+pub(crate) fn contain<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     catch_unwind(AssertUnwindSafe(f))
         .unwrap_or_else(|_| Err("the typesetter failed on this block".into()))
 }

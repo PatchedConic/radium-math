@@ -45,7 +45,7 @@ impl Strip {
             if picture.width().max(wanted.len()) > limit {
                 return Err("this block is too large to draw".into());
             }
-            let image = picture.draw(wanted.clone());
+            let image = picture.draw(wanted.clone())?;
             let size = [image.width, image.height];
             let image = ColorImage::from_rgba_premultiplied(size, &image.rgba);
             let texture = ui
