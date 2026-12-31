@@ -76,6 +76,8 @@ const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
 /// The mark on a name that is defined again (MTH-05). It is small enough to stay
 /// above the math, in the margin of its block.
 const REDEFINED_COLOR: Color32 = Color32::from_rgb(150, 90, 0);
+/// The room left for the number of an equation.
+const NUMBER_WIDTH: f32 = 60.0;
 const REDEFINED_SIZE: f32 = 9.0;
 pub const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
 /// The line where a page ends: dashed, or whole at a page break of the author.
@@ -373,6 +375,7 @@ impl Canvas {
             | Command::EditInline
             | Command::EditReference
             | Command::Numbering
+            | Command::EditComment
             | Command::OpenLink
             | Command::InsertImage
             | Command::ImageStyle
@@ -817,7 +820,10 @@ impl Canvas {
             let corner = pos2(origin.x, top_of(&self.tops, block));
             self.show_block(ui, &view, block, corner);
             if redefined[block] {
-                let right = corner + vec2(text_width - 4.0, 0.0);
+                // Beside the number of the equation.
+                let is_numbered = view.numbers[block].own.is_some();
+                let edge = if is_numbered { NUMBER_WIDTH } else { 4.0 };
+                let right = corner + vec2(text_width - edge, 0.0);
                 let align = egui::Align2::RIGHT_TOP;
                 let font = FontId::proportional(REDEFINED_SIZE);
                 ui.painter()

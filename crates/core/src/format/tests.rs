@@ -407,7 +407,7 @@ fn sty_03_title_headers_and_footers_are_saved() {
 }
 
 #[test]
-fn sty_04_numbering_and_references_are_saved() {
+fn sty_04_numbering_references_and_comments_are_saved() {
     use crate::design::Numbering;
     use crate::doc::{Format, Inline};
     let document = |doc: &Document| {
@@ -423,8 +423,9 @@ fn sty_04_numbering_and_references_are_saved() {
         .position(|b| b.kind.math().is_some())
         .unwrap();
     let target = doc.blocks[math].id;
-    if let BlockKind::Math { style, .. } = &mut Arc::make_mut(&mut doc.blocks[math]).kind {
+    if let BlockKind::Math { style, comment, .. } = &mut Arc::make_mut(&mut doc.blocks[math]).kind {
         style.is_unnumbered = true;
+        *comment = "Eq. 3-68".into();
     }
     doc.design.numbering = Numbering {
         equations: true,
@@ -444,6 +445,7 @@ fn sty_04_numbering_and_references_are_saved() {
     for (old, new) in [
         (reference.as_str(), "\"reference\": 9999"),
         (reference.as_str(), "\"reference\": 1, \"value\": \"a\""),
+        ("\"Eq. 3-68\"", "\"Eq. 3-68 \""),
         ("\"sections\": 2", "\"sections\": 0"),
         ("\"sections\": 2", "\"sections\": 5"),
     ] {

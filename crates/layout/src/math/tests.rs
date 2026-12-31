@@ -39,7 +39,7 @@ fn row(text: &str) -> MathRow {
 }
 
 fn lay_out(row: &MathRow, outcome: &Outcome, width: f64) -> Result<(Page, MathPositions), String> {
-    layout(row, outcome, None, width, &Theme::default())
+    layout(row, outcome, None, "", width, &Theme::default())
 }
 
 fn positions(text: &str, width: f64) -> (MathRow, MathPositions) {
@@ -416,7 +416,7 @@ fn sty_04_the_number_is_at_the_right_edge_and_never_on_the_equation() {
     let long = "x:=".to_owned() + &"a_1*b_2+".repeat(12) + "c";
     for text in ["", "a:=1", "a:=((x/y)/z)/(w^2)", "√(x/y)≥2", &long] {
         let row = row(text);
-        let numbered = |number| layout(&row, &Outcome::Nothing, number, width, &theme).unwrap();
+        let numbered = |number| layout(&row, &Outcome::Nothing, number, "", width, &theme).unwrap();
         let (page, positions) = numbered(Some("(12)"));
         assert!((page.frame.width().to_pt() - width).abs() < 0.01);
         // The number is drawn last.
@@ -439,6 +439,46 @@ fn sty_04_the_number_is_at_the_right_edge_and_never_on_the_equation() {
             // It moves nothing.
             let (_, plain) = numbered(None);
             assert_eq!(plain.stops[0].rect, caret);
+        }
+    }
+}
+
+#[test]
+fn sty_08_the_comment_is_below_the_equation_and_its_message() {
+    let width = 300.0;
+    let theme = Theme::default();
+    let row = row("a:=x/y");
+    let long = "Shigley's, Eq. 3-68, #text[*] ".repeat(8);
+    for outcome in [Outcome::Nothing, Outcome::Error("no".into())] {
+        for number in [None, Some("(3)")] {
+            let draw = |comment| layout(&row, &outcome, number, comment, width, &theme).unwrap();
+            let (plain, positions) = draw("");
+            for comment in ["Eq. 3-68", long.trim()] {
+                let (page, same) = draw(comment);
+                assert_eq!(same.stops[0].rect, positions.stops[0].rect);
+                let mut drawn = Vec::new();
+                visit(&page.frame, &mut |at, item| {
+                    if let FrameItem::Text(item) = item {
+                        drawn.push((at, item.width().to_pt(), item.text.to_string()));
+                    }
+                });
+                let mut before = 0;
+                visit(&plain.frame, &mut |_, item| {
+                    before += usize::from(matches!(item, FrameItem::Text(_)));
+                });
+                let ink = plain.frame.height().to_pt() - MARGIN;
+                let mut words = String::new();
+                for (at, wide, text) in &drawn[before..] {
+                    assert!(at.y.to_pt() > ink && at.y < page.frame.height());
+                    // A space at the end of a line hangs over the edge.
+                    let hanging = if text.ends_with(' ') { 4.0 } else { 0.01 };
+                    assert!(at.x.to_pt() + wide <= width - MARGIN + hanging);
+                    words.push_str(text);
+                }
+                let letters = |text: &str| text.replace([' ', '’', '\''], "");
+                assert_eq!(letters(&words), letters(comment));
+                assert!((page.frame.width().to_pt() - width).abs() < 0.01);
+            }
         }
     }
 }

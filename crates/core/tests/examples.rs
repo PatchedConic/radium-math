@@ -47,7 +47,7 @@ fn fil_01_the_maxwell_coupling_opens_and_calculates() {
     let mut blocks = Vec::new();
     let mut styles = Vec::new();
     for block in &doc.blocks {
-        if let BlockKind::Math { row, style } = &block.kind {
+        if let BlockKind::Math { row, style, .. } = &block.kind {
             blocks.push(MathBlock { id: block.id, row });
             styles.push(*style);
         }
@@ -76,7 +76,7 @@ fn fil_01_the_feature_tour_opens_and_calculates() {
     let mut before_mistakes = None;
     for block in &doc.blocks {
         match &block.kind {
-            BlockKind::Math { row, style } => {
+            BlockKind::Math { row, style, .. } => {
                 blocks.push(MathBlock { id: block.id, row });
                 styles.push(*style);
             }

@@ -16,6 +16,7 @@ use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
 use crate::check_list;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, TOOLBAR_END, entry_for};
+use crate::comment_dialog::CommentDialog;
 use crate::dialogs;
 use crate::export::{Export, Step};
 use crate::files;
@@ -52,6 +53,7 @@ pub struct RadiumApp {
     inline_dialog: Option<InlineDialog>,
     reference_dialog: Option<ReferenceDialog>,
     numbering_dialog: Option<NumberingDialog>,
+    comment_dialog: Option<CommentDialog>,
     image_dialog: Option<ImageDialog>,
     page_dialog: Option<PageDialog>,
     info_dialog: Option<InfoDialog>,
@@ -82,6 +84,7 @@ impl RadiumApp {
             inline_dialog: None,
             reference_dialog: None,
             numbering_dialog: None,
+            comment_dialog: None,
             image_dialog: None,
             page_dialog: None,
             info_dialog: None,
@@ -191,6 +194,11 @@ impl RadiumApp {
                 self.reference_dialog = Some(ReferenceDialog::new(targets, current));
                 Update::default()
             }
+            Command::EditComment => {
+                let comment = history.state().focus_kind().comment();
+                self.comment_dialog = comment.map(CommentDialog::new);
+                Update::default()
+            }
             Command::Numbering => {
                 let numbering = history.state().doc.design.numbering;
                 self.numbering_dialog = Some(NumberingDialog::new(numbering));
@@ -294,7 +302,7 @@ impl RadiumApp {
                 self.history.state().focus_kind().text().is_some()
             }
             Command::OpenLink => self.history.state().link().is_some(),
-            Command::BlockNumbers | Command::ShowWork => {
+            Command::BlockNumbers | Command::ShowWork | Command::EditComment => {
                 self.history.state().math_style().is_some()
             }
             Command::NumberEquation => {
@@ -370,6 +378,7 @@ impl RadiumApp {
             | Command::ImageStyle
             | Command::EditInline
             | Command::EditReference
+            | Command::EditComment
             | Command::OpenLink
             | Command::Numbers
             | Command::Numbering
@@ -513,6 +522,17 @@ impl RadiumApp {
             return;
         };
         self.numbering_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
+    fn show_comment_dialog(&mut self) {
+        let dialog = self.comment_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.comment_dialog = None;
         if let Some(action) = answer {
             self.canvas.act(&mut self.history, action);
         }
@@ -676,6 +696,7 @@ impl RadiumApp {
             || self.inline_dialog.is_some()
             || self.reference_dialog.is_some()
             || self.numbering_dialog.is_some()
+            || self.comment_dialog.is_some()
             || self.image_dialog.is_some()
             || self.page_dialog.is_some()
             || self.info_dialog.is_some()
@@ -700,6 +721,7 @@ impl RadiumApp {
         self.show_inline_dialog();
         self.show_reference_dialog();
         self.show_numbering_dialog();
+        self.show_comment_dialog();
         self.show_image_dialog();
         self.show_page_dialog();
         self.show_info_dialog();
@@ -811,6 +833,7 @@ fn works_in_preview(command: Command) -> bool {
         | Command::EditInline
         | Command::EditReference
         | Command::NumberEquation
+        | Command::EditComment
         | Command::EditLink
         | Command::OpenLink
         | Command::ShowWork

@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T8
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T6
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -479,7 +479,7 @@ enum BlockKind {
     Heading { level: u8, text: Text },
     Paragraph(Text),
     ListItem { ordered: bool, depth: u8, text: Text },
-    Math { row: MathRow, style: MathStyle },
+    Math { row: MathRow, style: MathStyle, comment: String },
     Image { image: Arc<ImageData>, style: ImageStyle, caption: Text },
 }
 
@@ -1121,7 +1121,9 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Checked** with `pdftotext` and `pdffonts` on both examples: the text can be extracted, and every font is embedded. Links in the text can be clicked.
   - **Speed:** a document with a photo of 12 million pixels takes 0.4 s in a release build, during which the window waits.
   - **Accepted gaps:** the PDF has no bookmarks for headings, and no tags for screen readers, because Typst makes both only in its own page layout. A block that cannot be typeset is not counted among the problems, but has a message in its place.
-- [ ] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
+- [x] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
+  - **Comment on this equation…** (Ctrl+Alt+M) takes one line of at most 500 characters. It stands below the equation at the right, small and gray, on the canvas and on the page. An equation without a number can have one too.
+  - **Accepted gap:** a comment is plain text. It is lost when math is copied to another program.
 
 ### M6 Release
 

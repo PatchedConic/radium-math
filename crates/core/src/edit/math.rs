@@ -2,7 +2,8 @@
 //! document and the selection.
 
 use super::{BlockKind, Caret, Place, State};
-use crate::doc::MathStyle;
+use crate::doc::{MAX_COMMENT, MathStyle};
+use crate::info::one_line;
 use crate::math::{
     MathEdit, MathNode, MathRow, Region, Symbol, Template, defined_symbol, parse_region,
     shows_result,
@@ -50,13 +51,24 @@ impl State {
         self.focus_kind().math_style()
     }
 
+    /// Sets the comment of the equation with the caret (STY-08).
+    pub(super) fn set_comment(&mut self, new: &str) {
+        let block = self.selection.focus.block;
+        // Looks first, because `kind_mut` makes a new copy of a shared block.
+        if self.focus_kind().comment().is_some()
+            && let BlockKind::Math { comment, .. } = self.kind_mut(block)
+        {
+            *comment = one_line(new, MAX_COMMENT);
+        }
+    }
+
     /// Changes the style of every selected math block.
     pub(super) fn restyle_math(&mut self, change: impl Fn(&mut MathRow, &mut MathStyle)) {
         let (first, last) = self.selection.blocks();
         for block in first..=last {
             // Looks first, because `kind_mut` makes a new copy of a shared block.
             if self.doc.blocks[block].kind.math_style().is_some()
-                && let BlockKind::Math { row, style } = self.kind_mut(block)
+                && let BlockKind::Math { row, style, .. } = self.kind_mut(block)
             {
                 change(row, style);
             }

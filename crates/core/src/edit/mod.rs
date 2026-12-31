@@ -223,6 +223,8 @@ pub enum Action {
     SetNumbering(Numbering),
     /// Gives the selected math blocks a number, or takes it away (STY-04).
     SetNumbered(bool),
+    /// Sets the comment of the equation with the caret. Empty removes it (STY-08).
+    SetComment(String),
     /// Sets the title and other metadata, headers and footers (STY-03).
     SetInfo(Box<Info>),
     /// Sets the number format for the selected math blocks. `None` goes back to the document's.
@@ -344,6 +346,7 @@ pub fn apply(state: &State, action: Action) -> State {
             .clamped();
         }
         Action::SetNumbered(on) => state.restyle_math(|_, style| style.is_unnumbered = !on),
+        Action::SetComment(comment) => state.set_comment(&comment),
         Action::SetInfo(info) => state.doc.info = Arc::new((*info).cleaned()),
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
         Action::SetShowWork(show) => state.set_show_work(show),

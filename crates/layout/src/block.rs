@@ -67,10 +67,10 @@ pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLa
 pub(crate) fn typeset_block(content: BlockContent) -> Result<(Page, Positions), String> {
     let width = block_width(&content.design.page);
     match content.kind {
-        BlockKind::Math { row, .. } => {
+        BlockKind::Math { row, comment, .. } => {
             let theme = &content.design.theme;
             let (page, positions) =
-                math::layout(row, content.outcome, content.number, width, theme)?;
+                math::layout(row, content.outcome, content.number, comment, width, theme)?;
             Ok((page, Positions::Math(positions)))
         }
         BlockKind::Heading { .. }

@@ -63,6 +63,8 @@ pub enum BlockKind {
     Math {
         row: MathRow,
         style: MathStyle,
+        /// A reference or remark, on one line. Empty if there is none (STY-08).
+        comment: String,
     },
     Image {
         /// Shared, so that copies and undo steps cost no memory.
@@ -87,9 +89,16 @@ pub struct MathStyle {
 impl From<MathRow> for BlockKind {
     fn from(row: MathRow) -> BlockKind {
         let style = MathStyle::default();
-        BlockKind::Math { row, style }
+        BlockKind::Math {
+            row,
+            style,
+            comment: String::new(),
+        }
     }
 }
+
+/// The most characters in the comment of an equation.
+pub const MAX_COMMENT: usize = 500;
 
 /// A document with more blocks is not saved or opened: about 5,000 pages.
 pub const MAX_BLOCKS: usize = 100_000;
@@ -156,6 +165,17 @@ impl BlockKind {
             | BlockKind::Paragraph(_)
             | BlockKind::ListItem { .. }
             | BlockKind::Math { .. } => None,
+        }
+    }
+
+    /// The comment of an equation, which can be empty (STY-08).
+    pub fn comment(&self) -> Option<&str> {
+        match self {
+            BlockKind::Math { comment, .. } => Some(comment),
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => None,
         }
     }
 

@@ -10,8 +10,8 @@ use super::{FileError, assets, damaged};
 use crate::calc::UnitSystem;
 use crate::design::{self, Color, Design, FontFamily, Margins, PageSetup};
 use crate::doc::{
-    self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
-    OBJECT, is_link_address,
+    self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_COMMENT, MAX_HEADING_LEVEL, MAX_LIST_DEPTH,
+    MathStyle, OBJECT, is_link_address,
 };
 use crate::image::{self, ImageData, ImageStyle, MIN_IMAGE_WIDTH};
 use crate::info;
@@ -205,6 +205,9 @@ enum Block {
         /// Since version 3.
         #[serde(default, skip_serializing_if = "is_off")]
         no_number: bool,
+        /// Since version 3.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        comment: String,
     },
     /// Since version 3.
     Image {
@@ -509,13 +512,18 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
             depth: *depth,
             text: write_text(text),
         },
-        BlockKind::Math { row, style } => Block::Math {
+        BlockKind::Math {
+            row,
+            style,
+            comment,
+        } => Block::Math {
             id,
             page_break,
             math: row.to_string(),
             numbers: style.numbers.map(write_numbers),
             show_work: style.show_work,
             no_number: style.is_unnumbered,
+            comment: comment.clone(),
         },
         BlockKind::Image {
             image,
@@ -701,7 +709,11 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
             numbers,
             show_work,
             no_number,
+            comment,
         } => {
+            if info::one_line(&comment, MAX_COMMENT) != comment {
+                return damaged(format!("the comment of block {id} is not valid"));
+            }
             let row: MathRow = math.parse().map_err(|error| {
                 FileError::Damaged(format!("the math in block {id} is not valid ({error})"))
             })?;
@@ -711,7 +723,12 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 show_work,
                 is_unnumbered: no_number,
             };
-            (id, page_break, BlockKind::Math { row, style })
+            let kind = BlockKind::Math {
+                row,
+                style,
+                comment,
+            };
+            (id, page_break, kind)
         }
         Block::Image {
             id,
