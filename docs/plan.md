@@ -1033,6 +1033,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] **Speed,** measured on 2026-12-30 on Linux (16 processor threads) in release builds. A full recalculation of 200 regions, among them 40 integrals and 40 roots, takes 13 ms (PRF-02, ≤ 500 ms). A keystroke in the 50-page test document takes 0.4 ms at the median and 2.3 ms at most (PRF-03, ≤ 50 ms), measured as in M3.
 - [ ] **Exit criterion:** one of the user's past analyses, rewritten in the app. It also tests the show-work convention (Section 13.8), and shows which units are missing.
 - [ ] **A look at the new features in a real window.** So far they have been tested without a screen, and show-work and math in text also as rendered pictures.
+  - **Seen on 2026-12-30** in a window under X11 on Fedora, from parts of the tutorial: tabs, number formats, show-work, own units and functions, sums, integrals, roots, math in text, errors and a failed check. All were drawn correctly.
+  - **Still to try by hand:** the dialogs, the list of checks, the mark on redefined names, live values that follow a change, Tab, and scrolling under Wayland, which was fixed on 2026-12-30.
 - [ ] **CI** on all three systems, after a push.
 - [ ] **Review** in a fresh session.
 
