@@ -380,7 +380,6 @@ impl Canvas {
             | Command::EditInline
             | Command::EditReference
             | Command::Numbering
-            | Command::EditComment
             | Command::OpenLink
             | Command::InsertImage
             | Command::ImageStyle

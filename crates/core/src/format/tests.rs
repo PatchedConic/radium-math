@@ -248,7 +248,6 @@ fn sample_3() -> Document {
         }),
         Action::Type("The bracket".into()),
         Action::InsertBlock(BlockKind::from("a:=1".parse::<MathRow>().unwrap())),
-        Action::SetComment("Shigley's, Eq. 3-68".into()),
         Action::InsertBlock(BlockKind::from("b:=2".parse::<MathRow>().unwrap())),
         Action::SetNumbered(false),
         Action::SetExcluded(true),
@@ -262,7 +261,7 @@ fn sample_3() -> Document {
         let mut blocks = state.doc.blocks.iter();
         blocks.position(|block| found(&block.kind)).unwrap()
     };
-    let equation = first(&state, |kind| kind.comment().is_some_and(|c| !c.is_empty()));
+    let equation = first(&state, |kind| kind.math().is_some());
     let target = Inline::Reference(state.doc.blocks[equation].id);
     state = apply(&state, Action::SetInline(target));
     let heading = first(&state, |kind| matches!(kind, BlockKind::Heading { .. }));
@@ -282,6 +281,13 @@ fn fil_02_a_file_of_version_3_still_opens() {
     assert_eq!(read(bytes).unwrap(), sample_3());
     let document = |bytes: &[u8]| archive::read(bytes, 3).unwrap()[1].content.to_vec();
     assert_eq!(document(&write(&sample_3()).unwrap()), document(bytes));
+}
+
+#[test]
+fn fil_02_a_file_with_an_equation_comment_still_opens() {
+    let math = r#"{ "type": "math", "id": 1, "math": "x=", "comment": "Eq. 3-68" }"#;
+    let doc = read(&with_document(&json(math))).unwrap();
+    assert_eq!(doc.blocks[0].kind.math().unwrap().to_string(), "x=");
 }
 
 #[test]
@@ -501,7 +507,7 @@ fn sty_03_title_headers_and_footers_are_saved() {
 }
 
 #[test]
-fn sty_04_numbers_comments_and_flags_are_saved() {
+fn sty_04_numbers_references_and_flags_are_saved() {
     use crate::design::Numbering;
     use crate::doc::{Format, Inline};
     let document = |doc: &Document| {
@@ -517,9 +523,8 @@ fn sty_04_numbers_comments_and_flags_are_saved() {
         .position(|b| b.kind.math().is_some())
         .unwrap();
     let target = doc.blocks[math].id;
-    if let BlockKind::Math { style, comment, .. } = &mut Arc::make_mut(&mut doc.blocks[math]).kind {
+    if let BlockKind::Math { style, .. } = &mut Arc::make_mut(&mut doc.blocks[math]).kind {
         style.is_unnumbered = true;
-        *comment = "Eq. 3-68".into();
     }
     Arc::make_mut(&mut doc.blocks[math]).is_excluded = true;
     let heading = |block: &Arc<crate::doc::Block>| matches!(block.kind, BlockKind::Heading { .. });
@@ -543,7 +548,6 @@ fn sty_04_numbers_comments_and_flags_are_saved() {
     for (old, new) in [
         (reference.as_str(), "\"reference\": 9999"),
         (reference.as_str(), "\"reference\": 1, \"value\": \"a\""),
-        ("\"Eq. 3-68\"", "\"Eq. 3-68 \""),
         ("\"sections\": 2", "\"sections\": 0"),
         ("\"sections\": 2", "\"sections\": 5"),
     ] {

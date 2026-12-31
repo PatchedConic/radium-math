@@ -13,7 +13,6 @@ mod calc_thread;
 mod canvas;
 mod check_list;
 mod commands;
-mod comment_dialog;
 mod dialogs;
 mod export;
 mod files;

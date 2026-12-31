@@ -69,7 +69,7 @@ impl Counter {
                 let name = format!("Section {number}");
                 Some((number, name))
             }
-            BlockKind::Math { row, style, .. }
+            BlockKind::Math { row, style }
                 if self.numbering.equations && !style.is_unnumbered && !row.0.is_empty() =>
             {
                 self.equations += 1;

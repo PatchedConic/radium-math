@@ -12,7 +12,7 @@ use radium_core::design::{Color, Theme};
 use radium_core::math::{BigOp, MathCaret, MathNode, MathRow, Part, Step, result_slot};
 use typst::foundations::{Content, IntoValue, NativeElement, Smart, SymbolElem};
 use typst::layout::{
-    Abs, BlockElem, BoxElem, Frame, FrameItem, HAlignment, HElem, Point as TypstPoint, Rel, Size,
+    Abs, BlockElem, BoxElem, Frame, FrameItem, HElem, Point as TypstPoint, Rel, Size,
 };
 use typst::math::{
     AlignPointElem, AttachElem, ClassElem, EquationElem, FracElem, LrElem, RootElem,
@@ -38,9 +38,6 @@ const LATER_LINE_INDENT: f64 = 20.0;
 
 /// The least space before the number of an equation, in points.
 const NUMBER_GAP: f64 = 12.0;
-
-/// The space above the comment of an equation, in points.
-const COMMENT_GAP: f64 = 4.0;
 
 /// The space before "pass" or "fail", in points.
 const CHECK_GAP: f64 = 24.0;
@@ -1034,46 +1031,37 @@ pub(crate) fn layout(
     row: &MathRow,
     outcome: &Outcome,
     number: Option<&str>,
-    comment: &str,
     width: f64,
     theme: &Theme,
 ) -> Result<(Page, MathPositions), String> {
-    let number = number.map(|number| typeset(TextElem::packed(number), None, theme));
-    let number = number.transpose()?.map(|page| page.frame);
-    let taken = number.as_ref().map_or(0.0, |number| {
-        number.width().to_pt() - 2.0 * MARGIN + NUMBER_GAP
-    });
-    let (mut page, positions) = lay_out(row, outcome, width - taken, theme)?;
-    if let Some(number) = number {
-        // At the right edge of the text, on the first line of the expression.
-        let first = positions.stops.first().ok_or("no caret")?.rect;
-        // The caret is as high as the font size.
-        let baseline = first.bottom - CARET_BELOW_BASELINE * (first.bottom - first.top);
-        let mut own = 0.0;
-        visit(&number, &mut |at, _| own = at.y.to_pt());
-        let at = TypstPoint::new(Abs::pt(width) - number.width(), Abs::pt(baseline - own));
-        add(&mut page.frame, at, &number);
-    }
-    if !comment.is_empty() {
-        // Below the number, as it belongs to it. Always literal text (SEC-01).
-        let text = colored(TextElem::packed(comment), QUIET_COLOR);
-        let text = ParElem::new(text.set(TextElem::size, relative_size(MESSAGE_SIZE)));
-        let text = text.pack().aligned(HAlignment::Right.into());
-        let comment = typeset(text, Some(width), theme)?.frame;
-        // Their borders lie on each other.
-        let top = page.frame.height() - Abs::pt(2.0 * MARGIN - COMMENT_GAP);
-        add(&mut page.frame, TypstPoint::with_y(top), &comment);
-    }
-    Ok((page, positions))
-}
-
-/// Draws one frame on another, which grows as needed.
-fn add(frame: &mut Frame, at: TypstPoint, added: &Frame) {
-    let end = at + added.size().to_point();
-    let size = Size::new(frame.width().max(end.x), frame.height().max(end.y));
-    frame.set_size(size);
+    let Some(number) = number else {
+        return lay_out(row, outcome, width, theme);
+    };
+    let number = typeset(ParElem::new(TextElem::packed(number)).pack(), None, theme)?.frame;
+    let taken = number.width().to_pt() - 2.0 * MARGIN;
+    let (mut page, positions) = lay_out(row, outcome, width - taken - NUMBER_GAP, theme)?;
+    // At the right edge of the text, on the first line of the expression.
+    let first = positions.stops.first().ok_or("no caret")?.rect;
+    // The caret is as high as the font size.
+    let baseline = first.bottom - CARET_BELOW_BASELINE * (first.bottom - first.top);
+    let mut own = 0.0;
+    visit(&number, &mut |at, _| own = at.y.to_pt());
+    let y = baseline - own;
+    let at = TypstPoint::new(Abs::pt(width) - number.width(), Abs::pt(y));
+    let height = page.frame.height().max(at.y + number.height());
+    // An expression that cannot be broken can be wider than the page.
+    let whole = page.frame.width().max(Abs::pt(width));
+    page.frame.set_size(Size::new(whole, height));
     let everything = f64::NEG_INFINITY..f64::INFINITY;
-    crate::paged::draw(frame, at, added, TypstPoint::zero(), &everything, 1.0);
+    crate::paged::draw(
+        &mut page.frame,
+        at,
+        &number,
+        TypstPoint::zero(),
+        &everything,
+        1.0,
+    );
+    Ok((page, positions))
 }
 
 fn lay_out(

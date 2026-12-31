@@ -1314,34 +1314,6 @@ fn sty_05_an_excluded_block_is_calculated_but_not_exported() {
 }
 
 #[test]
-fn sty_08_a_comment_is_written_in_a_dialog() {
-    let mut window = Window::new(&["$a:=1"]);
-    let comment = |window: &Window| {
-        let comment = window.app.history.state().doc.blocks[0].kind.comment();
-        comment.map(str::to_owned).unwrap()
-    };
-    let write = |window: &mut Window, text: &str| {
-        window.key(CTRL_ALT, Key::M);
-        window.frame(vec![]);
-        assert!(window.app.is_asking());
-        window.key(CTRL, Key::A);
-        window.text(text);
-    };
-    write(&mut window, "Shigley's, Eq. 3-68");
-    window.key(Modifiers::NONE, Key::Enter);
-    (0..3).for_each(|_| drop(window.frame(vec![])));
-    assert_eq!(comment(&window), "Shigley's, Eq. 3-68");
-    // Escape changes nothing, and typing goes to the equation again.
-    write(&mut window, "other");
-    window.key(Modifiers::NONE, Key::Escape);
-    (0..3).for_each(|_| drop(window.frame(vec![])));
-    assert_eq!(comment(&window), "Shigley's, Eq. 3-68");
-    window.key(Modifiers::NONE, Key::End);
-    window.text("0");
-    assert_eq!(window.lines(), ["$a:=10"]);
-}
-
-#[test]
 fn sty_03_title_and_headers_are_set_in_a_dialog() {
     let mut window = Window::new(&["one"]);
     window.key(CTRL_SHIFT, Key::H);

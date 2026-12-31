@@ -48,8 +48,6 @@ pub enum Command {
     Numbering,
     /// Gives the selected math a number, or takes it away.
     NumberEquation,
-    /// Asks for the comment of the equation at the caret.
-    EditComment,
     /// Starts a new page at the caret, or takes the page break there away.
     PageBreak,
     /// Hides or shows the section with the caret.
@@ -278,12 +276,6 @@ pub const MENUS: [Menu; 5] = [
                     Key::F,
                 ),
                 entry(C::NumberEquation, "Number this equation", CTRL_ALT, Key::E),
-                entry(
-                    C::EditComment,
-                    "Comment on this equation…",
-                    CTRL_ALT,
-                    Key::M,
-                ),
             ],
             &[entry(
                 C::ImageStyle,

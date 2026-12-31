@@ -219,7 +219,7 @@ The app shall meet the following requirements, grouped by area.
 | STY-05 | Regions can be collapsed in the editor and excluded from export. | Should |
 | STY-06 | Title block from document metadata: title, number, revision, author, checker, date. In the Backlog (Section 22). | Should |
 | STY-07 | Editing is continuous, with page-break markers showing where pages end; a paged preview matches export. | Should |
-| STY-08 | An equation can have a comment, such as a reference or a remark, shown with it and its number. | Should |
+| STY-08 | An equation can have a comment, such as a reference or a remark, shown with it and its number. In the Backlog (Section 22). | Should |
 
 ### 4.7 Export (EXP)
 
@@ -482,7 +482,7 @@ enum BlockKind {
     Heading { level: u8, text: Text },
     Paragraph(Text),
     ListItem { ordered: bool, depth: u8, text: Text },
-    Math { row: MathRow, style: MathStyle, comment: String },
+    Math { row: MathRow, style: MathStyle },
     Image { image: Arc<ImageData>, style: ImageStyle, caption: Text },
 }
 
@@ -1128,9 +1128,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Checked** with `pdftotext` and `pdffonts` on both examples: the text can be extracted, and every font is embedded. Links in the text can be clicked.
   - **Speed:** a document with a photo of 12 million pixels takes 0.4 s in a release build, during which the window waits.
   - **Accepted gaps:** the PDF has no bookmarks for headings, and no tags for screen readers, because Typst makes both only in its own page layout. A block that cannot be typeset is not counted among the problems, but has a message in its place.
-- [x] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
-  - **Comment on this equation…** (Ctrl+Alt+M) takes one line of at most 500 characters. It stands below the equation at the right, small and gray, on the canvas and on the page. An equation without a number can have one too.
-  - **Accepted gap:** a comment is plain text. It is lost when math is copied to another program.
+- [x] M5-T8 A comment field for equations (STY-08 equation comments). Asked for by the user on 2026-12-30.
+  - **Built and then taken out again,** as the user decided on 2026-12-30. It is in the Backlog.
 
 **To close M5:**
 
@@ -1157,6 +1156,7 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - Command-line tool to check a document or export its PDF.
 - Screen-reader support for the document area.
 - Title block on the first page (STY-06): a table with title, document number, revision, author, checker and date. To be put in a later milestone. A working version is in commit `3060fc1`, and the dialog and the file already have its fields.
+- Comments on equations (STY-08): one line, such as a reference or a remark, below the equation and its number. To be put in a later milestone. A working version is in commit `0facb73`. Files of version 3 may hold a `comment`, which is ignored for now.
 
 ## 23. Change log
 
@@ -1186,3 +1186,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Planned M5 and approved its commits in advance. Images in a file are named after their block instead of a hash, which drops `sha2` and the 8 crates it brings into core. `image` replaces `arboard` on the approved list, because egui already delivers pasted images. Added M5-T8 and STY-08 (equation comments), asked for by the user. No decision in Section 2 changed.
 - 2026-12-30: M5-T5 puts typeset blocks on pages with our own code instead of Typst's page layout (Section 13.4). D10 is unchanged: Typst still typesets everything. A page break is a mark on a block and not a block of its own.
 - 2026-12-30: The user took the title block (STY-06) out of M5 and put it in the Backlog, for a later milestone. Headers and footers (STY-03) stay.
+- 2026-12-30: The user took equation comments (STY-08) out of M5 and put them in the Backlog, for a later milestone. No decision in Section 2 changed.

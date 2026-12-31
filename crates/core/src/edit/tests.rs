@@ -1,6 +1,6 @@
 use super::*;
 use crate::design::{Margins, Numbering, Paper, THEMES};
-use crate::doc::{Format, Inline, MAX_COMMENT, OBJECT, Settings};
+use crate::doc::{Format, Inline, OBJECT, Settings};
 use crate::image::{Align, tests::png};
 use crate::math::MathRow;
 use proptest::prelude::*;
@@ -671,8 +671,6 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         1 => any::<bool>().prop_map(Action::SetNumbered),
         2 => (0..7usize).prop_map(Action::ToggleCollapsed),
         1 => any::<bool>().prop_map(Action::SetExcluded),
-        1 => prop::sample::select(vec!["", " Eq.\n3-68 "])
-            .prop_map(|text| Action::SetComment(text.into())),
         1 => any::<(bool, bool, Option<u8>)>().prop_map(|(equations, figures, sections)| {
             Action::SetNumbering(Numbering { equations, figures, sections })
         }),
@@ -1075,36 +1073,6 @@ fn sty_05_an_excluded_block_leaves_no_gap_in_the_numbers() {
 }
 
 #[test]
-fn sty_08_an_equation_has_a_comment() {
-    let start = at(&["a", "$x", "$y"], m(1, 1));
-    let comment = |state: &State, block: usize| {
-        let comment = state.doc.blocks[block].kind.comment();
-        comment.map(str::to_owned)
-    };
-    let set = |state: &State, text: &str| apply(state, Action::SetComment(text.into()));
-    let after = set(&start, " Shigley's,\nEq. 3-68 ");
-    assert_eq!(comment(&after, 1).as_deref(), Some("Shigley's,Eq. 3-68"));
-    assert_eq!(comment(&after, 2).as_deref(), Some(""));
-    let long = set(&start, &"é".repeat(2 * MAX_COMMENT));
-    assert_eq!(comment(&long, 1).unwrap().chars().count(), MAX_COMMENT);
-    // It stays when the math changes, and goes along with a copy of the block.
-    let typed = apply(&after, typed("+1"));
-    assert_eq!(comment(&typed, 1), comment(&after, 1));
-    let clip = apply(&after, Action::SelectAll).copied().unwrap();
-    let pasted = apply(&after, Action::Paste(clip.blocks));
-    let comments = pasted
-        .doc
-        .blocks
-        .iter()
-        .filter_map(|block| block.kind.comment());
-    assert_eq!(comments.filter(|comment| !comment.is_empty()).count(), 2);
-    assert_eq!(set(&after, " "), start);
-    // Text has none.
-    let text = at(&["a", "$x"], t(0, 0));
-    assert_eq!(set(&text, "b"), text);
-}
-
-#[test]
 fn edt_04_a_copied_reference_is_words_elsewhere() {
     let mut start = at(&["see ", "$x"], t(0, 4));
     start.doc.design.numbering.equations = true;
@@ -1389,7 +1357,7 @@ fn mth_10_showing_work_adds_the_equals_sign_it_needs() {
         let kind = BlockKind::from(text.parse::<MathRow>().unwrap());
         let before = State::new(Document::new(Default::default(), [kind]));
         let after = apply(&before, Action::SetShowWork(true));
-        let BlockKind::Math { row, style, .. } = &after.doc.blocks[0].kind else {
+        let BlockKind::Math { row, style } = &after.doc.blocks[0].kind else {
             panic!("not math");
         };
         assert_eq!(row.to_string(), expected);

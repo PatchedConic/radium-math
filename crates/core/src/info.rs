@@ -79,19 +79,13 @@ impl Info {
             .chain(&mut self.header)
             .chain(&mut self.footer)
         {
-            *text = one_line(text, MAX_FIELD);
+            let line: String = text.chars().filter(|c| !c.is_control()).collect();
+            let short: String = line.trim().chars().take(MAX_FIELD).collect();
+            // The cut can leave a space at the end.
+            *text = short.trim_end().to_owned();
         }
         self
     }
-}
-
-/// The text without control characters or spaces around it, and not longer than `max`
-/// characters.
-pub fn one_line(text: &str, max: usize) -> String {
-    let line: String = text.chars().filter(|c| !c.is_control()).collect();
-    let short: String = line.trim().chars().take(max).collect();
-    // The cut can leave a space at the end.
-    short.trim_end().to_owned()
 }
 
 #[cfg(test)]
