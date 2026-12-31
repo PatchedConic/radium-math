@@ -13,8 +13,9 @@ const MAX_SUGGESTIONS: usize = 10;
 
 /// Units whose symbol or other spelling begins with `typed`, best first. The
 /// case may differ, but a symbol in the same case comes first. A unit that is
-/// already typed in full is left out.
-pub fn suggest(typed: &str) -> Vec<&'static str> {
+/// already typed in full is left out. `defined` holds the units of the document,
+/// which come first among equals.
+pub fn suggest(typed: &str, defined: &[String]) -> Vec<String> {
     if typed.is_empty() {
         return Vec::new();
     }
@@ -33,7 +34,9 @@ pub fn suggest(typed: &str) -> Vec<&'static str> {
     };
     let units = UNITS.iter().map(|unit| (unit.symbol, unit.aliases));
     let prefixed = COMMON_PREFIXED.iter().map(|symbol| (*symbol, &[][..]));
-    let mut found: Vec<_> = prefixed
+    let defined = defined.iter().map(|symbol| (symbol.as_str(), &[][..]));
+    let mut found: Vec<_> = defined
+        .chain(prefixed)
         .chain(units)
         .filter(|(symbol, _)| *symbol != typed)
         .filter_map(|(symbol, aliases)| Some((rank(symbol, aliases)?, symbol)))
@@ -41,7 +44,10 @@ pub fn suggest(typed: &str) -> Vec<&'static str> {
     // Within a rank, the order of the tables stays.
     found.sort_by_key(|(rank, _)| *rank);
     found.truncate(MAX_SUGGESTIONS);
-    found.into_iter().map(|(_, symbol)| symbol).collect()
+    found
+        .into_iter()
+        .map(|(_, symbol)| symbol.to_owned())
+        .collect()
 }
 
 #[cfg(test)]
@@ -49,11 +55,22 @@ mod tests {
     use super::*;
     use crate::units::registry::find;
 
+    fn suggest(typed: &str) -> Vec<String> {
+        super::suggest(typed, &[])
+    }
+
+    #[test]
+    fn unt_09_defined_units_are_suggested_first() {
+        let defined = ["ply".to_owned(), "bolt".to_owned()];
+        assert_eq!(super::suggest("p", &defined)[..2], ["ply", "psi"]);
+        assert_eq!(super::suggest("ply", &defined), [""; 0]);
+    }
+
     #[test]
     fn unt_01_units_are_suggested_by_their_first_letters() {
         assert_eq!(suggest("k")[..4], ["kN", "kPa", "kg", "km"]);
         assert_eq!(suggest("mp"), ["mph", "MPa"]);
-        assert_eq!(suggest("lb"), ["lbm", "lbf"]);
+        assert_eq!(suggest("lb"), ["lbm", "lbmol", "lbf"]);
         assert_eq!(suggest("deg"), ["°", "°C", "°F", "°R"]);
         assert_eq!(suggest("deltaC"), ["Δ°C"]);
         assert_eq!(suggest("kN"), [""; 0]);

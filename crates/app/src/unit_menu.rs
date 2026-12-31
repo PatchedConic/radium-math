@@ -2,7 +2,6 @@
 
 use eframe::egui::{self, Area, Frame, Id, Key, Order, Rect, TextWrapMode, vec2};
 use radium_core::edit::{Action, State};
-use radium_core::units::suggest;
 
 /// What a key did to the list.
 pub enum KeyResult {
@@ -16,7 +15,7 @@ pub enum KeyResult {
 #[derive(Default)]
 pub struct UnitMenu {
     /// Empty when the list is not shown.
-    units: Vec<&'static str>,
+    units: Vec<String>,
     selected: Option<usize>,
 }
 
@@ -24,8 +23,11 @@ impl UnitMenu {
     /// Call after every action. Only typing opens the list, so that it is not in
     /// the way of arrow keys and clicks.
     pub fn update(&mut self, was_typing: bool, state: &State) {
-        let word = state.unit_word().filter(|_| was_typing);
-        self.units = word.map(|word| suggest(&word)).unwrap_or_default();
+        self.units = if was_typing {
+            state.suggested_units()
+        } else {
+            Vec::new()
+        };
         self.selected = None;
     }
 
@@ -41,7 +43,7 @@ impl UnitMenu {
             return KeyResult::Ignored;
         }
         let take = |index: usize| match self.units.get(index) {
-            Some(unit) => KeyResult::Act(Action::CompleteUnit((*unit).to_owned())),
+            Some(unit) => KeyResult::Act(Action::CompleteUnit(unit.clone())),
             None => KeyResult::Ignored,
         };
         match (key, self.selected) {
@@ -71,8 +73,8 @@ impl UnitMenu {
             let mut clicked = None;
             for (index, unit) in self.units.iter().enumerate() {
                 let is_selected = self.selected == Some(index);
-                if ui.selectable_label(is_selected, *unit).clicked() {
-                    clicked = Some(Action::CompleteUnit((*unit).to_owned()));
+                if ui.selectable_label(is_selected, unit).clicked() {
+                    clicked = Some(Action::CompleteUnit(unit.clone()));
                 }
             }
             clicked

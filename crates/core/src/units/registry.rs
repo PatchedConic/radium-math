@@ -96,6 +96,8 @@ const LUMINOUS: Dimension = Dimension::new([0, 0, 0, 0, 0, 0, 1]);
 const FORCE: Dimension = Dimension::new([1, 1, -2, 0, 0, 0, 0]);
 const PRESSURE: Dimension = Dimension::new([-1, 1, -2, 0, 0, 0, 0]);
 const ENERGY: Dimension = Dimension::new([2, 1, -2, 0, 0, 0, 0]);
+const AREA: Dimension = Dimension::new([2, 0, 0, 0, 0, 0, 0]);
+const FLOW: Dimension = Dimension::new([3, 0, -1, 0, 0, 0, 0]);
 const POWER: Dimension = Dimension::new([2, 1, -3, 0, 0, 0, 0]);
 
 fn ratio(numer: i128, denom: i128) -> Factor {
@@ -158,6 +160,14 @@ fn with_prefixes(unit: Unit) -> Unit {
 const LBF: i128 = 44_482_216_152_605;
 const LBF_DENOM: i128 = 10_000_000_000_000;
 
+/// 1 mmHg = 13 595.1 kg/m³ × 9.806 65 m/s² × 1 mm = 133.322 387 415 Pa.
+const MMHG: i128 = 133_322_387_415;
+const MMHG_DENOM: i128 = 1_000_000_000;
+
+/// 1 eV = 1.602 176 634 × 10⁻¹⁹ J, exact since 2019.
+const EV: i128 = 1_602_176_634;
+const EV_DENOM: i128 = 10_i128.pow(28);
+
 /// Built once, on first use.
 pub static UNITS: LazyLock<Vec<Unit>> = LazyLock::new(units);
 
@@ -206,6 +216,18 @@ fn units() -> Vec<Unit> {
         with_prefixes(other("bar", PRESSURE, ratio(100_000, 1))),
         other("atm", PRESSURE, ratio(101_325, 1)),
         other("kgf", FORCE, ratio(980_665, 100_000)),
+        also(other("t", MASS, ratio(1000, 1)), &["tonne"]),
+        other("ha", AREA, ratio(10_000, 1)),
+        // One atmosphere is exactly 760 Torr. The two below are the conventional
+        // columns of mercury, with 13 595.1 kg/m³ and standard gravity.
+        with_prefixes(other("Torr", PRESSURE, ratio(101_325, 760))),
+        other("mmHg", PRESSURE, ratio(MMHG, MMHG_DENOM)),
+        // The elementary charge times one volt. A prefix such as p would take the
+        // factor beyond 128 bits, so the usual ones are units of their own.
+        other("eV", ENERGY, ratio(EV, EV_DENOM)),
+        other("keV", ENERGY, ratio(EV * 1000, EV_DENOM)),
+        other("MeV", ENERGY, ratio(EV * 1_000_000, EV_DENOM)),
+        other("GeV", ENERGY, ratio(EV * 1_000_000_000, EV_DENOM)),
         // Angles, rotation and percent.
         also(other("°", NUMBER, pi_ratio(1, 180)), &["deg"]),
         also(other("rpm", PER_TIME, pi_ratio(1, 30)), &["RPM"]),
@@ -230,6 +252,9 @@ fn units() -> Vec<Unit> {
         other("yd", LENGTH, ratio(1143, 1250)),
         other("mi", LENGTH, ratio(1_609_344, 1000)),
         other("lbm", MASS, ratio(45_359_237, 100_000_000)),
+        // Of mass, avoirdupois: 1/16 lbm.
+        other("oz", MASS, ratio(45_359_237, 1_600_000_000)),
+        other("lbmol", AMOUNT, ratio(45_359_237, 100_000)),
         // 1 slug = 1 lbf·s²/ft.
         other("slug", MASS, ratio(LBF * 1250, LBF_DENOM * 381)),
         other("lbf", FORCE, ratio(LBF, LBF_DENOM)),
@@ -250,6 +275,12 @@ fn units() -> Vec<Unit> {
         other("hp", POWER, ratio(LBF * 550 * 381, LBF_DENOM * 1250)),
         // 231 in³.
         other("gal", VOLUME, ratio(231 * 2_048_383, 125_000_000_000)),
+        // gal/min and ft³/min.
+        other("gpm", FLOW, ratio(231 * 2_048_383, 125_000_000_000 * 60)),
+        other("cfm", FLOW, ratio(381 * 381 * 381, 1250 * 1250 * 1250 * 60)),
+        // 43 560 ft².
+        other("acre", AREA, ratio(43_560 * 381 * 381, 1250 * 1250)),
+        other("inHg", PRESSURE, ratio(MMHG * 254, MMHG_DENOM * 10)),
         other(
             "mph",
             Dimension::new([1, 0, -1, 0, 0, 0, 0]),

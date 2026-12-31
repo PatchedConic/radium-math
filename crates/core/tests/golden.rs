@@ -97,7 +97,7 @@ fn read_expected(text: &str) -> Option<(f64, UnitExpr)> {
         return None;
     };
     let (number, unit) = match expr {
-        Expr::WithUnit { value, unit } => (*value, unit),
+        Expr::WithUnit { value, unit } => (*value, unit.known()?.clone()),
         number => (number, UnitExpr::default()),
     };
     match number {

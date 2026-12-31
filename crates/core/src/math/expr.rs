@@ -1,11 +1,31 @@
 //! A parsed expression, ready to evaluate.
 
+use std::fmt;
+
 use super::tree::BigOp;
 use crate::error::MathError;
-use crate::units::{Exponent, Overflow, UnitExpr, rational};
+use crate::units::written::WrittenUnit;
+use crate::units::{Exponent, Overflow, rational};
 
 /// A variable or function name. A subscript follows an underscore: `σ_max`.
 pub type Name = String;
+
+/// What a document can define. A unit and a variable can share a name, because
+/// they never stand in the same place (D11).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Symbol {
+    /// A variable or function.
+    Name(Name),
+    Unit(String),
+}
+
+impl fmt::Display for Symbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Symbol::Name(name) | Symbol::Unit(name) => f.write_str(name),
+        }
+    }
+}
 
 /// Sums and products are lists, not nested pairs, so the depth of an expression
 /// is limited by its nesting on screen and not by its length (SEC-05).
@@ -19,7 +39,7 @@ pub enum Expr {
     },
     WithUnit {
         value: Box<Expr>,
-        unit: UnitExpr,
+        unit: WrittenUnit,
     },
     Name(Name),
     Call {
@@ -73,6 +93,8 @@ pub enum Region {
         params: Vec<Name>,
         expr: Expr,
     },
+    /// `1{symbol} := expr` (UNT-09)
+    UnitDefinition { symbol: String, expr: Expr },
     /// `expr =`
     Evaluation(Expr),
     /// `left ≥ right`

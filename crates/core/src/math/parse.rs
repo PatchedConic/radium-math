@@ -6,19 +6,21 @@
 
 use num_rational::Ratio;
 
-use super::expr::{Comparison, Expr, Name, Region, Term};
+use super::expr::{Comparison, Expr, Name, Region, Symbol, Term};
 use super::tree::{MathNode, MathRow, is_word_char};
 use crate::error::{ErrorCode, MathError};
-use crate::units::expr::UnitTerm;
-use crate::units::{Exponent, UnitExpr, rational, registry};
+use crate::units::written::{WrittenTerm, WrittenUnit};
+use crate::units::{Exponent, rational, registry};
 
 /// The result of parsing one region.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedRegion {
-    /// The name being defined, known even when the rest has an error. Regions
+    /// The name or unit being defined, known even when the rest has an error. Regions
     /// that use the name must then be blocked, not given an older value.
-    pub defines: Option<Name>,
+    pub defines: Option<Symbol>,
     pub region: Result<Region, MathError>,
+    /// The unit that the author chose for the result (UNT-03).
+    pub unit: Option<Result<WrittenUnit, MathError>>,
 }
 
 type Parsed<T> = Result<T, MathError>;
@@ -36,6 +38,10 @@ pub fn parse_region(row: &MathRow) -> ParsedRegion {
         .check_limits()
         .and_then(|()| match split_definition(row) {
             Some((target, value)) => {
+                if let Some(symbol) = parse_unit_target(target)? {
+                    let expr = parse_sum(split_result(value).0)?;
+                    return Ok(Region::UnitDefinition { symbol, expr });
+                }
                 let (name, params) = parse_target(target)?;
                 let (value, shows_result) = split_result(value);
                 if shows_result && !params.is_empty() {
@@ -49,19 +55,23 @@ pub fn parse_region(row: &MathRow) -> ParsedRegion {
             None => parse_statement(&row.0),
         });
     ParsedRegion {
-        defines: defined_name(row),
+        defines: defined_symbol(row),
         region,
+        unit: result_unit(row).map(parse_unit),
     }
 }
 
-/// The name that a definition is for, found without reading the rest. It works
+/// What a definition is for, found without reading the rest. It works
 /// on a row beyond the limits too, because it looks only at the top level.
-pub fn defined_name(row: &MathRow) -> Option<Name> {
+pub fn defined_symbol(row: &MathRow) -> Option<Symbol> {
     let (nodes, _) = split_definition(row)?;
+    if let Ok(Some(symbol)) = parse_unit_target(nodes) {
+        return Some(Symbol::Unit(symbol));
+    }
     let mut parser = Parser { nodes, at: 0 };
     let name = parser.plain_name().ok()??;
     // In a+b := 3, no name is being defined.
-    matches!(parser.peek(), None | Some(MathNode::Paren(_))).then_some(name)
+    matches!(parser.peek(), None | Some(MathNode::Paren(_))).then_some(Symbol::Name(name))
 }
 
 /// True if the region shows its value: any region but a definition without an
@@ -94,7 +104,7 @@ pub fn result_slot(row: &MathRow) -> Option<usize> {
 }
 
 /// The unit that the author chose for the result, as typed (UNT-03).
-pub fn result_unit(row: &MathRow) -> Option<&MathRow> {
+fn result_unit(row: &MathRow) -> Option<&MathRow> {
     match row.0.get(result_slot(row)?) {
         Some(MathNode::Unit(unit)) => Some(unit),
         _ => None,
@@ -138,6 +148,29 @@ fn parse_statement(nodes: &[MathNode]) -> Parsed<Region> {
         Some(at) if at == value.len() => Ok(Region::Evaluation(parse_sum(value)?)),
         Some(_) => syntax("Use := to define a name, or put = at the end to show a result."),
         None => incomplete("End with = to show the result, or use := to define a name."),
+    }
+}
+
+/// The left side of a unit definition, as in 1 ply := 0.005 in. `None` if it is
+/// something else.
+fn parse_unit_target(nodes: &[MathNode]) -> Parsed<Option<String>> {
+    let [number @ .., MathNode::Unit(unit)] = nodes else {
+        return Ok(None);
+    };
+    if !matches!(number, [one] if one.is_char('1')) {
+        return syntax("To define a unit, write 1 before it, as in 1 ply := 0.005 in.");
+    }
+    if unit.0.is_empty() {
+        return incomplete("The unit is empty.");
+    }
+    let is_letter = |(i, c): (usize, char)| c.is_alphabetic() || (i > 0 && c.is_ascii_digit());
+    let symbol: Option<String> = unit.0.iter().map(MathNode::char).collect();
+    match symbol.filter(|symbol| symbol.chars().enumerate().all(is_letter)) {
+        Some(symbol) if registry::find(&symbol).is_some() => syntax(format!(
+            "{symbol} is a built-in unit, which cannot be changed. Choose another name."
+        )),
+        Some(symbol) => Ok(Some(symbol)),
+        None => syntax("The name of a unit can only have letters, and digits after them."),
     }
 }
 
@@ -521,31 +554,18 @@ fn exact_decimal(text: &str) -> Option<Exponent> {
 }
 
 /// Parses the contents of a unit slot, such as `kg/m^3`.
-pub fn parse_unit(row: &MathRow) -> Parsed<UnitExpr> {
+pub fn parse_unit(row: &MathRow) -> Parsed<WrittenUnit> {
     row.check_limits()?;
     if row.0.is_empty() {
         return incomplete("The unit is empty.");
     }
     let mut terms = Vec::new();
     add_unit_terms(&row.0, Exponent::from_integer(1), &mut terms)?;
-    let unit = UnitExpr(terms);
-    if let Some(symbol) = unit.misplaced_offset() {
-        return Err(MathError::new(
-            ErrorCode::Syntax,
-            format!(
-                "{symbol} is a temperature on a scale with an offset, so it cannot be part of a \
-                 larger unit. Use K or Δ{symbol}."
-            ),
-        ));
-    }
-    // Refuses units whose size or dimension does not fit.
-    unit.dimension()?;
-    unit.scale()?;
-    Ok(unit)
+    WrittenUnit::new(terms)
 }
 
 /// Adds the units in `nodes`, each raised to `power`.
-fn add_unit_terms(nodes: &[MathNode], power: Exponent, terms: &mut Vec<UnitTerm>) -> Parsed<()> {
+fn add_unit_terms(nodes: &[MathNode], power: Exponent, terms: &mut Vec<WrittenTerm>) -> Parsed<()> {
     let times = |node: &MathNode| "*·×".chars().any(|c| node.is_char(c));
     for factor in nodes.split(times) {
         let (body, power) = match factor {
@@ -579,22 +599,11 @@ fn add_unit_terms(nodes: &[MathNode], power: Exponent, terms: &mut Vec<UnitTerm>
                 else {
                     return syntax("A unit can only have unit names, *, / and powers.");
                 };
-                terms.push(UnitTerm {
-                    unit: registry::find(&symbol).ok_or_else(|| unknown_unit(&symbol))?,
-                    power,
-                });
+                terms.push(WrittenTerm { symbol, power });
             }
         }
     }
     Ok(())
-}
-
-fn unknown_unit(symbol: &str) -> MathError {
-    let message = match symbol {
-        "lb" | "lbs" => "Use lbm for a mass or lbf for a force.".to_owned(),
-        _ => format!("There is no unit named {symbol}."),
-    };
-    MathError::new(ErrorCode::UnknownUnit, message)
 }
 
 #[cfg(test)]
@@ -618,7 +627,9 @@ mod tests {
         let list = |items: &[Expr]| items.iter().map(show).collect::<Vec<_>>().join(" ");
         match expr {
             Expr::Number { value, .. } => value.to_string(),
-            Expr::WithUnit { value, unit } => format!("{}{{{unit}}}", show(value)),
+            Expr::WithUnit { value, unit } => {
+                format!("{}{{{}}}", show(value), unit.known().unwrap())
+            }
             Expr::Name(name) => name.clone(),
             Expr::Call { function, args } => format!("{function}({})", list(args)),
             Expr::Negate(inner) => format!("(neg {})", show(inner)),
@@ -647,6 +658,10 @@ mod tests {
                 format!("({} {var} {parts})", op.symbol())
             }
         }
+    }
+
+    fn name(text: &str) -> Symbol {
+        Symbol::Name(text.to_owned())
     }
 
     fn message(text: &str) -> String {
@@ -716,8 +731,6 @@ mod tests {
     #[test]
     fn unt_05_unit_mistakes_are_explained() {
         for (text, part) in [
-            ("2{furlong}=", "no unit named furlong"),
-            ("2{lb}=", "lbm for a mass or lbf for a force"),
             ("2{}=", "empty"),
             ("2{m*}=", "missing"),
             ("2{W/°C}=", "Use K or Δ°C"),
@@ -729,6 +742,26 @@ mod tests {
             ("2{m}^2=", "inside the unit"),
         ] {
             assert!(message(text).contains(part), "{text}: {}", message(text));
+        }
+    }
+
+    #[test]
+    fn unt_09_a_unit_is_defined_as_one_of_it() {
+        let region = parse("1{ply}:=0.005{in}");
+        assert_eq!(region.defines, Some(Symbol::Unit("ply".into())));
+        assert!(matches!(region.region, Ok(Region::UnitDefinition { .. })));
+        // Known even when the rest is missing.
+        assert!(parse("1{ply}:=").defines.is_some());
+        for (text, part) in [
+            ("2{ply}:=1{in}", "write 1 before it"),
+            ("x{ply}:=1{in}", "write 1 before it"),
+            ("1{}:=1{in}", "empty"),
+            ("1{mm}:=1{in}", "mm is a built-in unit"),
+            ("1{ply*m}:=1{in}", "only have letters"),
+            ("1{2x}:=1{in}", "only have letters"),
+        ] {
+            assert!(message(text).contains(part), "{text}: {}", message(text));
+            assert_eq!(parse(text).defines, None, "{text}");
         }
     }
 
@@ -764,7 +797,7 @@ mod tests {
     #[test]
     fn mth_02_regions_are_told_apart() {
         let region = parse("A:=2*b");
-        assert_eq!(region.defines.as_deref(), Some("A"));
+        assert_eq!(region.defines, Some(name("A")));
         assert!(matches!(region.region, Ok(Region::Definition { .. })));
         let Ok(Region::Definition { params, .. }) = parse("f(x,y_1):=x").region else {
             panic!("not a definition");
@@ -788,7 +821,7 @@ mod tests {
     #[test]
     fn mth_03_a_definition_can_end_with_an_equals_sign() {
         assert_eq!(parse("A:=2*b=").region, parse("A:=2*b").region);
-        assert_eq!(parse("A:=2*b=").defines.as_deref(), Some("A"));
+        assert_eq!(parse("A:=2*b=").defines, Some(name("A")));
         for (text, shows) in [
             ("A:=2", false),
             ("A:=", false),
@@ -828,7 +861,7 @@ mod tests {
     #[test]
     fn mth_12_a_broken_definition_still_names_what_it_defines() {
         let region = parse("A:=2+");
-        assert_eq!(region.defines.as_deref(), Some("A"));
+        assert_eq!(region.defines, Some(name("A")));
         assert_eq!(region.region.unwrap_err().code, ErrorCode::Incomplete);
         for text in ["2:=3", ":=3", "a+b:=3", "x^2:=3", "x_1^2:=3"] {
             let region = parse(text);
@@ -837,7 +870,7 @@ mod tests {
         }
         for text in ["f(x,x):=1", "f(2):=1"] {
             let region = parse(text);
-            assert_eq!(region.defines.as_deref(), Some("f"), "{text}");
+            assert_eq!(region.defines, Some(name("f")), "{text}");
             assert_eq!(region.region.unwrap_err().code, ErrorCode::Syntax, "{text}");
         }
     }

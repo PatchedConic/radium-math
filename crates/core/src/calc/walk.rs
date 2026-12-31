@@ -1,16 +1,18 @@
 //! Calculates every math region of a document, once each, top to bottom
 //! (MTH-04), skipping those that cannot have changed (MTH-07).
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::Duration;
 
-use super::eval::{Evaluator, Lookup};
+use super::eval::{Evaluator, Lookup, written_unit};
 use super::quantity::Quantity;
 use crate::doc::BlockId;
 use crate::error::{ErrorCode, MathError};
-use crate::math::{MathRow, Name, ParsedRegion, Region, defined_name, parse_region};
+use crate::math::{MathRow, Name, ParsedRegion, Region, Symbol, defined_symbol, parse_region};
+use crate::units::UnitExpr;
 
 /// One math region of the document.
 #[derive(Debug, Clone, Copy)]
@@ -43,9 +45,9 @@ enum Binding {
     Failed(BlockId),
 }
 
-/// The names defined so far. A later definition replaces an earlier one, also
+/// The names and units defined so far. A later definition replaces an earlier one, also
 /// when it fails, so that an old value is never used by mistake (MTH-05).
-type Scope = HashMap<Name, Binding>;
+type Scope = HashMap<Symbol, Binding>;
 
 /// How long one region may take (SEC-04).
 pub const REGION_TIME_LIMIT: Duration = Duration::from_secs(5);
@@ -70,6 +72,9 @@ pub struct Cancelled;
 pub struct Calculation {
     /// The result of each block, in the same order.
     pub results: Vec<RegionResult>,
+    /// The unit that the author chose for each result, if any (UNT-03). A mistake
+    /// in it leaves the result itself alone.
+    pub units: Vec<Option<Result<UnitExpr, MathError>>>,
     /// The blocks that had to be evaluated again.
     pub evaluated: Vec<BlockId>,
 }
@@ -88,7 +93,7 @@ pub struct Calculator {
 struct Entry {
     row: MathRow,
     parsed: ParsedRegion,
-    reads: Vec<(Name, Read)>,
+    reads: Vec<(Symbol, Read)>,
     /// `None` if not evaluated yet, or stopped by the time limit.
     result: Option<RegionResult>,
 }
@@ -127,7 +132,7 @@ fn walk(
     control: Control,
 ) -> Result<Calculation, Cancelled> {
     // Where each name is defined last, to tell "defined below" from "unknown".
-    let mut last_defined: HashMap<Name, usize> = HashMap::new();
+    let mut last_defined: HashMap<Symbol, usize> = HashMap::new();
     for (i, entry) in entries.iter().enumerate() {
         if let Some(name) = &entry.parsed.defines {
             last_defined.insert(name.clone(), i);
@@ -135,12 +140,13 @@ fn walk(
     }
     let mut scope = Scope::new();
     let mut results = Vec::new();
+    let mut units = Vec::new();
     let mut evaluated = Vec::new();
     for (i, (block, entry)) in blocks.iter().zip(entries).enumerate() {
         if (control.cancelled)() {
             return Err(Cancelled);
         }
-        let look_up = |name: &str| match scope.get(name) {
+        let look_up = |name: &Symbol| match scope.get(name) {
             Some(binding) => Read::Bound(binding.clone()),
             None if last_defined.get(name).is_some_and(|last| *last > i) => Read::DefinedBelow,
             None => Read::Unknown,
@@ -150,9 +156,9 @@ fn walk(
             Some(result) if unchanged => result.clone(),
             _ => {
                 let mut reads = Vec::new();
-                let mut read = |name: &str| {
+                let mut read = |name: &Symbol| {
                     let found = look_up(name);
-                    reads.push((name.to_owned(), found.clone()));
+                    reads.push((name.clone(), found.clone()));
                     found
                 };
                 evaluated.push(block.id);
@@ -167,6 +173,11 @@ fn walk(
                 result
             }
         };
+        units.push(entry.parsed.unit.as_ref().map(|unit| {
+            let mut lookup = |symbol: &Symbol| to_lookup(symbol, look_up(symbol));
+            let unit = unit.as_ref().map_err(Clone::clone)?;
+            written_unit(unit, &mut lookup).map(Cow::into_owned)
+        }));
         if let Some(name) = &entry.parsed.defines {
             let binding = match &result {
                 RegionResult::Value(value) => Binding::Value(*value),
@@ -177,7 +188,11 @@ fn walk(
         }
         results.push(result);
     }
-    Ok(Calculation { results, evaluated })
+    Ok(Calculation {
+        results,
+        units,
+        evaluated,
+    })
 }
 
 /// What a region finds when it looks up a name.
@@ -186,6 +201,18 @@ enum Read {
     Bound(Binding),
     DefinedBelow,
     Unknown,
+}
+
+fn to_lookup(symbol: &Symbol, read: Read) -> Result<Lookup, MathError> {
+    match read {
+        Read::Bound(Binding::Value(value)) => Ok(Lookup::Value(value)),
+        Read::Bound(Binding::Failed(_)) => {
+            let message = format!("{symbol} has no value, because of an error above.");
+            Err(MathError::new(ErrorCode::Blocked, message))
+        }
+        Read::DefinedBelow => Ok(Lookup::DefinedBelow),
+        Read::Unknown => Ok(Lookup::Unknown),
+    }
 }
 
 /// Runs `f`, turning a panic into an error, so that a bug in one region cannot
@@ -203,14 +230,15 @@ pub(super) fn contain<T>(f: impl FnOnce() -> T) -> Result<T, MathError> {
 fn parse(row: &MathRow) -> ParsedRegion {
     contain(|| parse_region(row)).unwrap_or_else(|error| ParsedRegion {
         // The name still counts, so that an older value is not used below.
-        defines: contain(|| defined_name(row)).ok().flatten(),
+        defines: contain(|| defined_symbol(row)).ok().flatten(),
         region: Err(error),
+        unit: None,
     })
 }
 
 fn evaluate(
     parsed: &ParsedRegion,
-    read: &mut dyn FnMut(&str) -> Read,
+    read: &mut dyn FnMut(&Symbol) -> Read,
     control: Control,
 ) -> Result<RegionResult, Cancelled> {
     let region = match &parsed.region {
@@ -231,16 +259,13 @@ fn evaluate(
         Ok(())
     };
     let mut blocked = None;
-    let mut lookup = |name: &str| match read(name) {
-        Read::Bound(Binding::Value(value)) => Ok(Lookup::Value(value)),
-        Read::Bound(Binding::Failed(by)) => {
-            let name = name.to_owned();
-            let message = format!("{name} has no value, because of an error above.");
+    let mut lookup = |symbol: &Symbol| {
+        let found = read(symbol);
+        if let Read::Bound(Binding::Failed(by)) = found {
+            let name = symbol.to_string();
             blocked = Some(RegionResult::Blocked { by, name });
-            Err(MathError::new(ErrorCode::Blocked, message))
         }
-        Read::DefinedBelow => Ok(Lookup::DefinedBelow),
-        Read::Unknown => Ok(Lookup::Unknown),
+        to_lookup(symbol, found)
     };
     let result = contain(|| {
         let mut evaluator = Evaluator {
@@ -254,6 +279,9 @@ fn evaluate(
             }
             Region::Definition { expr, .. } | Region::Evaluation(expr) => {
                 evaluator.value(expr).map(RegionResult::Value)
+            }
+            Region::UnitDefinition { symbol: _, expr } => {
+                evaluator.new_unit(expr).map(RegionResult::Value)
             }
             Region::Check {
                 left,
@@ -365,6 +393,74 @@ mod tests {
     }
 
     #[test]
+    fn unt_09_a_defined_unit_holds_from_there_down() {
+        let lines = [
+            "1{ply}:=0.005{in}",
+            "t:=8{ply}",
+            "t/(1{in})=",
+            "(5{lbf/ply})/(1{lbf/in})=",
+            "ply=",
+            "t={ply}",
+            "1{ply}:=0.01{in}",
+            "(8{ply})/(1{in})=",
+        ];
+        let calculator = &mut Calculator::default();
+        let done = rerun(calculator, &lines, UNLIMITED).unwrap();
+        let plain = |i: usize| match &done.results[i] {
+            RegionResult::Value(value) => value.plain("").unwrap(),
+            other => panic!("{other:?}"),
+        };
+        assert!((plain(2) - 0.04).abs() < 1e-15);
+        assert!((plain(3) - 1000.0).abs() < 1e-9);
+        // A unit is not a variable (D11).
+        assert_error(&done.results[4], ErrorCode::UnknownName, "ply");
+        let (Some(Ok(unit)), RegionResult::Value(t)) = (&done.units[5], &done.results[5]) else {
+            panic!("{done:?}");
+        };
+        assert_eq!(unit.to_string(), "ply");
+        assert!((t.in_unit(unit).unwrap() - 8.0).abs() < 1e-12);
+        assert!((plain(7) - 0.08).abs() < 1e-15);
+        // Only what uses the unit is evaluated again.
+        let mut edited = lines;
+        edited[6] = "1{ply}:=0.02{in}";
+        let again = rerun(calculator, &edited, UNLIMITED).unwrap();
+        assert_eq!(again.evaluated, ids(&[6, 7]));
+    }
+
+    #[test]
+    fn unt_09_mistakes_in_a_unit_are_explained() {
+        for (lines, code, part) in [
+            (
+                ["x=", "2{furlong}="],
+                ErrorCode::UnknownUnit,
+                "no unit named",
+            ),
+            (["x=", "2{lb}="], ErrorCode::UnknownUnit, "lbm for a mass"),
+            (
+                ["2{u}=", "1{u}:=0{m}"],
+                ErrorCode::Undefined,
+                "larger than zero",
+            ),
+            (
+                ["x=", "1{u}:=20{°C}"],
+                ErrorCode::Temperature,
+                "define a unit",
+            ),
+            (
+                ["x=", "1{u}:=2{u}"],
+                ErrorCode::UnknownUnit,
+                "no unit named u",
+            ),
+        ] {
+            assert_error(&run(&lines)[1], code, part);
+        }
+        let below = run(&["2{u}=", "1{u}:=1{m}"]);
+        assert_error(&below[0], ErrorCode::UnknownName, "only further down");
+        let failed = run(&["1{u}:=1{m}", "1{u}:=", "2{u}="]);
+        assert_eq!(failed[2], blocked(1, "u"));
+    }
+
+    #[test]
     fn mth_05_a_redefinition_holds_from_there_down() {
         let results = run(&["a:=2", "a=", "a:=a+1", "a=", "e:=1", "e="]);
         assert_eq!(results[1], number(2.0));
@@ -460,7 +556,7 @@ mod tests {
                 prop::collection::vec(
                     prop::sample::select(vec![
                         "a:=1", "a:=2", "a:=b", "b:=a+1", "b:=1/0", "b:=", "c:=a*b", "a=", "c=",
-                        "a<b", "a:=a+1", "e:=a", "e=", "d:=20{°C}", "a:=d-d", "kelvin(d)=",
+                        "a<b", "a:=a+1", "1{u}:=a*1{m}", "1{u}:=2{s}", "b:=3{u}", "a={u}", "e:=a", "e=", "d:=20{°C}", "a:=d-d", "kelvin(d)=",
                     ]),
                     0..8,
                 ),
@@ -469,8 +565,10 @@ mod tests {
         ) {
             let mut calculator = Calculator::default();
             for lines in versions {
-                let results = rerun(&mut calculator, &lines, UNLIMITED).unwrap().results;
-                prop_assert_eq!(results, run(&lines));
+                let done = rerun(&mut calculator, &lines, UNLIMITED).unwrap();
+                let fresh = rerun(&mut Calculator::default(), &lines, UNLIMITED).unwrap();
+                prop_assert_eq!(done.results, fresh.results);
+                prop_assert_eq!(done.units, fresh.units);
             }
         }
     }

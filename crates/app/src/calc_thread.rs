@@ -235,10 +235,12 @@ fn calculate(
         limit: REGION_TIME_LIMIT,
         cancelled: is_old,
     };
-    let results = calculator.calculate(&blocks, control).ok()?.results;
-    let shown = blocks.iter().zip(&results).map(|(block, result)| {
+    let calculation = calculator.calculate(&blocks, control).ok()?;
+    let results = calculation.results.iter().zip(&calculation.units);
+    let shown = blocks.iter().zip(results).map(|(block, (result, unit))| {
         let Settings { units, numbers } = input.settings;
-        (block.id, outcome(block.row, result, units, numbers))
+        let shown = outcome(block.row, result, unit.as_ref(), units, numbers);
+        (block.id, shown)
     });
     Some(shown.collect())
 }

@@ -13,9 +13,65 @@ use super::registry::{self, PrefixedUnit};
 /// The largest whole number up to which every whole number is an `f64`.
 const MAX_WHOLE: i128 = 1 << 53;
 
+/// A unit that the document defines, such as 1 ply := 0.005 in (UNT-09).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DefinedUnit {
+    pub symbol: String,
+    /// What one of it is in SI base units. Always above zero.
+    pub si: f64,
+    pub dimension: Dimension,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnyUnit {
+    BuiltIn(PrefixedUnit),
+    Defined(DefinedUnit),
+}
+
+impl From<PrefixedUnit> for AnyUnit {
+    fn from(unit: PrefixedUnit) -> AnyUnit {
+        AnyUnit::BuiltIn(unit)
+    }
+}
+
+impl From<DefinedUnit> for AnyUnit {
+    fn from(unit: DefinedUnit) -> AnyUnit {
+        AnyUnit::Defined(unit)
+    }
+}
+
+impl AnyUnit {
+    fn built_in(&self) -> Option<&PrefixedUnit> {
+        match self {
+            AnyUnit::BuiltIn(unit) => Some(unit),
+            AnyUnit::Defined(_) => None,
+        }
+    }
+
+    fn dimension(&self) -> &Dimension {
+        match self {
+            AnyUnit::BuiltIn(unit) => &unit.unit.dimension,
+            AnyUnit::Defined(unit) => &unit.dimension,
+        }
+    }
+}
+
+/// The symbol, with its prefix.
+impl fmt::Display for AnyUnit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            AnyUnit::BuiltIn(PrefixedUnit { prefix, unit }) => {
+                let prefix = prefix.map_or("", |prefix| prefix.symbol);
+                write!(f, "{prefix}{}", unit.symbol)
+            }
+            AnyUnit::Defined(unit) => f.write_str(&unit.symbol),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnitTerm {
-    pub unit: PrefixedUnit,
+    pub unit: AnyUnit,
     pub power: Exponent,
 }
 
@@ -63,7 +119,7 @@ impl PrefixedUnit {
 impl UnitExpr {
     pub fn dimension(&self) -> Result<Dimension, Overflow> {
         self.0.iter().try_fold(Dimension::NONE, |total, term| {
-            total.times(&term.unit.unit.dimension.pow(term.power)?)
+            total.times(&term.unit.dimension().pow(term.power)?)
         })
     }
 
@@ -73,9 +129,16 @@ impl UnitExpr {
             rest: 1.0,
         };
         for term in &self.0 {
-            let ratio = term.unit.ratio()?;
             let power = f64::from(*term.power.numer()) / f64::from(*term.power.denom());
-            if term.unit.unit.factor.times_pi {
+            let unit = match &term.unit {
+                AnyUnit::BuiltIn(unit) => unit,
+                AnyUnit::Defined(unit) => {
+                    scale.rest *= unit.si.powf(power);
+                    continue;
+                }
+            };
+            let ratio = unit.ratio()?;
+            if unit.unit.factor.times_pi {
                 scale.rest *= PI.powf(power);
             }
             // A root, or a factor beyond 128 bits, is no longer exact.
@@ -101,7 +164,7 @@ impl UnitExpr {
     pub fn offset(&self) -> Option<f64> {
         match self.0.as_slice() {
             [term] if term.power == Ratio::from_integer(1) => {
-                term.unit.unit.offset.map(rational::to_f64)
+                term.unit.built_in()?.unit.offset.map(rational::to_f64)
             }
             _ => None,
         }
@@ -111,18 +174,19 @@ impl UnitExpr {
     /// and °R.
     pub fn is_difference(&self) -> bool {
         matches!(self.0.as_slice(), [term] if term.power == Ratio::from_integer(1)
-            && term.unit.unit.symbol.starts_with("Δ°"))
+            && term.unit.built_in().is_some_and(|unit| unit.unit.symbol.starts_with("Δ°")))
     }
 
     /// °C or °F inside a larger unit, such as W/°C, where it has no meaning.
     pub fn misplaced_offset(&self) -> Option<&'static str> {
-        let term = self.0.iter().find(|term| term.unit.unit.offset.is_some())?;
-        self.offset().is_none().then_some(term.unit.unit.symbol)
+        let mut units = self.0.iter().filter_map(|term| term.unit.built_in());
+        let unit = units.find(|unit| unit.unit.offset.is_some())?.unit;
+        self.offset().is_none().then_some(unit.symbol)
     }
 
     /// A unit alone, by its symbol.
     pub fn of(symbol: &str) -> Option<UnitExpr> {
-        let unit = registry::find(symbol)?;
+        let unit = registry::find(symbol)?.into();
         let power = Ratio::from_integer(1);
         Some(UnitExpr(vec![UnitTerm { unit, power }]))
     }
@@ -139,8 +203,7 @@ impl fmt::Display for UnitExpr {
                 if i > 0 {
                     f.write_str("*")?;
                 }
-                let prefix = term.unit.prefix.map_or("", |prefix| prefix.symbol);
-                write!(f, "{prefix}{}", term.unit.unit.symbol)?;
+                write!(f, "{}", term.unit)?;
                 let (numer, denom) = (term.power.numer().abs(), *term.power.denom());
                 if denom != 1 {
                     write!(f, "^({numer}/{denom})")?;
@@ -177,7 +240,7 @@ mod tests {
 
     fn unit(terms: &[(&str, i32, i32)]) -> UnitExpr {
         let term = |&(symbol, numer, denom): &(&str, i32, i32)| UnitTerm {
-            unit: registry::find(symbol).unwrap(),
+            unit: registry::find(symbol).unwrap().into(),
             power: Ratio::new(numer, denom),
         };
         UnitExpr(terms.iter().map(term).collect())
@@ -201,7 +264,7 @@ mod tests {
             let scale = |i: usize| {
                 let unit = &UNITS[i];
                 let prefix = unit.takes_prefix.then(|| &PREFIXES[prefix]);
-                let unit = PrefixedUnit { prefix, unit };
+                let unit = PrefixedUnit { prefix, unit }.into();
                 UnitExpr(vec![UnitTerm { unit, power: Ratio::from_integer(1) }]).scale().unwrap()
             };
             let (a, b) = (scale(a), scale(b));
@@ -234,6 +297,17 @@ mod tests {
             ("atm", 101_325.0),
             ("kgf", 9.806_65),
             ("L", 0.001),
+            ("t", 1000.0),
+            ("oz", 0.028_349_523_125),
+            ("lbmol", 453.592_37),
+            ("Torr", 133.322_368_421_052_63),
+            ("mmHg", 133.322_387_415),
+            ("inHg", 3_386.388_640_341),
+            ("keV", 1.602_176_634e-16),
+            ("ha", 1e4),
+            ("acre", 4_046.856_422_4),
+            ("gpm", 6.309_019_64e-5),
+            ("cfm", 4.719_474_432e-4),
             ("rpm", 0.104_719_755_119_659_77),
             ("deg", 0.017_453_292_519_943_295),
             ("degR", 5.0 / 9.0),

@@ -169,7 +169,7 @@ fn value(text: &str) -> Outcome {
         panic!("not an evaluation");
     };
     let mut evaluator = Evaluator {
-        lookup: &mut |_: &str| Ok(Lookup::Unknown),
+        lookup: &mut |_: &radium_core::math::Symbol| Ok(Lookup::Unknown),
         tick: &|| Ok(()),
     };
     let value = evaluator.value(&expr).unwrap();

@@ -2,7 +2,8 @@
 //! document and the selection.
 
 use super::{BlockKind, Caret, Place, State};
-use crate::math::{MathEdit, MathRow, Template};
+use crate::math::{MathEdit, MathRow, Symbol, Template, defined_symbol};
+use crate::units::suggest;
 
 impl State {
     /// The expression with the caret, or `None` in a text block.
@@ -45,5 +46,22 @@ impl State {
             return None;
         }
         self.math_edit()?.unit_word()
+    }
+
+    /// Units to offer for the letters being typed, among them those defined in the
+    /// blocks above (UNT-09).
+    pub fn suggested_units(&self) -> Vec<String> {
+        let Some(typed) = self.unit_word() else {
+            return Vec::new();
+        };
+        let mut defined = Vec::new();
+        for block in &self.doc.blocks[..self.selection.focus.block] {
+            if let Some(Symbol::Unit(symbol)) = block.kind.math().and_then(defined_symbol)
+                && !defined.contains(&symbol)
+            {
+                defined.push(symbol);
+            }
+        }
+        suggest(&typed, &defined)
     }
 }

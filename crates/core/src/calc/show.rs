@@ -4,9 +4,9 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use super::quantity::{Quantity, TempKind};
-use super::walk::{RegionResult, contain};
+use super::walk::RegionResult;
 use crate::error::{ErrorCode, MathError};
-use crate::math::{MathRow, parse_unit, result_unit, shows_result};
+use crate::math::{MathRow, parse_unit, shows_result};
 use crate::numfmt::{FormattedNumber, NumberFormat, format_number};
 use crate::units::dimension::Base;
 use crate::units::expr::UnitTerm;
@@ -125,7 +125,7 @@ type UnitTable = Vec<(Dimension, UnitExpr)>;
 /// Reads a table above. A test checks that every entry is read.
 fn read_table(units: &[&str]) -> UnitTable {
     let read = |text: &&str| {
-        let unit = parse_unit(&text.parse().ok()?).ok()?;
+        let unit = parse_unit(&text.parse().ok()?).ok()?.known()?.clone();
         Some((unit.dimension().ok()?, unit))
     };
     units.iter().filter_map(read).collect()
@@ -153,7 +153,7 @@ pub fn default_unit(dim: &Dimension, temp: TempKind, system: UnitSystem) -> Unit
     }
     let terms = base_units.iter().filter_map(|(base, symbol)| {
         let power = dim.get(*base);
-        let unit = registry::find(symbol)?;
+        let unit = registry::find(symbol)?.into();
         (*power.numer() != 0).then_some(UnitTerm { unit, power })
     });
     UnitExpr(terms.collect())
@@ -177,10 +177,12 @@ pub fn show(
     })
 }
 
-/// What to show with the region `row`, whose result is `result`.
+/// What to show with the region `row`, whose result is `result`. `unit` is the one
+/// that the author chose, as in `Calculation::units`.
 pub fn outcome(
     row: &MathRow,
     result: &RegionResult,
+    unit: Option<&Result<UnitExpr, MathError>>,
     system: UnitSystem,
     format: NumberFormat,
 ) -> Outcome {
@@ -191,10 +193,11 @@ pub fn outcome(
     match result {
         RegionResult::Value(_) if !shows_result(row) => Outcome::Nothing,
         RegionResult::Value(value) => {
-            let unit = result_unit(row).map(|unit| contain(|| parse_unit(unit)).and_then(|u| u));
-            let shown = unit
-                .transpose()
-                .and_then(|unit| show(value, unit.as_ref(), system, format));
+            let shown = match unit {
+                Some(Err(error)) => Err(error.clone()),
+                Some(Ok(unit)) => show(value, Some(unit), system, format),
+                None => show(value, None, system, format),
+            };
             match shown {
                 Ok(shown) => Outcome::Value(shown),
                 Err(error) => failed(&error),
@@ -254,7 +257,8 @@ mod tests {
     use crate::numfmt::{Digits, Notation};
 
     fn unit(text: &str) -> UnitExpr {
-        parse_unit(&text.parse().unwrap()).unwrap()
+        let unit = parse_unit(&text.parse().unwrap()).unwrap();
+        unit.known().unwrap().clone()
     }
 
     /// Reads a single number with a unit.
@@ -263,7 +267,8 @@ mod tests {
         match parsed.unwrap() {
             Region::Evaluation(Expr::WithUnit { value, unit }) => match *value {
                 Expr::Number { value, .. } => {
-                    Quantity::number(value).unwrap().with_unit(&unit).unwrap()
+                    let unit = unit.known().unwrap();
+                    Quantity::number(value).unwrap().with_unit(unit).unwrap()
                 }
                 other => panic!("not a number: {other:?}"),
             },
@@ -383,7 +388,11 @@ mod tests {
         let show = |text: &str| {
             let format = NumberFormat::default();
             let result = RegionResult::Value(quantity("2500{N}"));
-            match outcome(&text.parse().unwrap(), &result, UnitSystem::Si, format) {
+            let row = text.parse().unwrap();
+            // As `walk` does it, where the document defines no units.
+            let unit = parse_region(&row).unit;
+            let unit = unit.map(|unit| Ok(unit?.resolve(&mut |_| Ok(None))?.into_owned()));
+            match outcome(&row, &result, unit.as_ref(), UnitSystem::Si, format) {
                 Outcome::Value(shown) => shown.to_string(),
                 Outcome::Incomplete(message) => format!("incomplete: {message}"),
                 Outcome::Error(message) => format!("error: {message}"),
@@ -404,7 +413,13 @@ mod tests {
     fn mth_12_every_result_has_something_to_show() {
         let show = |text: &str, result: RegionResult| {
             let format = NumberFormat::default();
-            outcome(&text.parse().unwrap(), &result, UnitSystem::Si, format)
+            outcome(
+                &text.parse().unwrap(),
+                &result,
+                None,
+                UnitSystem::Si,
+                format,
+            )
         };
         let value = || RegionResult::Value(Quantity::number(2.0).unwrap());
         assert_eq!(show("x:=2", value()), Outcome::Nothing);

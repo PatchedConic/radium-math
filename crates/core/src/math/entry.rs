@@ -203,6 +203,16 @@ impl MathEdit {
         {
             return edit.checked();
         }
+        // No unit has a colon in it, so one ends the slot, as in 1 ply := 0.005 in.
+        if typed == ':'
+            && let [
+                Step {
+                    part: Part::Unit, ..
+                },
+            ] = edit.caret.path.as_slice()
+        {
+            edit.caret.leave(0);
+        }
         if !is_word_char(typed) {
             if let Some(ended) = edit.name_ended() {
                 edit = ended;
@@ -748,6 +758,11 @@ mod tests {
         check("(F= m", "(F=m)");
         check("^a* ", "^(a*)");
         check("F=2< m", "F=m2");
+    }
+
+    #[test]
+    fn unt_09_a_colon_ends_the_unit_being_defined() {
+        check("1 ply:0.005 in", "1{ply}:=0.005{in}");
     }
 
     #[test]

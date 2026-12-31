@@ -5,6 +5,7 @@ pub mod expr;
 pub mod rational;
 pub mod registry;
 pub mod suggest;
+pub mod written;
 
 pub use dimension::Dimension;
 pub use expr::UnitExpr;

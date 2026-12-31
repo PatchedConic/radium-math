@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M3 closed · Next task: M4-T1
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T2
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -476,11 +476,11 @@ struct Format { bold: bool, italic: bool, underline: bool, code: bool,
                 script: Option<TextScript>, link: Option<String> }
 ```
 
-- **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
+- **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `1{ply}:=…` defines a unit, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: number format per region (M4-T2), user-defined units (M4-T1), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: number format per region (M4-T2), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -665,6 +665,12 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 Every quantity is held as an SI magnitude plus a dimension, so mixed compatible units need no special handling: 2 m × 3.4 in becomes 2 × 0.08636 = 0.17272 with dimension L², displayed as 0.17272 m² (UNT-10, automatic conversion).
 
 **Unit registry.** Each unit has a name, symbols, dimension, factor, an optional offset, and whether SI prefixes apply. The factor is an exact fraction where the definition is exact, such as 1 in = 127/5000 m (UNT-08, exact factors). It becomes an `f64` only when used. Factors with π (degree, rpm) mark it separately.
+
+**User-defined units** (UNT-09). `1 ply := 0.005 in` defines a unit for every block below it, as a definition does for a name.
+
+- Units and names are kept apart, so `ply` can also be a variable.
+- A built-in unit cannot be redefined. A defined unit takes no SI prefix, is larger than zero, and has no offset.
+- The parser cannot know these units, so it keeps the names, and the evaluator looks them up. A changed unit then recalculates only what uses it.
 
 **Dimension rules.** Here a and b are operands, n is an exponent or root index, f is a function, and x is its variable.
 
@@ -970,7 +976,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 
 ### M4 Engineering completeness
 
-- [ ] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
+- [x] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
 - [ ] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [ ] M4-T3 User-defined functions (MTH-08).
 - [ ] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Needs Q13.
@@ -1018,3 +1024,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-26: Continued M3. The file format uses our own zip code instead of the `zip` crate, because of security advisories (Section 17). D8 (one zip file) is unchanged.
 - 2026-12-26: The user added two tasks to M3 before its review. M3-T11 changes D12 (math syntax): a definition can end with `=` to show its value, so that no second math block is needed. M3-T12 takes the display unit (UNT-03) from M4-T2.
 - 2026-12-30: Reviewed M3 and closed it. Fixed the five gaps listed in its section. No decision changed. The Fedora Wayland test stays open.
+- 2026-12-30: The user approved the plan for M4 and its commits in advance, task by task. M4-T1 defines units in the document as `1 ply := 0.005 in`, and adds the built-in units t, oz, lbmol, Torr, mmHg, inHg, eV to GeV, ha, acre, gpm and cfm.

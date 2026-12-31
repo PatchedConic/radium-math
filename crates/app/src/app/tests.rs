@@ -318,6 +318,28 @@ fn unt_01_units_are_offered_while_typing_one() {
 }
 
 #[test]
+fn unt_09_a_unit_can_be_defined_and_is_then_offered() {
+    let mut window = Window::new(&["$"]);
+    for key in "1 ply:0.005 in".chars() {
+        window.text(&key.to_string());
+    }
+    window.key(Modifiers::NONE, Key::Enter);
+    for key in "8 pl".chars() {
+        window.text(&key.to_string());
+    }
+    window.key(Modifiers::NONE, Key::Tab);
+    window.key(Modifiers::NONE, Key::ArrowRight);
+    window.text("= in");
+    assert_eq!(window.lines(), ["$1{ply}:=0.005{in}", "$8{ply}={in}"]);
+    window.settle();
+    let id = window.app.history.state().doc.blocks[1].id;
+    match &window.app.calculation.outcomes()[&id] {
+        Outcome::Value(shown) => assert_eq!(shown.to_string(), "0.04000{in}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
 fn mth_03_typing_an_equation_shows_its_result() {
     let mut window = Window::new(&["$F:=2{kN}", "$"]);
     window.key(CTRL, Key::End);

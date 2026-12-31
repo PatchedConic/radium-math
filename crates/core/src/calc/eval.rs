@@ -1,20 +1,24 @@
 //! Evaluates a parsed expression. This is the only code that computes math from
 //! a document, and it knows only the functions listed here (SEC-02).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::f64::consts::{E, PI};
 
 use super::quantity::{Quantity, TempKind, not_lost};
 use crate::error::{ErrorCode, MathError};
-use crate::math::Expr;
 use crate::math::expr::{Comparison, Term};
-use crate::units::{Dimension, Exponent};
+use crate::math::{Expr, Symbol};
+use crate::units::expr::DefinedUnit;
+use crate::units::written::WrittenUnit;
+use crate::units::{Dimension, Exponent, UnitExpr};
 
 type Evaluated = Result<Quantity, MathError>;
 
-/// What the document says about a name at the place where it is used.
+/// What the document says about a name or unit at the place where it is used.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Lookup {
+    /// For a unit, the value of one of it.
     Value(Quantity),
     /// Defined only further down, which does not count (MTH-04).
     DefinedBelow,
@@ -22,10 +26,33 @@ pub enum Lookup {
 }
 
 pub struct Evaluator<'a> {
-    /// Finds a name that the document defines. An error stops the evaluation.
-    pub lookup: &'a mut dyn FnMut(&str) -> Result<Lookup, MathError>,
+    /// Finds what the document defines. An error stops the evaluation.
+    pub lookup: &'a mut dyn FnMut(&Symbol) -> Result<Lookup, MathError>,
     /// Called at every step. An error stops the evaluation (SEC-04).
     pub tick: &'a dyn Fn() -> Result<(), MathError>,
+}
+
+/// The unit that was written, which can use units that the document defines.
+pub fn written_unit<'a>(
+    unit: &'a WrittenUnit,
+    lookup: &mut dyn FnMut(&Symbol) -> Result<Lookup, MathError>,
+) -> Result<Cow<'a, UnitExpr>, MathError> {
+    unit.resolve(
+        &mut |symbol| match lookup(&Symbol::Unit(symbol.to_owned()))? {
+            Lookup::Value(one) => Ok(Some(DefinedUnit {
+                symbol: symbol.to_owned(),
+                si: one.si,
+                dimension: one.dim,
+            })),
+            Lookup::DefinedBelow => Err(defined_below(symbol)),
+            Lookup::Unknown => Ok(None),
+        },
+    )
+}
+
+fn defined_below(name: &str) -> MathError {
+    let message = format!("{name} is defined only further down. Move its definition above this.");
+    MathError::new(ErrorCode::UnknownName, message)
 }
 
 /// Built-in constants (MTH-13). A definition in the document replaces them.
@@ -45,7 +72,10 @@ impl Evaluator<'_> {
         (self.tick)()?;
         match expr {
             Expr::Number { value, exact: _ } => Quantity::number(*value),
-            Expr::WithUnit { value, unit } => self.value(value)?.with_unit(unit),
+            Expr::WithUnit { value, unit } => {
+                let value = self.value(value)?;
+                value.with_unit(&*written_unit(unit, self.lookup)?)
+            }
             Expr::Name(name) => self.name(name),
             Expr::Call { function, args } => {
                 let args = args
@@ -90,6 +120,16 @@ impl Evaluator<'_> {
         }
     }
 
+    /// The value of one of a new unit (UNT-09).
+    pub fn new_unit(&mut self, expr: &Expr) -> Evaluated {
+        let one = self.value(expr)?;
+        one.not_absolute("used to define a unit")?;
+        if one.si <= 0.0 {
+            return Err(undefined("A unit must be larger than zero."));
+        }
+        Ok(one)
+    }
+
     /// The outcome of a check, such as MS ≥ 0.
     pub fn check(
         &mut self,
@@ -108,18 +148,17 @@ impl Evaluator<'_> {
     }
 
     fn name(&mut self, name: &str) -> Evaluated {
-        let found = (self.lookup)(name)?;
+        let found = (self.lookup)(&Symbol::Name(name.to_owned()))?;
         if let Lookup::Value(value) = found {
             return Ok(value);
         }
         if let Some(value) = constant(name) {
             return Ok(value);
         }
-        let message = if found == Lookup::DefinedBelow {
-            format!("{name} is defined only further down. Move its definition above this.")
-        } else {
-            format!("{name} is not defined.")
-        };
+        if found == Lookup::DefinedBelow {
+            return Err(defined_below(name));
+        }
+        let message = format!("{name} is not defined.");
         Err(MathError::new(ErrorCode::UnknownName, message))
     }
 
@@ -298,8 +337,11 @@ mod tests {
 
     /// Evaluates `text`, where the only names are L = 2 m, n = 2 and z = 0.
     fn eval(text: &str) -> Evaluated {
-        let mut lookup = |name: &str| {
-            Ok(match name {
+        let mut lookup = |symbol: &Symbol| {
+            let Symbol::Name(name) = symbol else {
+                return Ok(Lookup::Unknown);
+            };
+            Ok(match name.as_str() {
                 "L" => Lookup::Value(Quantity {
                     si: 2.0,
                     dim: Dimension::new([1, 0, 0, 0, 0, 0, 0]),
@@ -322,7 +364,7 @@ mod tests {
     }
 
     fn check(text: &str) -> Result<bool, MathError> {
-        let mut lookup = |_: &str| Ok(Lookup::Unknown);
+        let mut lookup = |_: &Symbol| Ok(Lookup::Unknown);
         let mut evaluator = Evaluator {
             lookup: &mut lookup,
             tick: &|| Ok(()),
