@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T6
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T7
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -649,7 +649,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
   - **Rationale:** a crate for this would do the same. The address is checked again just before.
   - **Revisit if** a supported system has no such launcher.
 
-### 13.7 Show-work
+### 13.8 Show-work
 
 `calc/work.rs` in core turns the expression into another math row with values in place of names. Layout draws it between the expression and the result, so spacing and line breaks are those of ordinary math.
 
@@ -728,7 +728,7 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 - **Rationale:** changing results near zero to exactly zero would also change real small values.
 - **Revisit if** such a result appears in a real document.
 
-**Checks** compare values exactly as calculated, with no tolerance.
+**Checks** compare values exactly as calculated, with no tolerance. Document > List of checks shows each one beside the page with its state, and a click goes to it (MTH-14, checks with a summary). A check that is unfinished, wrong, blocked or still being calculated is listed as such and never counts as passed.
 
 **Angles** (UNT-07, radian dimensionless). Degree is a unit with factor π/180, so sin(30°) needs no special case.
 
@@ -1003,8 +1003,8 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [x] M4-T3 User-defined functions (MTH-08).
 - [x] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Q13 (tolerance) is settled in Section 14.
-- [x] M4-T5 Settle Q6 (Section 13.7), then implement show-work (MTH-10 formula, substituted values, result).
-- [ ] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
+- [x] M4-T5 Settle Q6 (Section 13.8), then implement show-work (MTH-10 formula, substituted values, result).
+- [x] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [ ] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 
 ### M5 Report quality
@@ -1050,4 +1050,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user approved the plan for M4 and its commits in advance, task by task. M4-T1 defines units in the document as `1 ply := 0.005 in`, and adds the built-in units t, oz, lbmol, Torr, mmHg, inHg, eV to GeV, ha, acre, gpm and cfm.
 - 2026-12-30: File format version 2 covers all of M4, because it only adds optional fields. The rule in Section 17 now asks for a migration function only when older files change their meaning. Approved with the plan for M4.
 - 2026-12-30: Settled Q13 (convergence tolerance): 1e-12, with roots measured against the root itself (Section 14).
-- 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.7).
+- 2026-12-30: Settled Q6 (show-work convention): every name is replaced once, with units (Section 13.8).

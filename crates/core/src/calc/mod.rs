@@ -2,6 +2,7 @@
 
 pub mod eval;
 pub mod function;
+pub mod notes;
 mod numeric;
 mod quantity;
 pub mod show;

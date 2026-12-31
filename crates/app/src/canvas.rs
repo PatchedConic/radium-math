@@ -16,6 +16,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use radium_core::calc::Outcome;
+use radium_core::calc::notes::redefined;
 use radium_core::doc::{Block, BlockId, BlockKind, Text};
 use radium_core::edit::{
     Action, Caret, Clip, Covered, History, Selection, State, TextKind, with_preedit,
@@ -62,6 +63,10 @@ const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(20, 60, 110, 9
 const CARET_COLOR: Color32 = Color32::from_rgb(20, 60, 200);
 const HANDLE_COLOR: Color32 = Color32::from_gray(150);
 const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
+/// The mark on a name that is defined again (MTH-05). It is small enough to stay
+/// above the math, in the margin of its block.
+const REDEFINED_COLOR: Color32 = Color32::from_rgb(150, 90, 0);
+const REDEFINED_SIZE: f32 = 9.0;
 const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
 
 /// Unfinished text from the input method.
@@ -313,11 +318,12 @@ impl Canvas {
                 self.cut(history);
                 return true;
             }
-            // Only the window can ask for the clipboard, files and links.
+            // Only the window can do these.
             Command::Paste
             | Command::EditLink
             | Command::OpenLink
             | Command::Numbers
+            | Command::Checks
             | Command::BlockNumbers
             | Command::New
             | Command::Open
@@ -415,6 +421,13 @@ impl Canvas {
         self.act(history, Action::Select(Selection { anchor, focus }));
     }
 
+    /// Puts the caret at the start of a block and scrolls to it.
+    pub fn go_to_block(&mut self, history: &mut History, block: usize) {
+        let start = history.state().start_of(block);
+        self.go_to(history, start, false);
+        self.take_focus();
+    }
+
     /// Turns the keyboard input of this frame into actions, if the canvas has the
     /// focus.
     pub fn handle_input(&mut self, ui: &egui::Ui, history: &mut History, outcomes: &Outcomes) {
@@ -428,6 +441,12 @@ impl Canvas {
                 return;
             }
             ui.memory_mut(|memory| memory.request_focus(Self::id()));
+            // A quick click on a button can begin and end in one frame. egui then
+            // takes the focus away again, because the click was not on the canvas.
+            self.wants_focus = ui.input(|input| input.pointer.any_pressed());
+            if self.wants_focus {
+                ui.ctx().request_repaint();
+            }
         }
         if !ui.memory(|memory| memory.has_focus(Self::id())) {
             self.preedit = None;
@@ -701,9 +720,18 @@ impl Canvas {
         let response = ui.interact(whole, Self::id(), Sense::click_and_drag());
 
         let top_of = |tops: &[f32], block: usize| snap(origin.y + tops[block]);
+        let blocks = shown.doc.blocks.iter();
+        let redefined = redefined(blocks.map(|block| block.kind.math()));
         for &block in &visible {
             let corner = pos2(origin.x, top_of(&self.tops, block));
             self.show_block(ui, &view, block, corner);
+            if redefined[block] {
+                let right = corner + vec2(TEXT_WIDTH - 4.0, 0.0);
+                let align = egui::Align2::RIGHT_TOP;
+                let font = FontId::proportional(REDEFINED_SIZE);
+                ui.painter()
+                    .text(right, align, "redefined", font, REDEFINED_COLOR);
+            }
         }
         if visible.contains(&caret.block) {
             let corner = pos2(origin.x, top_of(&self.tops, caret.block));

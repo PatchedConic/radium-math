@@ -34,6 +34,8 @@ pub enum Command {
     Units(UnitSystem),
     /// Asks for the number format of the document.
     Numbers,
+    /// Shows or hides the list of checks.
+    Checks,
     /// Shows or hides the substituted values of the selected math.
     ShowWork,
     /// Asks for the number format of the selected math.
@@ -234,6 +236,7 @@ pub const MENUS: [Menu; 5] = [
     Menu {
         title: "Document",
         groups: &[
+            &[entry(C::Checks, "List of checks", CTRL_ALT, Key::K)],
             &[entry(C::Numbers, "Number format…", CTRL_ALT, Key::F)],
             &[
                 entry(C::Units(UnitSystem::Si), "SI units", CTRL_ALT, Key::S),

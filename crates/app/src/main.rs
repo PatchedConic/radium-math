@@ -11,6 +11,7 @@
 mod app;
 mod calc_thread;
 mod canvas;
+mod check_list;
 mod commands;
 mod dialogs;
 mod files;
@@ -32,7 +33,7 @@ fn main() -> eframe::Result {
     let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
     let recovery = recovery::folder(|name| std::env::var_os(name));
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 800.0]),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 800.0]),
         ..eframe::NativeOptions::default()
     };
     eframe::run_native(

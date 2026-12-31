@@ -10,12 +10,16 @@ use radium_core::edit::{Action, History, Mark, State, TextKind};
 
 use crate::calc_thread::CalcThread;
 use crate::canvas::Canvas;
+use crate::check_list;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, entry_for};
 use crate::dialogs;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
 use crate::recovery::Recovery;
 use crate::session::{Session, Update};
+
+/// The width of the list of checks. A new window has room for it beside the page.
+const CHECKS_WIDTH: f32 = 220.0;
 
 pub struct RadiumApp {
     context: egui::Context,
@@ -26,6 +30,8 @@ pub struct RadiumApp {
     recovery: Recovery,
     link_dialog: Option<LinkDialog>,
     number_dialog: Option<NumberDialog>,
+    /// Whether the list of checks is on screen.
+    shows_checks: bool,
     open_link: Opener,
 }
 
@@ -44,6 +50,7 @@ impl RadiumApp {
             recovery,
             link_dialog: None,
             number_dialog: None,
+            shows_checks: false,
             open_link: Box::new(links::open),
         };
         if let Some(file) = file {
@@ -88,6 +95,10 @@ impl RadiumApp {
             Command::Numbers => {
                 let numbers = history.state().doc.settings.numbers;
                 self.number_dialog = Some(NumberDialog::for_document(numbers));
+                Update::default()
+            }
+            Command::Checks => {
+                self.shows_checks = !self.shows_checks;
                 Update::default()
             }
             Command::BlockNumbers => {
@@ -148,6 +159,7 @@ impl RadiumApp {
             | Command::InsertTemplate(_)
             | Command::Units(_)
             | Command::Numbers
+            | Command::Checks
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
         }
@@ -162,6 +174,7 @@ impl RadiumApp {
             Command::Kind(kind) => TextKind::of(state.focus_kind()) == Some(kind),
             Command::EditLink => state.link().is_some(),
             Command::Units(units) => state.doc.settings.units == units,
+            Command::Checks => self.shows_checks,
             Command::ShowWork => state.math_style().is_some_and(|style| style.show_work),
             Command::BlockNumbers => state
                 .math_style()
@@ -380,6 +393,14 @@ impl RadiumApp {
                     ui.label(message);
                 });
             });
+        }
+        if self.shows_checks {
+            let panel = Panel::right("checks").default_size(CHECKS_WIDTH);
+            let doc = &self.history.state().doc;
+            let list = |ui: &mut egui::Ui| check_list::show(ui, doc, self.calculation.outcomes());
+            if let Some(block) = panel.show(ui, list).inner {
+                self.canvas.go_to_block(&mut self.history, block);
+            }
         }
         CentralPanel::default().frame(Frame::NONE).show(ui, |ui| {
             if self.is_asking() {

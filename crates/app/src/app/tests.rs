@@ -114,6 +114,18 @@ impl Window {
         self.frame(vec![Event::PointerMoved(pos), button]);
     }
 
+    /// A quick click. A frame lasts a second here, which is too long for one.
+    fn click(&mut self, pos: Pos2) {
+        let button = |pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.frame(vec![Event::PointerMoved(pos)]);
+        self.frame(vec![button(true), button(false)]);
+    }
+
     fn lines(&self) -> Vec<String> {
         let doc = &self.app.history.state().doc;
         let line = |kind: &BlockKind| match kind.math() {
@@ -854,4 +866,64 @@ fn mth_10_the_work_of_some_math_can_be_shown() {
     assert_eq!(work(&mut window).as_deref(), Some("2{m}*3"));
     window.key(CTRL.plus(Modifiers::ALT), Key::W);
     assert_eq!(work(&mut window), None);
+}
+
+/// Where a text is on screen.
+fn find_text(output: &egui::FullOutput, text: &str) -> Option<Rect> {
+    use eframe::egui::Shape;
+    output
+        .shapes
+        .iter()
+        .find_map(|clipped| match &clipped.shape {
+            Shape::Text(shape) if shape.galley.text() == text => Some(shape.visual_bounding_rect()),
+            _ => None,
+        })
+}
+
+#[test]
+fn mth_14_the_list_of_checks_shows_each_and_leads_to_it() {
+    let mut window = Window::new(&["$a:=2", "text", "$a<1", "$a<3", "$zz>0"]);
+    window.settle();
+    let hidden = window.frame(vec![]);
+    assert!(find_text(&hidden, "Checks").is_none());
+    window.key(CTRL.plus(Modifiers::ALT), Key::K);
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    let summary = "1 fail, 1 with an error, 1 pass of 3";
+    assert!(find_text(&output, summary).is_some());
+    let place = find_text(&output, "a<3").expect("not in the list").center();
+    window.click(place);
+    assert_eq!(window.focus().block, 3);
+    // The document has the keyboard again. A change shows at once.
+    window.frame(vec![]);
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::End);
+    window.text("0");
+    window.settle();
+    window.frame(vec![]);
+    let output = window.frame(vec![]);
+    assert_eq!(window.lines()[0], "$a:=20");
+    let summary = "2 fail, 1 with an error of 3";
+    assert!(find_text(&output, summary).is_some());
+}
+
+#[test]
+fn mth_05_a_name_defined_again_is_marked() {
+    let mut window = Window::new(&["$a:=2", "$b:=3"]);
+    assert!(find_text(&window.frame(vec![]), "redefined").is_none());
+    let mut window = Window::new(&["$a:=2", "$a:=3"]);
+    let output = window.frame(vec![]);
+    let mark = find_text(&output, "redefined").expect("no mark");
+    assert!(mark.top() > window.caret().bottom());
+}
+
+#[test]
+fn edt_06_typing_goes_on_after_a_click_on_a_button() {
+    let mut window = Window::new(&["a"]);
+    let output = window.frame(vec![]);
+    let math = find_text(&output, "Math").expect("no button").center();
+    window.click(math);
+    window.frame(vec![]);
+    window.text("x");
+    assert_eq!(window.lines(), ["a", "$x"]);
 }
