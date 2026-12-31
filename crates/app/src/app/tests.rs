@@ -1034,3 +1034,28 @@ fn txt_03_math_in_text_can_be_written_in_a_dialog() {
     assert!(!window.app.is_asking());
     assert_eq!(written(&window), Inline::math("σ=F/A"));
 }
+
+/// Wayland answers every move of the caret on screen with an empty preedit.
+/// Scrolling moves the caret, so that answer must not scroll back to it.
+#[test]
+fn plt_02_an_empty_preedit_does_not_stop_scrolling() {
+    let mut window = Window::new(&["Some text"; 100]);
+    window.click(Pos2::new(480.0, 400.0));
+    let before = window.caret().top();
+    for _ in 0..10 {
+        window.frame(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -100.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Trackpad,
+            modifiers: Modifiers::NONE,
+        }]);
+        window.frame(vec![Event::Ime(ImeEvent::Preedit {
+            text: String::new(),
+            active_range_chars: None,
+        })]);
+        window.frame(vec![]);
+    }
+    let moved = before - window.caret().top();
+    assert!(moved > 900.0, "scrolled by {moved}");
+}

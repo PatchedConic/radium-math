@@ -70,6 +70,7 @@ const REDEFINED_SIZE: f32 = 9.0;
 const ERROR_COLOR: Color32 = Color32::from_rgb(176, 28, 28);
 
 /// Unfinished text from the input method.
+#[derive(PartialEq)]
 struct Preedit {
     text: String,
     /// The part being worked on, counted in characters.
@@ -512,11 +513,17 @@ impl Canvas {
                 active_range_chars,
             } => {
                 // An empty preedit means that composing ended or was cancelled.
-                self.preedit = (!text.is_empty()).then(|| Preedit {
+                let preedit = (!text.is_empty()).then(|| Preedit {
                     text: text.clone(),
                     active: active_range_chars.clone(),
                 });
-                self.reveal = REVEAL_FRAMES;
+                // Wayland repeats the preedit, even an empty one, whenever the
+                // caret moves on screen. Scrolling moves it too, and must not
+                // lead back to the caret.
+                if preedit != self.preedit {
+                    self.preedit = preedit;
+                    self.reveal = REVEAL_FRAMES;
+                }
             }
             ImeEvent::Commit(text) => {
                 self.preedit = None;
