@@ -11,11 +11,16 @@ use std::thread::{self, Thread};
 use eframe::egui::{self, Id, Key, Modal};
 use rfd::AsyncFileDialog;
 
-use crate::files::{EXTENSION, IMAGE_EXTENSIONS};
+use crate::files::{EXTENSION, IMAGE_EXTENSIONS, PDF_EXTENSION};
 
 /// Asks a question in front of the document. Returns the number of the button that
 /// was chosen. The last one is for doing nothing, and Escape chooses it too.
-pub fn ask(context: &egui::Context, title: &str, text: &str, names: [&str; 3]) -> Option<usize> {
+pub fn ask<const N: usize>(
+    context: &egui::Context,
+    title: &str,
+    text: &str,
+    names: [&str; N],
+) -> Option<usize> {
     let mut chosen = None;
     Modal::new(Id::unique("question")).show(context, |ui| {
         ui.set_max_width(440.0);
@@ -46,6 +51,8 @@ pub enum Ask {
     Save(String),
     /// An image to insert.
     Image,
+    /// A PDF file to write, with a suggested file name.
+    Export(String),
 }
 
 /// Shows a dialog. The answer is `None` if the user cancels it.
@@ -58,6 +65,7 @@ pub fn show(
     dialog = match ask {
         Ask::Open | Ask::Save(_) => dialog.add_filter("Radium Notebook document", &[EXTENSION]),
         Ask::Image => dialog.add_filter("Image", &IMAGE_EXTENSIONS),
+        Ask::Export(_) => dialog.add_filter("PDF", &[PDF_EXTENSION]),
     };
     if let Some(parent) = parent {
         dialog = dialog.set_parent(parent);
@@ -68,7 +76,7 @@ pub fn show(
     // Waiting for it may happen anywhere.
     let future = match ask {
         Ask::Open | Ask::Image => wait_later(dialog.pick_file()),
-        Ask::Save(name) => wait_later(dialog.set_file_name(name).save_file()),
+        Ask::Save(name) | Ask::Export(name) => wait_later(dialog.set_file_name(name).save_file()),
     };
     // If the thread does not start, the answer never comes, which counts as
     // cancelled.

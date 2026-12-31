@@ -7,6 +7,7 @@ use eframe::egui::{
     ViewportCommand,
 };
 use radium_core::calc::Outcome;
+use radium_core::calc::notes::Problems;
 use radium_core::doc::{Document, Inline};
 use radium_core::edit::{Action, History, Mark, State, TextKind};
 
@@ -15,6 +16,7 @@ use crate::canvas::Canvas;
 use crate::check_list;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, TOOLBAR_END, entry_for};
 use crate::dialogs;
+use crate::export::{Export, Step};
 use crate::files;
 use crate::image_dialog::ImageDialog;
 use crate::inline_dialog::InlineDialog;
@@ -38,6 +40,7 @@ pub struct RadiumApp {
     pages: PageThread,
     /// Shown in place of the canvas.
     preview: Option<Preview>,
+    export: Export,
     session: Session,
     recovery: Recovery,
     link_dialog: Option<LinkDialog>,
@@ -65,6 +68,7 @@ impl RadiumApp {
             calculation: CalcThread::new(context),
             pages: PageThread::new(context),
             preview: None,
+            export: Export::None,
             recovery,
             link_dialog: None,
             number_dialog: None,
@@ -93,6 +97,33 @@ impl RadiumApp {
         if let Some(path) = update.image {
             let image = files::open_image(&path, &self.history.state().doc.design);
             self.canvas.insert_image(&mut self.history, image);
+        }
+        if let Some(path) = update.export
+            && let Some(paged) = self.export.take_pages()
+        {
+            let pages = paged.pages.len();
+            let written = paged.pages.pdf().and_then(|pdf| files::export(&pdf, &path));
+            let name = files::name(&path);
+            self.canvas.notify(match written {
+                Ok(()) if pages == 1 => format!("1 page was exported to {name}."),
+                Ok(()) => format!("{pages} pages were exported to {name}."),
+                Err(message) => message,
+            });
+        }
+    }
+
+    /// Takes an export one step further.
+    fn update_export(&mut self) {
+        let outcomes = self.calculation.outcomes();
+        let problems = || Problems::of(outcomes.values());
+        match self.export.update(&self.context, &self.pages, problems) {
+            Step::Nothing => {}
+            Step::Tell(message) => self.canvas.notify(message),
+            Step::ChooseFile => {
+                let update = self.session.choose_export();
+                self.apply(update);
+                self.context.request_repaint();
+            }
         }
     }
 
@@ -152,6 +183,10 @@ impl RadiumApp {
             Command::Numbers => {
                 let numbers = history.state().doc.settings.numbers;
                 self.number_dialog = Some(NumberDialog::for_document(numbers));
+                Update::default()
+            }
+            Command::Export => {
+                self.export = Export::Waiting;
                 Update::default()
             }
             Command::Preview => {
@@ -248,6 +283,7 @@ impl RadiumApp {
             | Command::Theme
             | Command::Checks
             | Command::Preview
+            | Command::Export
             | Command::PageBreak
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
@@ -282,6 +318,7 @@ impl RadiumApp {
             | Command::Copy
             | Command::Paste
             | Command::SelectAll
+            | Command::Export
             | Command::Indent { .. }
             | Command::InsertMath
             | Command::InsertTemplate(_)
@@ -545,6 +582,7 @@ impl RadiumApp {
     fn is_asking(&self) -> bool {
         self.recovery.is_asking()
             || self.session.is_asking()
+            || self.export.is_asking()
             || self.link_dialog.is_some()
             || self.number_dialog.is_some()
             || self.inline_dialog.is_some()
@@ -572,6 +610,7 @@ impl RadiumApp {
         self.show_image_dialog();
         self.show_page_dialog();
         self.show_theme_dialog();
+        self.update_export();
         self.take_dropped();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();
@@ -658,6 +697,7 @@ fn works_in_preview(command: Command) -> bool {
         | Command::Units(_)
         | Command::Numbers
         | Command::Preview
+        | Command::Export
         | Command::PageSetup
         | Command::Theme
         | Command::Checks => true,

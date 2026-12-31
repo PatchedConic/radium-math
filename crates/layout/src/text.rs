@@ -10,7 +10,7 @@ use radium_core::doc::{BlockKind, Format, Inline, OBJECT, Text, TextScript};
 use radium_core::math::MathRow;
 use typst::foundations::{Content, NativeElement, Smart};
 use typst::layout::{Abs, BoxElem, HAlignment, HElem, PadElem, Sizing};
-use typst::model::ParElem;
+use typst::model::{Destination, LinkElem, ParElem, Url};
 use typst::syntax::Span;
 use typst::text::{FontFamily, FontList, SubElem, SuperElem, TextElem, UnderlineElem};
 use typst_layout::Page;
@@ -190,8 +190,12 @@ fn formatted(mut content: Content, format: &Format, theme: &Theme) -> Content {
         }
         None => {}
     }
-    if format.link.is_some() {
+    if let Some(address) = &format.link {
         content = colored(content, theme.link_color);
+        // For the PDF. In the app, the address is shown before it opens (SEC-09).
+        if let Ok(url) = Url::new(address.as_str()) {
+            content = content.set(LinkElem::current, Some(Destination::Url(url)));
+        }
     }
     if format.underline || format.link.is_some() {
         content = UnderlineElem::new(content).pack();

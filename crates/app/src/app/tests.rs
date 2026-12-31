@@ -1284,6 +1284,56 @@ fn sty_07_the_preview_shows_the_pages_and_changes_nothing() {
     assert_eq!(window.lines().last().unwrap(), "x");
 }
 
+#[test]
+fn exp_01_the_document_is_exported_to_a_pdf_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut window = Window::new(&["one", "$1+1="]);
+    let path = folder.path().join("report.pdf");
+    // The extension is added, and an older file is replaced only if it was chosen.
+    window.answers(vec![
+        Some(folder.path().join("report")),
+        Some(folder.path().join("report")),
+        Some(path.clone()),
+    ]);
+    let export = |window: &mut Window| {
+        window.key(CTRL_SHIFT, Key::E);
+        window.turn_pages();
+        (0..4).for_each(|_| drop(window.frame(vec![])));
+        window.app.canvas.notice().map(str::to_owned).unwrap()
+    };
+    assert_eq!(export(&mut window), "1 page was exported to report.pdf.");
+    let first = std::fs::read(&path).unwrap();
+    assert!(first.starts_with(b"%PDF"));
+    // The document itself is not saved by this.
+    window.text("X");
+    assert!(window.is_modified());
+    assert!(export(&mut window).contains("report.pdf already exists"));
+    assert_eq!(std::fs::read(&path).unwrap(), first);
+    assert_eq!(export(&mut window), "1 page was exported to report.pdf.");
+    assert_ne!(std::fs::read(&path).unwrap(), first);
+    assert!(window.is_modified());
+}
+
+#[test]
+fn exp_01_problems_are_told_before_an_export() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.pdf");
+    let mut window = Window::new(&["$1<2", "$2<1", "$x="]);
+    window.answers(vec![Some(path.clone())]);
+    let text = "The document has 1 error or unfinished calculation and 1 failed check.";
+    for (key, is_written) in [(Key::Escape, false), (Key::Enter, true)] {
+        window.key(CTRL_SHIFT, Key::E);
+        window.turn_pages();
+        (0..2).for_each(|_| drop(window.frame(vec![])));
+        let output = window.frame(vec![]);
+        assert!(find_text(&output, text).is_some());
+        window.key(Modifiers::NONE, key);
+        (0..4).for_each(|_| drop(window.frame(vec![])));
+        assert!(!window.app.is_asking());
+        assert_eq!(path.exists(), is_written);
+    }
+}
+
 fn square() -> Event {
     let image = egui::ColorImage::filled([312, 312], egui::Color32::RED);
     Event::PasteImage(std::sync::Arc::new(image))
@@ -1414,6 +1464,11 @@ fn prf_03_a_keystroke_in_the_caption_of_a_photo_takes_less_than_50_ms() {
     let start = std::time::Instant::now();
     window.frame(vec![Event::PasteImage(std::sync::Arc::new(photo))]);
     println!("paste: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    window.turn_pages();
+    let start = std::time::Instant::now();
+    let pdf = window.app.pages.paged().unwrap().pages.pdf().unwrap();
+    let time = start.elapsed().as_secs_f64() * 1000.0;
+    println!("PDF: {time:.0} ms, {} MB", pdf.len() / 1_000_000);
     let mut times: Vec<f64> = (0..50)
         .map(|_| {
             let start = std::time::Instant::now();

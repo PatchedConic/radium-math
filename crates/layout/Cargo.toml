@@ -10,6 +10,7 @@ image.workspace = true
 radium-core = { path = "../core" }
 typst.workspace = true
 typst-layout.workspace = true
+typst-pdf.workspace = true
 typst-render.workspace = true
 
 [lints]

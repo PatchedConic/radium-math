@@ -44,6 +44,8 @@ pub enum Command {
     Numbers,
     /// Starts a new page at the caret, or takes the page break there away.
     PageBreak,
+    /// Writes the pages to a PDF file.
+    Export,
     /// Shows the pages as they will be printed, or goes back to editing.
     Preview,
     /// Asks for the paper and the margins.
@@ -114,7 +116,10 @@ pub const MENUS: [Menu; 5] = [
                 entry(C::Save, "Save", CTRL, Key::S),
                 entry(C::SaveAs, "Save as…", CTRL_SHIFT, Key::S),
             ],
-            &[entry(C::Preview, "Page preview", CTRL, Key::P)],
+            &[
+                entry(C::Preview, "Page preview", CTRL, Key::P),
+                entry(C::Export, "Export to PDF…", CTRL_SHIFT, Key::E),
+            ],
             &[entry(C::Tutorial, "Tutorial", Modifiers::NONE, Key::F1)],
             &[entry(C::Quit, "Quit", CTRL, Key::Q)],
         ],

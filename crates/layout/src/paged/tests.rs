@@ -278,3 +278,43 @@ fn rel_02_a_block_that_fails_leaves_a_message() {
     let text = only_text([block.page.frame.clone()]).join(" ");
     assert!(text.starts_with("This block cannot be shown"), "{text}");
 }
+
+fn contains(bytes: &[u8], part: &str) -> bool {
+    bytes.windows(part.len()).any(|w| w == part.as_bytes())
+}
+
+#[test]
+fn exp_01_the_pdf_has_text_and_not_pictures_of_it() {
+    let link = radium_core::doc::Format {
+        link: Some("https://example.com/a".into()),
+        ..Default::default()
+    };
+    let blocks = [
+        block(&paragraph("The office")),
+        block(&math("σ:=F/A")),
+        block(&BlockKind::Paragraph(Text::with_format("site", link))),
+    ];
+    let pdf = pages(&blocks).pdf_with(true).unwrap();
+    assert!(pdf.starts_with(b"%PDF-1.7"));
+    assert!(!contains(&pdf, "/Subtype /Image"));
+    // The fonts are in the file, with the characters that their glyphs stand for: the
+    // letter T, and the italic sigma of math.
+    assert!(contains(&pdf, "/FontFile3") && contains(&pdf, "/ToUnicode"));
+    assert!(contains(&pdf, "<0054>") && contains(&pdf, "<D835DF0E>"));
+    assert!(contains(&pdf, "https://example.com/a"));
+}
+
+#[test]
+fn exp_01_the_same_document_gives_the_same_pdf() {
+    let make = |breaks: bool| {
+        let design = Design::default();
+        let kinds = [heading("a"), paragraph(&WORDS.repeat(90)), math("x:=1/2")];
+        let blocks: Vec<_> = kinds
+            .iter()
+            .map(|kind| block_with(kind, breaks, &design))
+            .collect();
+        pages(&blocks).pdf().unwrap()
+    };
+    assert_eq!(make(false), make(false));
+    assert_ne!(make(false), make(true));
+}

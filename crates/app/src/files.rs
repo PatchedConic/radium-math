@@ -1,5 +1,5 @@
-//! Reads and writes documents on disk, and reads images. Only this file and `recovery.rs` touch the
-//! file system (SEC-09).
+//! Reads and writes documents on disk, reads images and writes PDF files. Only this
+//! file and `recovery.rs` touch the file system (SEC-09).
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -11,6 +11,7 @@ use radium_core::format::{self, MAX_FILE_SIZE};
 use radium_core::image::MAX_IMAGE_BYTES;
 
 pub const EXTENSION: &str = "rmath";
+pub const PDF_EXTENSION: &str = "pdf";
 pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
 
 /// The tutorial is part of the program, so it needs no file at run time.
@@ -66,9 +67,21 @@ pub fn save(doc: &Document, path: &Path) -> Result<(), String> {
     })
 }
 
+/// Writes a PDF file in the same way. The error is a message for the user.
+pub fn export(pdf: &[u8], path: &Path) -> Result<(), String> {
+    let is_same = |written: &[u8]| written == pdf;
+    replace(pdf, path, &is_same)
+        .map_err(|error| format!("{} was not exported. {error}", name(path)))
+}
+
 fn write(doc: &Document, path: &Path) -> Result<(), String> {
-    let text = |error: std::io::Error| format!("{error}.");
     let bytes = format::write(doc).map_err(|error| error.to_string())?;
+    replace(&bytes, path, &|written| is_good(written, &bytes))
+}
+
+/// `is_good` looks at what was written, before it replaces the only good copy.
+fn replace(bytes: &[u8], path: &Path, is_good: &dyn Fn(&[u8]) -> bool) -> Result<(), String> {
+    let text = |error: std::io::Error| format!("{error}.");
     // Follow a link, so that the file it leads to is replaced and not the link.
     let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let old = fs::metadata(&path).ok().map(|data| data.permissions());
@@ -88,11 +101,13 @@ fn write(doc: &Document, path: &Path) -> Result<(), String> {
     }
     // If anything fails from here on, the temporary file is deleted.
     let mut file = builder.tempfile_in(folder).map_err(text)?;
-    file.write_all(&bytes).map_err(text)?;
+    file.write_all(bytes).map_err(text)?;
     // Wait until the data is on the disk. Otherwise the rename could get there
     // first, and a power failure would leave an empty file.
     file.as_file().sync_all().map_err(text)?;
-    check(file.path(), &bytes)?;
+    if !is_good(&fs::read(file.path()).map_err(text)?) {
+        return Err("What was written could not be read back.".into());
+    }
     if let Some(old) = old {
         file.as_file().set_permissions(old).map_err(text)?;
     }
@@ -105,31 +120,26 @@ fn write(doc: &Document, path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads a written file back, before it replaces the only good copy.
-fn check(path: &Path, expected: &[u8]) -> Result<(), String> {
-    let written = fs::read(path).map_err(|error| format!("{error}."))?;
+/// True if a file has the bytes it should have, and they are a document again.
+fn is_good(written: &[u8], expected: &[u8]) -> bool {
     // Compared as bytes, because a tree can be read back in a different but equal
     // shape (`math::text`).
-    let again = format::read(&written).and_then(|doc| format::write(&doc));
-    if written == expected && again.as_deref() == Ok(expected) {
-        Ok(())
-    } else {
-        Err("What was written could not be read back.".into())
-    }
+    let again = format::read(written).and_then(|doc| format::write(&doc));
+    written == expected && again.as_deref() == Ok(expected)
 }
 
-/// The path with the extension of a document.
-pub fn with_extension(path: PathBuf) -> PathBuf {
+/// The path with an extension, which is added if it is not there.
+pub fn with_extension(path: PathBuf, wanted: &str) -> PathBuf {
     let is_there = path
         .extension()
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION));
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(wanted));
     if is_there {
         return path;
     }
     // `set_extension` would take away part of a name such as `Report 1.2`.
     let mut path = path.into_os_string();
     path.push(".");
-    path.push(EXTENSION);
+    path.push(wanted);
     path.into()
 }
 
@@ -178,13 +188,16 @@ mod tests {
 
     #[test]
     fn rel_01_a_file_that_reads_back_differently_is_refused() {
+        let bytes = format::write(&doc("text")).unwrap();
+        assert!(is_good(&bytes, &bytes));
+        assert!(!is_good(&bytes[..bytes.len() - 1], &bytes));
+        // The old file stays, and nothing temporary is left.
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a");
-        let bytes = format::write(&doc("text")).unwrap();
-        fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
-        assert!(check(&path, &bytes).is_err());
-        fs::write(&path, &bytes).unwrap();
-        assert_eq!(check(&path, &bytes), Ok(()));
+        fs::write(&path, "old").unwrap();
+        assert!(replace(b"new", &path, &|_| false).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(files_in(folder.path()), ["a"]);
     }
 
     #[cfg(unix)]
@@ -222,7 +235,10 @@ mod tests {
             ("a.rmath", "a.rmath"),
             ("a.RMATH", "a.RMATH"),
         ] {
-            assert_eq!(with_extension(chosen.into()), PathBuf::from(expected));
+            assert_eq!(
+                with_extension(chosen.into(), EXTENSION),
+                PathBuf::from(expected)
+            );
         }
     }
 }

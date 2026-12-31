@@ -5,8 +5,11 @@
 
 use radium_core::design::PageSetup;
 use radium_core::doc::{BlockKind, Text};
+use typst::foundations::Smart;
 use typst::layout::{Abs, Axes, Frame, FrameItem, GroupItem, Point, Ratio, Size, Transform};
-use typst_layout::Page;
+use typst::model::DocumentInfo;
+use typst_layout::{Page, PagedDocument};
+use typst_pdf::PdfOptions;
 
 use crate::block::{BlockContent, Positions, contain, typeset_block};
 use crate::image;
@@ -190,6 +193,31 @@ impl Pages {
     }
 }
 
+impl Pages {
+    /// The pages as a PDF file (EXP-01). The same pages always give the same bytes,
+    /// because no date or time goes in.
+    pub fn pdf(&self) -> Result<Vec<u8>, String> {
+        self.pdf_with(false)
+    }
+
+    /// `is_readable` leaves the parts of the file uncompressed.
+    fn pdf_with(&self, is_readable: bool) -> Result<Vec<u8>, String> {
+        let options = PdfOptions {
+            creator: Smart::Custom(Some("Radium Notebook".into())),
+            // The tags would come from Typst's own layout of pages.
+            tagged: false,
+            pretty: is_readable,
+            ..PdfOptions::default()
+        };
+        contain(|| {
+            let pages = self.pages.iter().cloned().collect();
+            let document = PagedDocument::new(pages, DocumentInfo::default());
+            typst_pdf::pdf(&document, &options)
+                .map_err(|errors| format!("the PDF could not be made: {errors:?}"))
+        })
+    }
+}
+
 /// The least height that the headings at the start of `blocks` need on a page, together
 /// with the beginning of what follows them.
 fn least_height(blocks: &[&PageBlock]) -> f64 {
@@ -350,8 +378,8 @@ fn extent(item: &FrameItem) -> Option<(f64, f64)> {
             let area = shape.bbox(true);
             (area.min.y.to_pt(), area.max.y.to_pt())
         }
-        FrameItem::Image(_, size, _) => of(size),
-        FrameItem::Link(..) | FrameItem::Tag(_) => return None,
+        FrameItem::Image(_, size, _) | FrameItem::Link(_, size) => of(size),
+        FrameItem::Tag(_) => return None,
     };
     (a.is_finite() && b.is_finite()).then_some((a.min(b), a.max(b)))
 }
@@ -361,6 +389,10 @@ fn gaps(frame: &Frame) -> Vec<Gap> {
     let mut inks = Vec::new();
     let everything = f64::NEG_INFINITY..f64::INFINITY;
     copy(frame, Point::zero(), &everything, &mut |position, item| {
+        // The area of a link is taller than its ink.
+        if let FrameItem::Link(..) = item {
+            return;
+        }
         let y = position.y.to_pt();
         inks.extend(extent(&item).map(|(top, bottom)| (y + top, y + bottom)));
     });

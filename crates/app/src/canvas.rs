@@ -374,6 +374,7 @@ impl Canvas {
             | Command::Numbers
             | Command::PageSetup
             | Command::Preview
+            | Command::Export
             | Command::Theme
             | Command::Checks
             | Command::BlockNumbers

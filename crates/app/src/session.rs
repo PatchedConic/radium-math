@@ -10,7 +10,7 @@ use radium_core::doc::Document;
 use radium_core::edit::{History, State};
 
 use crate::dialogs::{Ask, ask};
-use crate::files;
+use crate::files::{self, EXTENSION, PDF_EXTENSION};
 use crate::recovery::Restored;
 
 /// What to do once unsaved changes are saved or given up.
@@ -66,6 +66,8 @@ pub struct Update {
     pub message: Option<String>,
     /// The user chose this image to be inserted.
     pub image: Option<PathBuf>,
+    /// The user chose this file for the PDF.
+    pub export: Option<PathBuf>,
 }
 
 impl Session {
@@ -150,6 +152,13 @@ impl Session {
     /// Asks for an image to insert.
     pub fn choose_image(&mut self) -> Update {
         self.ask(Ask::Image)
+    }
+
+    /// Asks for a PDF file to write.
+    pub fn choose_export(&mut self) -> Update {
+        let name = self.name();
+        let name = name.strip_suffix(&format!(".{EXTENSION}")).unwrap_or(&name);
+        self.ask(Ask::Export(format!("{name}.{PDF_EXTENSION}")))
     }
 
     /// Opens a file without a dialog, as at the start of the app. If there is no
@@ -318,8 +327,10 @@ impl Session {
                 }
                 self.open_path(path, history)
             }
-            (Ask::Save(_), Some(chosen)) => {
-                let path = files::with_extension(chosen.clone());
+            (ask @ (Ask::Save(_) | Ask::Export(_)), Some(chosen)) => {
+                let is_export = matches!(ask, Ask::Export(_));
+                let extension = if is_export { PDF_EXTENSION } else { EXTENSION };
+                let path = files::with_extension(chosen.clone(), extension);
                 // The dialog asked only about the name without the extension.
                 if path != chosen && path.exists() {
                     self.after_save = None;
@@ -329,13 +340,19 @@ impl Session {
                          replace it."
                     ));
                 }
+                if is_export {
+                    return Update {
+                        export: Some(path),
+                        ..Update::default()
+                    };
+                }
                 self.save_to(path, &history.state().doc)
             }
             (Ask::Image, image @ Some(_)) => Update {
                 image,
                 ..Update::default()
             },
-            (Ask::Open | Ask::Save(_) | Ask::Image, None) => {
+            (Ask::Open | Ask::Save(_) | Ask::Image | Ask::Export(_), None) => {
                 self.after_save = None;
                 if is_seen {
                     return Update::default();

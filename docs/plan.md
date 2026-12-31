@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T7
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T3
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -446,6 +446,7 @@ radium-math/
       commands.rs         names and shortcuts of all commands
       calc_thread.rs, page_thread.rs   work in the background
       preview.rs          the pages as they will be printed
+      export.rs           the steps of an export to PDF
       files.rs
   assets/
     icon/                 the icon as SVG, PNG, ICO and ICNS
@@ -639,6 +640,7 @@ impl Positions {
   - A paragraph is cut only between lines, with at least two on each side.
   - Math and images with their captions stay in one piece. Math taller than a page is cut at its widest gap, and an image too tall for its caption shrinks, so nothing is lost.
   - A heading stays with the beginning of what follows it.
+- **The PDF** (EXP-01) is made from the same pages as the preview. An export first waits for the pages, then tells how many errors and failed checks there are, and keeps those pages while the user chooses a file. The file is replaced safely, like a saved document. It has no date in it, so the same document gives the same bytes.
 - **Page breaks of the author** are a mark on the block below. It moves with that block, and Backspace at its start takes it away.
 - **Numbering.** Core assigns heading, figure and equation numbers and passes them to Typst as text, so a block looks the same alone or in a page.
 
@@ -857,7 +859,7 @@ The crates below are the approved list; anything else needs your approval. `carg
 
 | Purpose | Crate | License | Used in |
 | --- | --- | --- | --- |
-| Typesetting, images, PDF | typst 0.15.1 family (pinned exactly): typst, typst-layout, typst-render; typst-pdf from M5 | Apache-2.0 | layout |
+| Typesetting, images, PDF | typst 0.15.1 family (pinned exactly): typst, typst-layout, typst-render, typst-pdf | Apache-2.0 | layout |
 | Window and controls | eframe, egui 0.38.1 | MIT or Apache-2.0 | app |
 | File dialogs | rfd 0.18.0 | MIT | app |
 | Image sizes, and pasted images as PNG | image 0.25.10, which Typst uses too | MIT or Apache-2.0 | layout |
@@ -1100,7 +1102,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Preview:** Ctrl+P. It cannot be edited, but undo, theme and page setup work and are seen at once.
   - **Accepted gaps:** copied blocks lose their page breaks. The preview has no zoom of its own.
 - [ ] M5-T6 Collapse regions and exclude them from export (STY-05).
-- [ ] M5-T7 PDF export (EXP-01 vector, searchable PDF; EXP-02 matches screen layout).
+- [x] M5-T7 PDF export (EXP-01 vector, searchable PDF; EXP-02 matches screen layout).
+  - **Checked** with `pdftotext` and `pdffonts` on both examples: the text can be extracted, and every font is embedded. Links in the text can be clicked.
+  - **Speed:** a document with a photo of 12 million pixels takes 0.4 s in a release build, during which the window waits.
+  - **Accepted gaps:** the PDF has no bookmarks for headings, and no tags for screen readers, because Typst makes both only in its own page layout. A block that cannot be typeset is not counted among the problems, but has a message in its place.
 - [ ] M5-T8 A comment field for equations, for references and remarks, shown with the equation and its number (STY-08 equation comments). Asked for by the user on 2026-12-30.
 
 ### M6 Release

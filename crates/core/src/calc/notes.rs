@@ -41,6 +41,33 @@ impl CheckState {
     }
 }
 
+/// What the reader of a report must know about (EXP-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Problems {
+    /// Math that has a mistake or is unfinished, and live values that do not exist.
+    pub errors: usize,
+    pub failed_checks: usize,
+}
+
+impl Problems {
+    pub fn of<'a>(outcomes: impl IntoIterator<Item = &'a Outcome>) -> Problems {
+        let mut problems = Problems::default();
+        for outcome in outcomes {
+            match outcome {
+                Outcome::Error(_) | Outcome::Incomplete(_) | Outcome::Pending => {
+                    problems.errors += 1;
+                }
+                Outcome::Live(values) => {
+                    problems.errors += values.iter().filter(|(_, value)| value.is_err()).count();
+                }
+                Outcome::Check { pass: false, .. } => problems.failed_checks += 1,
+                Outcome::Check { pass: true, .. } | Outcome::Nothing | Outcome::Value(_) => {}
+            }
+        }
+        problems
+    }
+}
+
 /// Whether each block, from the top, defines a name or unit that already has a
 /// meaning above it. Built-in constants count too. A text block has no row.
 pub fn redefined<'a>(rows: impl IntoIterator<Item = Option<&'a MathRow>>) -> Vec<bool> {
@@ -86,6 +113,29 @@ mod tests {
         ] {
             assert_eq!(CheckState::of(&outcome), state);
         }
+    }
+
+    #[test]
+    fn exp_01_every_problem_is_counted() {
+        let check = |pass| Outcome::Check { pass, work: None };
+        let outcomes = [
+            check(true),
+            check(false),
+            Outcome::Nothing,
+            Outcome::Error("no".into()),
+            Outcome::Incomplete("no".into()),
+            Outcome::Live(vec![
+                (row("a"), Ok(row("1"))),
+                (row("b"), Err("no".into())),
+                (row("c"), Err("no".into())),
+            ]),
+        ];
+        let expected = Problems {
+            errors: 4,
+            failed_checks: 1,
+        };
+        assert_eq!(Problems::of(&outcomes), expected);
+        assert_eq!(Problems::of(&outcomes[..1]), Problems::default());
     }
 
     #[test]

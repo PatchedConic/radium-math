@@ -51,6 +51,7 @@ image = { version = "0.25.10", default-features = false, features = [
 # Typst is pinned exactly: its Rust interface changes between releases.
 typst = "=0.15.1"
 typst-layout = "=0.15.1"
+typst-pdf = "=0.15.1"
 typst-render = "=0.15.1"
 
 unicode-segmentation = "1.14.0"

@@ -52,11 +52,12 @@ deny = [
   # MNT-03: Typst is used only in radium-layout. The other wrappers are Typst's
   # own crates.
   { crate = "typst", wrappers = ["radium-layout"] },
-  { crate = "typst-layout", wrappers = ["radium-layout", "typst", "typst-render", "typst-svg"] },
+  { crate = "typst-layout", wrappers = ["radium-layout", "typst", "typst-pdf", "typst-render", "typst-svg"] },
+  { crate = "typst-pdf", wrappers = ["radium-layout"] },
   { crate = "typst-render", wrappers = ["radium-layout"] },
-  { crate = "typst-library", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-realize", "typst-render", "typst-svg"] },
-  { crate = "typst-syntax", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-library", "typst-realize"] },
-  { crate = "typst-assets", wrappers = ["radium-layout", "typst-html", "typst-layout", "typst-library", "typst-render", "typst-svg"] },
+  { crate = "typst-library", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-pdf", "typst-realize", "typst-render", "typst-svg"] },
+  { crate = "typst-syntax", wrappers = ["typst", "typst-eval", "typst-html", "typst-layout", "typst-library", "typst-pdf", "typst-realize"] },
+  { crate = "typst-assets", wrappers = ["radium-layout", "typst-html", "typst-layout", "typst-library", "typst-pdf", "typst-render", "typst-svg"] },
   # SEC-07: no network. Common HTTP and TLS crates; not a complete list.
   { crate = "curl" },
   { crate = "hyper" },

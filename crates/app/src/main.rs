@@ -14,6 +14,7 @@ mod canvas;
 mod check_list;
 mod commands;
 mod dialogs;
+mod export;
 mod files;
 mod image_dialog;
 mod inline_dialog;
