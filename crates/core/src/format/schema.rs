@@ -1,15 +1,16 @@
-//! Version 2 of `document.json`, which also reads version 1. These structs are separate from the document
-//! model, so that the model can change while the file format stays.
+//! Version 2 of `document.json`, which also reads version 1. These structs are
+//! separate from the document model, so that the model can change while the file
+//! format stays.
 
 use serde::{Deserialize, Serialize};
 
 use super::{FileError, damaged};
 use crate::calc::UnitSystem;
 use crate::doc::{
-    self, BlockId, BlockKind, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
+    self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
     is_link_address,
 };
-use crate::math::MathRow;
+use crate::math::{MathRow, plain_name};
 use crate::numfmt::{self, MAX_DIGITS, NumberFormat};
 
 /// Beyond this, JSON numbers are not exact in every program.
@@ -114,6 +115,12 @@ struct Run {
     script: Option<Script>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     link: Option<String>,
+    /// Inline math, for a text of U+FFFC characters. Since version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    math: Option<String>,
+    /// The name of a live value, in the same way. Since version 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    value: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -222,6 +229,14 @@ fn write_text(text: &doc::Text) -> Vec<Run> {
             doc::TextScript::Super => Script::Super,
         }),
         link: format.link.clone(),
+        math: match &format.inline {
+            Some(Inline::Math(row)) => Some(row.to_string()),
+            Some(Inline::Value(_)) | None => None,
+        },
+        value: match &format.inline {
+            Some(Inline::Value(name)) => Some(name.to_string()),
+            Some(Inline::Math(_)) | None => None,
+        },
     };
     text.runs().iter().map(run).collect()
 }
@@ -302,6 +317,33 @@ fn read_block(block: Block) -> Result<doc::Block, FileError> {
     Ok(doc::Block { id, kind })
 }
 
+fn read_inline(
+    id: u64,
+    math: Option<String>,
+    value: Option<String>,
+) -> Result<Option<Inline>, FileError> {
+    let read = |text: &str| {
+        text.parse::<MathRow>().map_err(|error| {
+            let problem = format!("the math in the text of block {id} is not valid ({error})");
+            FileError::Damaged(problem)
+        })
+    };
+    Ok(match (math, value) {
+        (None, None) => None,
+        (Some(math), None) => Some(Inline::Math(read(&math)?)),
+        (None, Some(name)) => {
+            let row = read(&name)?;
+            if plain_name(&row).is_none() {
+                return damaged(format!("a live value in block {id} has no valid name"));
+            }
+            Some(Inline::Value(row))
+        }
+        (Some(_), Some(_)) => {
+            return damaged(format!("the text of block {id} is both math and a value"));
+        }
+    })
+}
+
 fn read_text(id: u64, runs: Vec<Run>) -> Result<doc::Text, FileError> {
     let mut read = Vec::new();
     for run in runs {
@@ -322,6 +364,7 @@ fn read_text(id: u64, runs: Vec<Run>) -> Result<doc::Text, FileError> {
                 Script::Super => doc::TextScript::Super,
             }),
             link: run.link,
+            inline: read_inline(id, run.math, run.value)?,
         };
         let text = run.text;
         read.push(doc::Run { text, format });

@@ -321,6 +321,7 @@ impl Canvas {
             // Only the window can do these.
             Command::Paste
             | Command::EditLink
+            | Command::EditInline
             | Command::OpenLink
             | Command::Numbers
             | Command::Checks

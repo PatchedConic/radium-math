@@ -1,10 +1,11 @@
-//! Markdown typed in text turns into formatting (TXT-05). The change is a step of
+//! Markdown typed in text turns into formatting (TXT-05), `$…$` into math and `{…}`
+//! into a live value (TXT-03, TXT-04). The change is a step of
 //! its own to undo, so that one Undo brings back what was typed.
 
 use std::ops::Range;
 
 use super::{BlockKind, Caret, Mark, Place, State, Text, TextKind};
-use crate::doc::{Format, is_link_address};
+use crate::doc::{Format, Inline, OBJECT, is_link_address};
 
 /// The state after `typed` has completed a piece of Markdown before the caret.
 /// `None` if it has not.
@@ -27,8 +28,17 @@ pub(super) fn converted(state: &State, typed: &str) -> Option<State> {
             .with_mark(block, &written, "**", Mark::Bold)
             .or_else(|| state.with_mark(block, &written, "*", Mark::Italic)),
         ")" => state.with_link(block, &written),
+        "$" => state.with_inline(block, &written, "$", "$", math_between_signs),
+        "}" => state.with_inline(block, &written, "{", "}", Inline::value),
         _ => None,
     }
+}
+
+/// Math between two dollar signs. In "from $5 to $6" and "$5-$6" they are only
+/// dollar signs.
+fn math_between_signs(typed: &str) -> Option<Inline> {
+    let is_open = typed.starts_with(' ') || typed.ends_with([' ', '+', '-', '*', '/', ',']);
+    if is_open { None } else { Inline::math(typed) }
 }
 
 /// The kind of block that begins with this.
@@ -97,6 +107,38 @@ impl State {
         self.reformatted(block, open..written.len(), open + 1..middle, |format| {
             format.link.clone_from(&link);
         })
+    }
+
+    /// Math or a value between `open` and `close`, which ends `written`.
+    fn with_inline(
+        &self,
+        block: usize,
+        written: &str,
+        open: &str,
+        close: &str,
+        read: fn(&str) -> Option<Inline>,
+    ) -> Option<State> {
+        let inside = written.strip_suffix(close)?;
+        let start = inside.rfind(open)?;
+        let inline = read(&inside[start + open.len()..])?;
+        let old_format = self.doc.blocks[block].kind.text()?.format_at(start)?;
+        // Signs inside code stand for themselves.
+        if old_format.code {
+            return None;
+        }
+        let old_format = old_format.clone();
+        let format = Format {
+            inline: Some(inline),
+            ..old_format.clone()
+        };
+        let object = Text::with_format(&OBJECT.to_string(), format);
+        let end = start + object.len();
+        let mut state = self.clone();
+        state.edit_text(block, |text| text.replace(start..written.len(), object));
+        let caret = state.valid(Caret::text(block, end));
+        state.place_caret(caret);
+        state.typing = Some(old_format);
+        Some(state)
     }
 
     /// Replaces `whole` by its part `content` in a new format. Text typed next has

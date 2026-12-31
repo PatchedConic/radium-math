@@ -15,4 +15,4 @@ pub use show::{Outcome, Shown, UnitSystem, outcome, show};
 pub use walk::{
     Calculation, Calculator, Cancelled, Control, MathBlock, REGION_TIME_LIMIT, RegionResult,
 };
-pub use work::outcomes;
+pub use work::Calculated;

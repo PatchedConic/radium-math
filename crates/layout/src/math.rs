@@ -36,8 +36,8 @@ const LATER_LINE_INDENT: f64 = 20.0;
 const CHECK_GAP: f64 = 24.0;
 
 /// Heights as a share of the font size.
-const CARET_ABOVE_BASELINE: f64 = 0.75;
-const CARET_BELOW_BASELINE: f64 = 0.25;
+pub(crate) const CARET_ABOVE_BASELINE: f64 = 0.75;
+pub(crate) const CARET_BELOW_BASELINE: f64 = 0.25;
 /// Fraction bars are drawn this far above the baseline.
 const BAR_ABOVE_BASELINE: f64 = 0.25;
 
@@ -49,9 +49,9 @@ const MIDDLE_WEIGHT: f64 = 0.25;
 /// place before or after the box.
 const BOX_SIDE: f64 = 0.4;
 
-const ERROR_COLOR: Rgb = (0xb0, 0x1c, 0x1c);
+pub(crate) const ERROR_COLOR: Rgb = (0xb0, 0x1c, 0x1c);
 const PASS_COLOR: Rgb = (0x1a, 0x70, 0x30);
-const QUIET_COLOR: Rgb = (0x70, 0x70, 0x70);
+pub(crate) const QUIET_COLOR: Rgb = (0x70, 0x70, 0x70);
 
 /// The tree again, with the span index of everything that is drawn.
 struct Row {
@@ -95,10 +95,15 @@ enum Node {
 #[derive(Default)]
 struct Builder {
     spans: usize,
+    /// Inside text, everything has this span instead.
+    only: Option<usize>,
 }
 
 impl Builder {
     fn next(&mut self) -> usize {
+        if let Some(only) = self.only {
+            return only;
+        }
         self.spans += 1;
         self.spans - 1
     }
@@ -305,9 +310,23 @@ impl Builder {
             Outcome::Check { pass: true, .. } => word("pass", PASS_COLOR),
             Outcome::Check { pass: false, .. } => word("fail", ERROR_COLOR),
             Outcome::Pending => word("…", QUIET_COLOR),
-            Outcome::Nothing | Outcome::Incomplete(_) | Outcome::Error(_) => None,
+            Outcome::Nothing | Outcome::Live(_) | Outcome::Incomplete(_) | Outcome::Error(_) => {
+                None
+            }
         }
     }
+}
+
+/// Math in a line of text (TXT-03). It never breaks, and all of it has the same
+/// span, because the caret cannot stand inside.
+pub(crate) fn inline(row: &MathRow, part: usize) -> Content {
+    let mut builder = Builder {
+        only: Some(part),
+        ..Builder::default()
+    };
+    let (content, _) = builder.part(row);
+    let equation = EquationElem::new(content).with_block(false).pack();
+    BoxElem::new().with_body(Some(equation)).pack()
 }
 
 /// The expression with values in place of names, which stands between the
@@ -316,7 +335,11 @@ fn work_of(outcome: &Outcome) -> Option<&MathRow> {
     match outcome {
         Outcome::Value(shown) => shown.work.as_ref(),
         Outcome::Check { work, .. } => work.as_ref(),
-        Outcome::Nothing | Outcome::Incomplete(_) | Outcome::Error(_) | Outcome::Pending => None,
+        Outcome::Nothing
+        | Outcome::Live(_)
+        | Outcome::Incomplete(_)
+        | Outcome::Error(_)
+        | Outcome::Pending => None,
     }
 }
 
@@ -865,7 +888,11 @@ fn page(equation: Content, outcome: &Outcome, width: f64) -> Result<Page, String
     let message = match outcome {
         Outcome::Error(message) => Some((message, ERROR_COLOR)),
         Outcome::Incomplete(message) => Some((message, QUIET_COLOR)),
-        Outcome::Nothing | Outcome::Value(_) | Outcome::Check { .. } | Outcome::Pending => None,
+        Outcome::Nothing
+        | Outcome::Live(_)
+        | Outcome::Value(_)
+        | Outcome::Check { .. }
+        | Outcome::Pending => None,
     };
     let message = message.map(|(message, color)| {
         // Literal text again (SEC-01): a message can quote the document.

@@ -68,6 +68,7 @@ impl State {
             _ => return Format::default(),
         };
         let mut format = text.format_at(like).cloned().unwrap_or_default();
+        format.inline = None;
         let link_after = text.format_at(next).and_then(|next| next.link.as_ref());
         if format.link.as_ref() != link_after || next == 0 {
             format.link = None;

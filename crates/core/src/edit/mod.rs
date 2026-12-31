@@ -20,7 +20,7 @@ pub use history::History;
 pub use text::boundaries;
 
 use crate::calc::UnitSystem;
-use crate::doc::{BlockId, BlockKind, Document, Format, Text};
+use crate::doc::{BlockId, BlockKind, Document, Format, Inline, Text};
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathEdit, Step, Template};
 use crate::numfmt::NumberFormat;
@@ -205,6 +205,9 @@ pub enum Action {
     ToggleMark(Mark),
     /// Links the selection to an address, or removes the link.
     SetLink(Option<String>),
+    /// Changes the inline math or live value at the caret, or inserts this one
+    /// (TXT-03, TXT-04).
+    SetInline(Inline),
     /// Sets the units for results that have none of their own (UNT-04).
     SetUnits(UnitSystem),
     /// Sets the number format for results that have none of their own (MTH-11).
@@ -294,6 +297,7 @@ pub fn apply(state: &State, action: Action) -> State {
         }
         Action::ToggleMark(mark) => state.toggle_mark(mark),
         Action::SetLink(address) => state.set_link(address),
+        Action::SetInline(inline) => state.set_inline(inline),
         Action::SetUnits(units) => state.doc.settings.units = units,
         Action::SetNumbers(numbers) => state.doc.settings.numbers = numbers,
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),

@@ -5,7 +5,6 @@ use eframe::egui::{
     Event, ImeEvent, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportEvent,
     ViewportId, ViewportInfo, vec2,
 };
-use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place, Selection};
 use radium_core::math::{MathRow, Template};
@@ -926,4 +925,63 @@ fn edt_06_typing_goes_on_after_a_click_on_a_button() {
     window.frame(vec![]);
     window.text("x");
     assert_eq!(window.lines(), ["a", "$x"]);
+}
+
+#[test]
+fn txt_04_a_live_value_follows_the_calculation() {
+    let mut window = Window::new(&["$MS:=2", "", "$MS:=5"]);
+    window.app.canvas.go_to_block(&mut window.app.history, 1);
+    window.frame(vec![]);
+    for key in "is {MS}".chars() {
+        window.text(&key.to_string());
+    }
+    let live = |window: &mut Window| {
+        window.settle();
+        let block = window.app.history.state().doc.blocks[1].id;
+        match &window.app.calculation.outcomes()[&block] {
+            Outcome::Live(values) => values[0].1.clone().map(|value| value.to_string()),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(live(&mut window), Ok("2".to_owned()));
+    // The bar below the document says what it is.
+    let output = window.frame(vec![]);
+    assert!(find_text(&output, "{MS}, the value of MS: 2").is_some());
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::End);
+    window.text("5");
+    assert_eq!(live(&mut window), Ok("25".to_owned()));
+    window.key(Modifiers::NONE, Key::Backspace);
+    window.key(Modifiers::NONE, Key::Backspace);
+    assert_eq!(
+        live(&mut window),
+        Err("The definition of MS has an error.".to_owned())
+    );
+}
+
+#[test]
+fn txt_03_math_in_text_can_be_written_in_a_dialog() {
+    let mut window = Window::new(&["ab"]);
+    window.key(Modifiers::NONE, Key::End);
+    let written = |window: &Window| window.app.history.state().inline().cloned();
+    window.key(CTRL_SHIFT, Key::M);
+    assert!(window.app.is_asking());
+    window.frame(vec![]);
+    window.text("sigma=F/A");
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert!(!window.app.is_asking());
+    assert_eq!(written(&window), Inline::math("σ=F/A"));
+    // Typing goes on in the text.
+    window.frame(vec![]);
+    window.text("c");
+    assert_eq!(window.lines(), ["ab\u{FFFC}c"]);
+    // Escape changes nothing.
+    window.key(Modifiers::NONE, Key::ArrowLeft);
+    window.key(CTRL_SHIFT, Key::M);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Escape);
+    window.frame(vec![]);
+    assert!(!window.app.is_asking());
+    assert_eq!(written(&window), Inline::math("σ=F/A"));
 }

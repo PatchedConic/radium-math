@@ -10,63 +10,101 @@ use super::show::{Outcome, Shown, outcome, show};
 use super::walk::{Calculation, MathBlock, RegionResult};
 use crate::doc::{MathStyle, Settings};
 use crate::math::parse::{definition_value, expression_range};
-use crate::math::{Expr, MathNode, MathRow, Name, Part, Region, parse_region};
+use crate::math::{
+    Expr, MathNode, MathRow, Name, Part, Region, Symbol, defined_symbol, parse_region, plain_name,
+};
+use crate::numfmt::NumberFormat;
 
 /// Standard gravity is a built-in constant, but few readers know its value.
 const GRAVITY: (&str, &str) = ("g_0", "9.80665{m/(s^2)}");
 
-/// What to show with every region. `styles` belong to `blocks`, one for each.
-pub fn outcomes(
-    blocks: &[MathBlock],
-    styles: &[MathStyle],
-    calculation: &Calculation,
-    settings: Settings,
-) -> Vec<Outcome> {
-    let numbers = |index: usize| {
-        let own = styles.get(index).and_then(|style| style.numbers);
-        own.unwrap_or(settings.numbers)
-    };
-    // The value of the definition at `index`, as it appears where it is used.
-    let written = |index: usize| {
-        let row = blocks.get(index)?.row;
+/// A calculated document. `styles` and the results belong to `blocks`, one for each.
+pub struct Calculated<'a> {
+    pub blocks: &'a [MathBlock<'a>],
+    pub styles: &'a [MathStyle],
+    pub calculation: &'a Calculation,
+    pub settings: Settings,
+}
+
+impl Calculated<'_> {
+    fn numbers(&self, index: usize) -> NumberFormat {
+        let own = self.styles.get(index).and_then(|style| style.numbers);
+        own.unwrap_or(self.settings.numbers)
+    }
+
+    /// The value of the definition at `index`, as it appears where it is used.
+    fn written(&self, index: usize) -> Option<MathRow> {
+        let row = self.blocks.get(index)?.row;
         if let Some(typed) = typed_value(row) {
             return Some(typed);
         }
-        let RegionResult::Value(value) = calculation.results.get(index)? else {
+        let RegionResult::Value(value) = self.calculation.results.get(index)? else {
             return None;
         };
         // A unit that does not fit is reported at the definition.
-        let unit = calculation.units.get(index)?.as_ref();
+        let unit = self.calculation.units.get(index)?.as_ref();
         let unit = unit.and_then(|unit| unit.as_ref().ok());
-        let show = |unit| show(value, unit, settings.units, numbers(index));
+        let show = |unit| show(value, unit, self.settings.units, self.numbers(index));
         let shown = show(unit).or_else(|_| show(None)).ok()?;
         shown_as_math(&shown)
-    };
-    let mut all = Vec::new();
-    for (index, block) in blocks.iter().enumerate() {
-        let (result, unit) = (&calculation.results[index], &calculation.units[index]);
-        let format = numbers(index);
-        let mut shown = outcome(block.row, result, unit.as_ref(), settings.units, format);
-        if styles.get(index).is_some_and(|style| style.show_work) {
-            let sources = &calculation.sources[index];
+    }
+
+    /// What to show with every region.
+    pub fn outcomes(&self) -> Vec<Outcome> {
+        let indexes = 0..self.blocks.len();
+        indexes.map(|index| self.outcome(index)).collect()
+    }
+
+    fn outcome(&self, index: usize) -> Outcome {
+        let row = self.blocks[index].row;
+        let result = &self.calculation.results[index];
+        let unit = self.calculation.units[index].as_ref();
+        let format = self.numbers(index);
+        let mut shown = outcome(row, result, unit, self.settings.units, format);
+        if self.styles.get(index).is_some_and(|style| style.show_work) {
+            let sources = &self.calculation.sources[index];
             let find = |name: &str| match sources.iter().find(|(source, _)| source == name) {
-                Some((_, at)) => written(*at),
+                Some((_, at)) => self.written(*at),
                 None if name == GRAVITY.0 => GRAVITY.1.parse().ok(),
                 None => None,
             };
             match &mut shown {
                 Outcome::Value(Shown { work, .. }) | Outcome::Check { work, .. } => {
-                    *work = substituted(block.row, &find);
+                    *work = substituted(row, &find);
                 }
                 Outcome::Nothing
+                | Outcome::Live(_)
                 | Outcome::Incomplete(_)
                 | Outcome::Error(_)
                 | Outcome::Pending => {}
             }
         }
-        all.push(shown);
+        shown
     }
-    all
+
+    /// The value that `name` has after the first `above` regions, for showing it in
+    /// text (TXT-04). It appears as at its own definition.
+    pub fn live_value(&self, name: &MathRow, above: usize) -> Result<MathRow, String> {
+        let symbol = plain_name(name).map(Symbol::Name);
+        let defines = |block: &MathBlock| defined_symbol(block.row) == symbol;
+        let (before, after) = self.blocks.split_at(above);
+        let Some(index) = before.iter().rposition(defines) else {
+            return Err(if after.iter().any(defines) {
+                format!("{name} is defined only further down.")
+            } else {
+                format!("{name} is not defined.")
+            });
+        };
+        match &self.calculation.results[index] {
+            RegionResult::Function(_) => Err(format!("{name} is a function and has no value.")),
+            RegionResult::Value(_) => self
+                .written(index)
+                .ok_or_else(|| format!("The value of {name} cannot be shown.")),
+            RegionResult::Check(_) | RegionResult::Error(_) | RegionResult::Blocked { .. } => {
+                Err(format!("The definition of {name} has an error."))
+            }
+        }
+    }
 }
 
 /// The right side of a definition that is a single number, with or without a
@@ -225,11 +263,15 @@ mod tests {
     use super::*;
     use crate::calc::{Calculator, Control};
     use crate::doc::BlockId;
-    use crate::numfmt::{Digits, Notation, NumberFormat};
+    use crate::numfmt::{Digits, Notation};
     use std::time::Duration;
 
-    /// The substituted values and the result of the last line.
-    fn work_with(lines: &[&str], style: MathStyle) -> (Option<String>, String) {
+    /// Calculates the lines and passes them to `test`.
+    fn with_lines<T>(
+        lines: &[&str],
+        styles: &[MathStyle],
+        test: impl FnOnce(&Calculated) -> T,
+    ) -> T {
         let rows: Vec<MathRow> = lines.iter().map(|line| line.parse().unwrap()).collect();
         let block = |(id, row)| MathBlock {
             id: BlockId(id),
@@ -242,12 +284,22 @@ mod tests {
             cancelled: &|| false,
         };
         let calculation = Calculator::default().calculate(&blocks, control).unwrap();
+        test(&Calculated {
+            blocks: &blocks,
+            styles,
+            calculation: &calculation,
+            settings: Settings::default(),
+        })
+    }
+
+    /// The substituted values and the result of the last line.
+    fn work_with(lines: &[&str], style: MathStyle) -> (Option<String>, String) {
         let mut styles = vec![MathStyle::default(); lines.len()];
         styles[0] = style;
         if let Some(last) = styles.last_mut() {
             last.show_work = true;
         }
-        let shown = outcomes(&blocks, &styles, &calculation, Settings::default());
+        let shown = with_lines(lines, &styles, |calculated| calculated.outcomes());
         let text = |work: &Option<MathRow>| work.as_ref().map(MathRow::to_string);
         match shown.last() {
             Some(Outcome::Value(shown)) => (text(&shown.work), shown.to_string()),
@@ -315,5 +367,32 @@ mod tests {
         assert_eq!(work.as_deref(), Some("0.7*3"));
         // Rounding is only on screen (ACC-01).
         assert_eq!(result, "2.000");
+    }
+
+    #[test]
+    fn txt_04_a_live_value_is_the_nearest_one_above() {
+        let lines = [
+            "a:=2.50{m}",
+            "b:=a*2={mm}",
+            "a:=1/0",
+            "f(x):=x",
+            "a:=3",
+            "c:=1",
+        ];
+        with_lines(&lines, &[], |calculated| {
+            for (name, above, expected) in [
+                ("a", 0, "a is defined only further down."),
+                ("a", 1, "2.50{m}"),
+                ("b", 2, "5000{mm}"),
+                ("a", 3, "The definition of a has an error."),
+                ("f", 4, "f is a function and has no value."),
+                ("a", 6, "3"),
+                ("zz", 6, "zz is not defined."),
+            ] {
+                let value = calculated.live_value(&name.parse().unwrap(), above);
+                let shown = value.map_or_else(|error| error, |row| row.to_string());
+                assert_eq!(shown, expected);
+            }
+        });
     }
 }

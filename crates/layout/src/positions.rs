@@ -3,13 +3,17 @@
 //! Lengths are in Typst points (1/72 inch), measured from the top left of the
 //! block's picture. Text is assumed to run left to right.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
+use radium_core::doc::OBJECT;
 use radium_core::edit::{Side, TextCaret, boundaries};
 use typst::layout::{Abs, Frame, FrameItem, Point as TypstPoint};
 use typst::text::TextItem;
 use typst::utils::Numeric;
+use typst::visualize::Geometry;
 
+use crate::math::{CARET_ABOVE_BASELINE, CARET_BELOW_BASELINE};
 use crate::page::MARGIN;
 use crate::text::Pieces;
 
@@ -77,6 +81,8 @@ struct RawLine {
     left: f64,
     /// Where the last piece of text on it began.
     last_left: f64,
+    /// Where the inline math on it ends, which can be past the edge of the text.
+    math_right: f64,
     clusters: Vec<Cluster>,
 }
 
@@ -95,7 +101,9 @@ impl TextPositions {
         width: f64,
     ) -> Result<Self, String> {
         let mut raw = Vec::new();
-        collect(frame, TypstPoint::zero(), pieces, &mut raw);
+        let mut objects = HashMap::new();
+        measure(frame, TypstPoint::zero(), pieces, &mut objects);
+        collect(frame, TypstPoint::zero(), pieces, &objects, &mut raw);
         if raw.is_empty() {
             return Err("this text has no lines".into());
         }
@@ -273,8 +281,9 @@ impl RawLine {
         });
         // Spaces at a line end can run past the edge of the text. Hold the caret
         // at the edge there, as word processors do.
+        let limit = right_edge.max(self.left).max(self.math_right);
         for stop in &mut stops {
-            stop.x = stop.x.min(right_edge.max(self.left));
+            stop.x = stop.x.min(limit);
         }
         Line {
             top: self.top,
@@ -284,15 +293,118 @@ impl RawLine {
     }
 }
 
+/// The place that each piece of inline math takes up. Its parts stand above and
+/// below each other, so its place is known only when all of them are.
+fn measure(frame: &Frame, origin: TypstPoint, pieces: &Pieces, areas: &mut HashMap<usize, Area>) {
+    for (position, item) in frame.items() {
+        let position = origin + *position;
+        let (x, y) = (position.x.to_pt(), position.y.to_pt());
+        let mut add = |span, area: Area| {
+            let Some((piece, _)) = pieces.object(span) else {
+                return;
+            };
+            let whole = areas.entry(piece).or_insert(area);
+            whole.left = whole.left.min(area.left);
+            whole.right = whole.right.max(area.right);
+            whole.top = whole.top.min(area.top);
+            whole.bottom = whole.bottom.max(area.bottom);
+        };
+        match item {
+            FrameItem::Group(group) => measure(&group.frame, position, pieces, areas),
+            FrameItem::Text(item) => {
+                let size = item.size.to_pt();
+                let mut left = x;
+                for glyph in &item.glyphs {
+                    let right = left + glyph.x_advance.at(item.size).to_pt();
+                    let area = Area {
+                        left,
+                        right,
+                        top: y - CARET_ABOVE_BASELINE * size,
+                        bottom: y + CARET_BELOW_BASELINE * size,
+                    };
+                    add(glyph.span.0, area);
+                    left = right;
+                }
+            }
+            FrameItem::Shape(shape, span) => {
+                if let Geometry::Line(end) = shape.geometry {
+                    let area = Area {
+                        left: x,
+                        right: x + end.x.to_pt(),
+                        top: y,
+                        bottom: y,
+                    };
+                    add(*span, area);
+                }
+            }
+            FrameItem::Image(..) | FrameItem::Link(..) | FrameItem::Tag(_) => {}
+        }
+    }
+}
+
+/// Puts inline math on its line, as if it were one wide letter.
+fn place_object(start: usize, area: Area, lines: &mut Vec<RawLine>) {
+    let is_placed = |line: &RawLine| line.clusters.iter().any(|cluster| cluster.start == start);
+    if lines.last().is_some_and(is_placed) {
+        return;
+    }
+    // A new line goes back to the left. Heights do not tell, because a root sign is
+    // drawn far below its own baseline.
+    let is_back = |line: &RawLine| {
+        let last = line.clusters.last();
+        last.is_some_and(|cluster| area.left < cluster.right - 1.0)
+    };
+    if lines.last().is_none_or(is_back) {
+        lines.push(RawLine {
+            baseline: f64::NAN, // Unknown, and equal to no other.
+            top: area.top,
+            bottom: area.bottom,
+            left: area.left,
+            last_left: area.left,
+            math_right: area.left,
+            clusters: Vec::new(),
+        });
+    }
+    let Some(line) = lines.last_mut() else { return };
+    line.top = line.top.min(area.top);
+    line.bottom = line.bottom.max(area.bottom);
+    let before = line.clusters.last().map_or(area.left, |c| c.right);
+    let left = area.left.max(before);
+    line.last_left = left;
+    line.math_right = area.right.max(left);
+    line.clusters.push(Cluster {
+        start,
+        end: start + OBJECT.len_utf8(),
+        left,
+        right: area.right.max(left),
+    });
+}
+
 /// Collects glyphs from a frame and the frames inside it, in reading order.
-fn collect(frame: &Frame, origin: TypstPoint, pieces: &Pieces, lines: &mut Vec<RawLine>) {
+fn collect(
+    frame: &Frame,
+    origin: TypstPoint,
+    pieces: &Pieces,
+    objects: &HashMap<usize, Area>,
+    lines: &mut Vec<RawLine>,
+) {
     for (position, item) in frame.items() {
         let position = origin + *position;
         match item {
             // Text is never rotated or scaled, so the group's own
             // transform is not needed.
-            FrameItem::Group(group) => collect(&group.frame, position, pieces, lines),
-            FrameItem::Text(item) => collect_text(item, position, pieces, lines),
+            FrameItem::Group(group) => collect(&group.frame, position, pieces, objects, lines),
+            FrameItem::Text(item) => {
+                let first = item.glyphs.first();
+                match first.and_then(|glyph| pieces.object(glyph.span.0)) {
+                    Some((piece, start)) => {
+                        if let Some(area) = objects.get(&piece) {
+                            place_object(start, *area, lines);
+                        }
+                    }
+                    None => collect_text(item, position, pieces, lines),
+                }
+            }
             FrameItem::Shape(..)
             | FrameItem::Image(..)
             | FrameItem::Link(..)
@@ -339,6 +451,7 @@ fn collect_text(item: &TextItem, position: TypstPoint, pieces: &Pieces, lines: &
             bottom,
             left,
             last_left: left,
+            math_right: left,
             clusters: Vec::new(),
         });
     }
@@ -400,7 +513,9 @@ mod tests {
 
     fn map(runs: &[Run], width: f64) -> TextPositions {
         let kind = BlockKind::Paragraph(Text::new(runs.to_vec()));
-        crate::text::layout(&kind, None, width).unwrap().1
+        crate::text::layout(crate::text::tests::plain(&kind, None), width)
+            .unwrap()
+            .1
     }
 
     fn at(byte: usize, side: Side) -> TextCaret {
@@ -612,7 +727,11 @@ mod tests {
             text: Text::plain(text),
         };
         let start = |map: &TextPositions| map.caret_rect(TextCaret::at(0)).unwrap();
-        let layout = |kind| crate::text::layout(&kind, Some(1), 120.0).unwrap().1;
+        let layout = |kind| {
+            crate::text::layout(crate::text::tests::plain(&kind, Some(1)), 120.0)
+                .unwrap()
+                .1
+        };
         let map = layout(item("an item that wraps", 0));
         assert_eq!(map.lines.len(), 2);
         assert_positions_round_trip(&map, "an item that wraps", 120.0);
@@ -622,5 +741,51 @@ mod tests {
         assert!((start(&layout(item("", 0))).x - start(&map).x).abs() < 0.01);
         assert!(start(&map).x > MARGIN + 10.0);
         assert!(start(&layout(item("a", 1))).x > start(&map).x + 10.0);
+    }
+
+    fn object(inline: &str) -> Run {
+        Run {
+            text: OBJECT.to_string(),
+            format: Format {
+                inline: radium_core::doc::Inline::math(inline),
+                ..Format::default()
+            },
+        }
+    }
+
+    #[test]
+    fn txt_03_the_caret_stands_before_and_after_inline_math() {
+        let fraction = "((a+b)/c)/(d_1)";
+        let runs = [
+            object(fraction),
+            run(" begins, then comes ", false),
+            object("σ_max=(F)/(A^2)"),
+            object("√(x)"),
+            run(" and some more text ", true),
+            object("∑(i;1;n;i^2)"),
+            object("x"),
+            run("e\u{301}", false),
+            object(fraction),
+        ];
+        for width in (90..500).step_by(7).map(f64::from) {
+            assert_round_trip(&runs, width);
+        }
+        // Alone, and one of them on each line.
+        assert_round_trip(&[object(fraction)], 200.0);
+        let many: Vec<_> = (0..12).map(|i| object(&format!("(x_{i})/2"))).collect();
+        for width in (30..200).step_by(5).map(f64::from) {
+            assert_round_trip(&many, width);
+        }
+    }
+
+    #[test]
+    fn txt_03_inline_math_keeps_the_text_on_its_line() {
+        let with = map(
+            &[run("ab ", false), object("(a)/(b)"), run(" cd", false)],
+            400.0,
+        );
+        assert_eq!(with.lines.len(), 1);
+        let end = |map: &TextPositions| map.lines[0].stops.last().unwrap().x;
+        assert!(end(&with) > end(&map(&[run("ab  cd", false)], 400.0)) + 4.0);
     }
 }

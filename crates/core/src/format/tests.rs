@@ -48,6 +48,34 @@ fn json(blocks: &str) -> String {
 }
 
 #[test]
+fn txt_03_inline_math_and_values_are_saved() {
+    use crate::doc::Inline;
+    use crate::edit::{Action, State, apply};
+    let mut state = State::new(Document::default());
+    for inline in [Inline::math("(x_1^2)/3"), Inline::value("x_(a,b)")] {
+        state = apply(&state, Action::Type("a".into()));
+        state = apply(&state, Action::SetInline(inline.unwrap()));
+    }
+    let bytes = write(&state.doc).unwrap();
+    assert_eq!(read(&bytes).unwrap(), state.doc);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains(r#""math": "(x_1^2)/3""#));
+    // Files that break a rule.
+    let object = '\u{FFFC}';
+    for run in [
+        format!(r#"{{ "text": "{object}" }}"#),
+        r#"{ "text": "ab", "math": "x" }"#.to_owned(),
+        format!(r#"{{ "text": "{object}", "math": "x)" }}"#),
+        format!(r#"{{ "text": "{object}", "value": "x+1" }}"#),
+        format!(r#"{{ "text": "{object}", "value": "x", "math": "x" }}"#),
+    ] {
+        let block = format!(r#"{{ "type": "paragraph", "id": 1, "text": [{run}] }}"#);
+        let result = read(&with_document(&json(&block)));
+        assert!(matches!(result, Err(FileError::Damaged(_))), "{run}");
+    }
+}
+
+#[test]
 fn fil_01_a_written_document_is_read_back() {
     // A definition that shows its value in a chosen unit (UNT-03).
     let shown = crate::markdown::read("$$x:=2{m}={mm}$$");
@@ -81,6 +109,49 @@ fn fil_02_a_file_of_version_1_still_opens() {
     // The manifest changes with every version of the app.
     let document = |bytes: &[u8]| archive::read(bytes, 2).unwrap()[1].content.to_vec();
     assert_eq!(document(&write(&sample()).unwrap()), document(bytes));
+}
+
+/// Everything that version 2 added.
+fn sample_2() -> Document {
+    use crate::doc::Inline;
+    use crate::edit::{Action, State, apply};
+    use crate::numfmt::NumberFormat;
+    let numbers = NumberFormat {
+        digits: Digits::Decimals(1),
+        notation: Notation::Fixed,
+    };
+    let mut state = State::new(sample());
+    for action in [
+        Action::MoveToEnd {
+            forward: true,
+            extend: false,
+        },
+        Action::InsertBlock(BlockKind::from(
+            "1{ply}:=0.005{in}".parse::<MathRow>().unwrap(),
+        )),
+        Action::InsertBlock(BlockKind::from(
+            "t:=8{ply}={mm}".parse::<MathRow>().unwrap(),
+        )),
+        Action::SetBlockNumbers(Some(numbers)),
+        Action::SetShowWork(true),
+        Action::InsertBlock(BlockKind::default()),
+        Action::Type("So ".into()),
+        Action::SetInline(Inline::math("sigma=(F)/(A)").unwrap()),
+        Action::Type(" and ".into()),
+        Action::SetInline(Inline::value("t").unwrap()),
+    ] {
+        state = apply(&state, action);
+    }
+    state.doc
+}
+
+/// As for version 1.
+#[test]
+fn fil_02_a_file_of_version_2_still_opens() {
+    let bytes = include_bytes!("../../../../tests/golden/files/v2.rmath");
+    assert_eq!(read(bytes).unwrap(), sample_2());
+    let document = |bytes: &[u8]| archive::read(bytes, 2).unwrap()[1].content.to_vec();
+    assert_eq!(document(&write(&sample_2()).unwrap()), document(bytes));
 }
 
 #[test]

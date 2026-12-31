@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T7
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: close M4
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -476,14 +476,17 @@ struct MathStyle {
 struct Text(Vec<Run>);                   // no empty run, and neighbors differ in format
 struct Run { text: String, format: Format }
 struct Format { bold: bool, italic: bool, underline: bool, code: bool,
-                script: Option<TextScript>, link: Option<String> }
+                script: Option<TextScript>, link: Option<String>,
+                inline: Option<Inline> }
+enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
 ```
 
 - **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `1{ply}:=…` defines a unit, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
+- **Inline math and live values are one character** (TXT-03, TXT-04). The character is U+FFFC, which Unicode reserves for objects in text, and the format of its run says what to draw. The caret, Delete, copying and marks then need no special case. `Text::new` ensures that the character and the format always occur together.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -660,6 +663,15 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 - **Parentheses** are added around a value where the meaning would change without them, as in `(2 m)²`.
 - **Per region:** Ctrl+Alt+W, or the Format menu. A definition that does not show its value yet gets an `=` at its end.
 - **Revisit if** the past analysis that closes M4 is written differently.
+
+### 13.9 Math in text
+
+- **Typing.** `$F/A$` in text becomes math that is only shown (TXT-03, inline math). `{MS}` becomes the value that MS has at that place, and follows every recalculation (TXT-04, live values). One Undo brings back what was typed. Text such as "from $5 to $6" stays as it is.
+- **Syntax.** Both use the text syntax of `math::text`, and Greek letters are typed by name. Ctrl+Shift+M opens a dialog for the same, and changes the math at the caret if there is any.
+- **A live value** looks as at its own definition, in the same unit and number format. If it has none, its name stands there in red with a question mark, and the bar below the document says why. While it is being calculated, the name is gray (MTH-12, never stale values).
+- **Layout.** Each stands in a Typst box, so it never breaks across lines. `positions.rs` treats it as one wide letter.
+- **On the clipboard,** math is written as `$…$` and read back. A live value is written as `{MS}`, but read as plain text, because other programs use braces too. Pasting within the app keeps both. LaTeX stays plain text.
+- **Accepted gap:** inline math wider than the text runs past the right edge.
 
 ## 14. Evaluation engine
 
@@ -1005,7 +1017,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Q13 (tolerance) is settled in Section 14.
 - [x] M4-T5 Settle Q6 (Section 13.8), then implement show-work (MTH-10 formula, substituted values, result).
 - [x] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
-- [ ] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
+- [x] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
 
 ### M5 Report quality
 

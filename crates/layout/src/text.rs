@@ -4,7 +4,9 @@
 //! piece of text gets its own span, a number that Typst copies onto every glyph
 //! it draws. The span and the glyph's byte offset lead back to the document.
 
-use radium_core::doc::{BlockKind, Format, Text, TextScript};
+use radium_core::calc::Outcome;
+use radium_core::doc::{BlockKind, Format, Inline, OBJECT, Text, TextScript};
+use radium_core::math::MathRow;
 use typst::foundations::{Content, NativeElement, Smart};
 use typst::layout::{Abs, BoxElem, HAlignment, HElem, PadElem, Sizing};
 use typst::model::ParElem;
@@ -12,6 +14,8 @@ use typst::syntax::Span;
 use typst::text::{FontFamily, FontList, SubElem, SuperElem, TextElem, UnderlineElem};
 use typst_layout::Page;
 
+use crate::block::BlockContent;
+use crate::math::{self, ERROR_COLOR, QUIET_COLOR};
 use crate::page::{Rgb, colored, part_index, span, text_size, typeset};
 use crate::positions::TextPositions;
 use crate::world::CODE_FONT;
@@ -38,6 +42,8 @@ const LINK_COLOR: Rgb = (0x1a, 0x4f, 0xa0);
 /// `i` has the span `span(i)`.
 pub(crate) struct Pieces {
     starts: Vec<usize>,
+    /// The pieces that stand for one character, `OBJECT`: math and live values.
+    objects: Vec<usize>,
     /// The span of the character that keeps the line open in a block where
     /// nothing else is drawn.
     placeholder: Option<usize>,
@@ -50,6 +56,12 @@ impl Pieces {
         Some(self.starts.get(part_index(span)?)? + usize::from(offset))
     }
 
+    /// The piece and byte of the math or live value that something was drawn for.
+    pub(crate) fn object(&self, span: Span) -> Option<(usize, usize)> {
+        let piece = part_index(span).filter(|piece| self.objects.contains(piece))?;
+        Some((piece, *self.starts.get(piece)?))
+    }
+
     /// True for a glyph on whose line the caret can stand.
     pub(crate) fn holds_caret(&self, glyph: (Span, u16)) -> bool {
         self.byte(glyph).is_some()
@@ -58,11 +70,22 @@ impl Pieces {
 }
 
 /// Builds the runs of a text. `is_blank` is true if nothing in it is drawn.
-fn runs(text: &Text, is_blank: bool) -> (Content, Pieces) {
+fn runs(text: &Text, outcome: &Outcome, is_blank: bool) -> (Content, Pieces) {
     let mut starts = Vec::new();
+    let mut objects = Vec::new();
     let mut parts = Vec::new();
     let mut byte = 0;
     for run in text.runs() {
+        if let Some(inline) = &run.format.inline {
+            for _ in run.text.chars() {
+                let content = object(inline, outcome, starts.len());
+                parts.push(formatted(content, &run.format));
+                objects.push(starts.len());
+                starts.push(byte);
+                byte += OBJECT.len_utf8();
+            }
+            continue;
+        }
         let mut rest = run.text.as_str();
         while !rest.is_empty() {
             let (piece, tail) = rest.split_at(rest.floor_char_boundary(MAX_PIECE_BYTES));
@@ -83,9 +106,38 @@ fn runs(text: &Text, is_blank: bool) -> (Content, Pieces) {
     });
     let pieces = Pieces {
         starts,
+        objects,
         placeholder,
     };
     (Content::sequence(parts), pieces)
+}
+
+/// Math or a live value in the text. A value that does not exist shows its name in
+/// red, and never an older value (MTH-12).
+fn object(inline: &Inline, outcome: &Outcome, piece: usize) -> Content {
+    let after = |name: &MathRow, sign: &str, color| {
+        let sign = TextElem::packed(sign).spanned(span(piece));
+        colored(Content::sequence([math::inline(name, piece), sign]), color)
+    };
+    match inline {
+        Inline::Math(row) => math::inline(row, piece),
+        Inline::Value(name) => {
+            let values = match outcome {
+                Outcome::Live(values) => values.as_slice(),
+                Outcome::Nothing
+                | Outcome::Value(_)
+                | Outcome::Check { .. }
+                | Outcome::Incomplete(_)
+                | Outcome::Error(_)
+                | Outcome::Pending => &[],
+            };
+            match values.iter().find(|(other, _)| other == name) {
+                Some((_, Ok(value))) => math::inline(value, piece),
+                Some((_, Err(_))) => after(name, "?", ERROR_COLOR),
+                None => after(name, "…", QUIET_COLOR),
+            }
+        }
+    }
 }
 
 fn formatted(mut content: Content, format: &Format) -> Content {
@@ -138,9 +190,14 @@ fn list_item(content: Content, marker: &str, depth: u8) -> Content {
     PadElem::new(line.pack()).with_left(left.into()).pack()
 }
 
-fn content(kind: &BlockKind, number: Option<u32>, is_blank: bool) -> (Content, Pieces) {
+fn content(block: BlockContent, is_blank: bool) -> (Content, Pieces) {
+    let BlockContent {
+        kind,
+        number,
+        outcome,
+    } = block;
     let empty = Text::default();
-    let (content, pieces) = runs(kind.text().unwrap_or(&empty), is_blank);
+    let (content, pieces) = runs(kind.text().unwrap_or(&empty), outcome, is_blank);
     let content = match kind {
         BlockKind::Heading { level, .. } => {
             let index = usize::from(*level).saturating_sub(1);
@@ -162,37 +219,41 @@ fn content(kind: &BlockKind, number: Option<u32>, is_blank: bool) -> (Content, P
 }
 
 /// Lays out a block of text. `width` is in Typst points and includes the margins.
-pub(crate) fn layout(
-    kind: &BlockKind,
-    number: Option<u32>,
-    width: f64,
-) -> Result<(Page, TextPositions), String> {
+pub(crate) fn layout(block: BlockContent, width: f64) -> Result<(Page, TextPositions), String> {
     // Text of invisible characters only, such as a zero-width space, has no line.
     // Then lay it out again with a line held open.
-    lay_out(kind, number, width, false).or_else(|_| lay_out(kind, number, width, true))
+    lay_out(block, width, false).or_else(|_| lay_out(block, width, true))
 }
 
 fn lay_out(
-    kind: &BlockKind,
-    number: Option<u32>,
+    block: BlockContent,
     width: f64,
     is_blank: bool,
 ) -> Result<(Page, TextPositions), String> {
-    let (body, pieces) = content(kind, number, is_blank);
+    let (body, pieces) = content(block, is_blank);
     let body = body.set(TextElem::hyphenate, Smart::Custom(false));
     let page = typeset(body, Some(width))?;
-    let text = kind.text().map(Text::to_string).unwrap_or_default();
+    let text = block.kind.text().map(Text::to_string).unwrap_or_default();
     let positions = TextPositions::new(&page.frame, &pieces, &text, width)?;
     Ok((page, positions))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::TEXT_FONT;
     use radium_core::doc::Run;
     use radium_core::edit::Mark;
     use typst::layout::{Frame, FrameItem};
+
+    /// A block without live values.
+    pub(crate) fn plain(kind: &BlockKind, number: Option<u32>) -> BlockContent<'_> {
+        BlockContent {
+            kind,
+            number,
+            outcome: &Outcome::Nothing,
+        }
+    }
 
     pub(crate) fn text(parts: &[(&str, &[Mark])]) -> Text {
         Text::new(parts.iter().map(|(text, marks)| {
@@ -234,7 +295,7 @@ mod tests {
 
     fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
         let text = kind.text().unwrap().to_string();
-        let (body, pieces) = content(kind, Some(12), false);
+        let (body, pieces) = content(plain(kind, Some(12)), false);
         let page = typeset(body, Some(width)).unwrap();
         let mut covered = vec![false; text.len()];
         check(&page.frame, &pieces, &text, &mut covered);
@@ -288,7 +349,7 @@ mod tests {
             "a\u{200b}\u{200b}b",
         ] {
             let kind = BlockKind::Paragraph(Text::plain(text));
-            let (_, positions) = layout(&kind, None, 200.0).unwrap();
+            let (_, positions) = layout(plain(&kind, None), 200.0).unwrap();
             for byte in radium_core::edit::boundaries(text) {
                 let caret = radium_core::edit::TextCaret::at(byte);
                 assert!(positions.caret_rect(caret).is_some(), "{text:?} at {byte}");
@@ -306,5 +367,39 @@ mod tests {
     fn sec_01_typst_markup_in_text_stays_literal() {
         let markup = "#panic() *a* $x$ = \\ _b_ #read(\"/etc/passwd\") -- ... 'q' https://a";
         assert_every_letter_is_drawn(&BlockKind::Paragraph(Text::plain(markup)), 1000.0);
+    }
+
+    #[test]
+    fn txt_04_a_live_value_is_drawn_from_its_outcome() {
+        let row = |text: &str| text.parse::<MathRow>().unwrap();
+        let format = Format {
+            inline: Inline::value("MS"),
+            ..Format::default()
+        };
+        let kind = BlockKind::Paragraph(Text::with_format("\u{FFFC}", format));
+        let width = |outcome: &Outcome| {
+            let block = BlockContent {
+                outcome,
+                ..plain(&kind, None)
+            };
+            let (_, positions) = layout(block, 400.0).unwrap();
+            let place = |byte| {
+                let caret = radium_core::edit::TextCaret::at(byte);
+                positions.caret_rect(caret).unwrap().x
+            };
+            place(OBJECT.len_utf8()) - place(0)
+        };
+        let live = |value| Outcome::Live(vec![(row("MS"), value)]);
+        let short = width(&live(Ok(row("2"))));
+        let long = width(&live(Ok(row("123.456{MPa}"))));
+        assert!(short > 2.0 && long > 4.0 * short);
+        // The name itself, with a sign.
+        for missing in [
+            Outcome::Pending,
+            Outcome::Nothing,
+            live(Err("#panic()".into())),
+        ] {
+            assert!(width(&missing) > 2.0 * short);
+        }
     }
 }

@@ -27,6 +27,8 @@ pub enum Command {
     },
     InsertMath,
     InsertTemplate(Template),
+    /// Asks for math or a live value to stand in the text.
+    EditInline,
     /// Asks for the address of a link.
     EditLink,
     /// Opens the link at the caret in the browser.
@@ -136,6 +138,7 @@ pub const MENUS: [Menu; 5] = [
         groups: &[
             &[
                 entry(C::InsertMath, "Math", CTRL, Key::M),
+                entry(C::EditInline, "Math in text…", CTRL_SHIFT, Key::M),
                 entry(C::EditLink, "Link…", CTRL, Key::K),
                 entry(C::OpenLink, "Open link", CTRL_SHIFT, Key::O),
             ],

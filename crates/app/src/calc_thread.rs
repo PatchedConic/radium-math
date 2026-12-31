@@ -14,10 +14,11 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use radium_core::calc::{Calculator, Control, MathBlock, Outcome, REGION_TIME_LIMIT, outcomes};
-use radium_core::doc::{Block, BlockId, Document, Settings};
+use radium_core::calc::{Calculated, Calculator, Control, MathBlock, Outcome, REGION_TIME_LIMIT};
+use radium_core::doc::{Block, BlockId, Document, Settings, Text};
+use radium_core::math::MathRow;
 
-/// What to show with each math block.
+/// What to show with each math block, and the live values of each text block.
 pub type Outcomes = HashMap<BlockId, Outcome>;
 
 /// Function calls inside each other need up to 5 MB in a debug build
@@ -32,13 +33,16 @@ const SHORT_WAIT: Duration = Duration::from_millis(10);
 #[derive(Clone, Default)]
 struct Input {
     settings: Settings,
-    /// The math blocks, top to bottom.
+    /// The math blocks and the text blocks with live values, top to bottom.
     blocks: Vec<Arc<Block>>,
 }
 
 impl Input {
     fn new(doc: &Document) -> Input {
-        let is_math = |block: &&Arc<Block>| block.kind.math().is_some();
+        let is_math = |block: &&Arc<Block>| {
+            let has_value = |text: &Text| text.live_names().next().is_some();
+            block.kind.math().is_some() || block.kind.text().is_some_and(has_value)
+        };
         Input {
             settings: doc.settings,
             blocks: doc.blocks.iter().filter(is_math).cloned().collect(),
@@ -238,15 +242,32 @@ fn calculate(
     let calculation = calculator.calculate(&blocks, control).ok()?;
     let style = |block: &Arc<Block>| block.kind.math_style().copied();
     let styles: Vec<_> = input.blocks.iter().filter_map(style).collect();
-    let shown = outcomes(&blocks, &styles, &calculation, input.settings);
-    Some(blocks.iter().map(|block| block.id).zip(shown).collect())
+    let calculated = Calculated {
+        blocks: &blocks,
+        styles: &styles,
+        calculation: &calculation,
+        settings: input.settings,
+    };
+    let shown = calculated.outcomes();
+    let mut outcomes: Outcomes = blocks.iter().map(|block| block.id).zip(shown).collect();
+    let mut above = 0;
+    for block in &input.blocks {
+        match block.kind.text() {
+            Some(text) => {
+                let value = |name: &MathRow| (name.clone(), calculated.live_value(name, above));
+                let values = text.live_names().map(value).collect();
+                outcomes.insert(block.id, Outcome::Live(values));
+            }
+            None => above += 1,
+        }
+    }
+    Some(outcomes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use radium_core::doc::BlockKind;
-    use radium_core::math::MathRow;
 
     fn doc(lines: &[&str]) -> Document {
         let kinds = lines

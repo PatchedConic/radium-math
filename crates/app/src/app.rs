@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use eframe::egui::{
     self, Button, CentralPanel, ComboBox, Frame, Panel, RichText, Theme, ViewportCommand,
 };
-use radium_core::doc::Document;
+use radium_core::calc::Outcome;
+use radium_core::doc::{Document, Inline};
 use radium_core::edit::{Action, History, Mark, State, TextKind};
 
 use crate::calc_thread::CalcThread;
@@ -13,6 +14,7 @@ use crate::canvas::Canvas;
 use crate::check_list;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, entry_for};
 use crate::dialogs;
+use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
 use crate::recovery::Recovery;
@@ -30,6 +32,7 @@ pub struct RadiumApp {
     recovery: Recovery,
     link_dialog: Option<LinkDialog>,
     number_dialog: Option<NumberDialog>,
+    inline_dialog: Option<InlineDialog>,
     /// Whether the list of checks is on screen.
     shows_checks: bool,
     open_link: Opener,
@@ -50,6 +53,7 @@ impl RadiumApp {
             recovery,
             link_dialog: None,
             number_dialog: None,
+            inline_dialog: None,
             shows_checks: false,
             open_link: Box::new(links::open),
         };
@@ -83,6 +87,10 @@ impl RadiumApp {
             Command::Quit => self.session.quit(history),
             Command::EditLink => {
                 self.link_dialog = Some(LinkDialog::new(history.state().link()));
+                Update::default()
+            }
+            Command::EditInline => {
+                self.inline_dialog = Some(InlineDialog::new(history.state().inline()));
                 Update::default()
             }
             Command::OpenLink => Update {
@@ -140,7 +148,9 @@ impl RadiumApp {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
             Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
-            Command::EditLink => self.history.state().focus_kind().text().is_some(),
+            Command::EditLink | Command::EditInline => {
+                self.history.state().focus_kind().text().is_some()
+            }
             Command::OpenLink => self.history.state().link().is_some(),
             Command::BlockNumbers | Command::ShowWork => {
                 self.history.state().math_style().is_some()
@@ -193,6 +203,7 @@ impl RadiumApp {
             | Command::Indent { .. }
             | Command::InsertMath
             | Command::InsertTemplate(_)
+            | Command::EditInline
             | Command::OpenLink
             | Command::Numbers
             | Command::MoveBlocks { .. }
@@ -288,6 +299,49 @@ impl RadiumApp {
         }
     }
 
+    fn show_inline_dialog(&mut self) {
+        let dialog = self.inline_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.inline_dialog = None;
+        if let Some(inline) = answer {
+            self.canvas
+                .act(&mut self.history, Action::SetInline(inline));
+        }
+    }
+
+    /// The math or live value at the caret, which cannot be edited in the text, and
+    /// why a value is missing.
+    fn show_inline(&self, ui: &mut egui::Ui) -> Option<Command> {
+        let state = self.history.state();
+        let text = match state.inline()? {
+            Inline::Math(row) => row.to_string(),
+            Inline::Value(name) => {
+                let id = state.doc.blocks[state.selection.focus.block].id;
+                let values = match self.calculation.outcomes().get(&id) {
+                    Some(Outcome::Live(values)) => values.as_slice(),
+                    _ => &[],
+                };
+                match values.iter().find(|(other, _)| other == name) {
+                    Some((_, Ok(value))) => format!("{{{name}}}, the value of {name}: {value}"),
+                    Some((_, Err(message))) => format!("{{{name}}}: {message}"),
+                    None => format!("{{{name}}}"),
+                }
+            }
+        };
+        let mut chosen = None;
+        Panel::bottom("inline").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if ui.button("Change").clicked() {
+                    chosen = Some(Command::EditInline);
+                }
+                ui.label(text);
+            });
+        });
+        chosen
+    }
+
     fn show_menus(&mut self, ui: &mut egui::Ui) -> Option<Command> {
         let mut chosen = None;
         egui::MenuBar::new().ui(ui, |ui| {
@@ -356,6 +410,7 @@ impl RadiumApp {
             || self.session.is_asking()
             || self.link_dialog.is_some()
             || self.number_dialog.is_some()
+            || self.inline_dialog.is_some()
     }
 
     /// Shows everything in the window. Tests call this without a window.
@@ -373,6 +428,7 @@ impl RadiumApp {
         }
         self.show_link_dialog();
         self.show_number_dialog();
+        self.show_inline_dialog();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();
         }
@@ -381,7 +437,11 @@ impl RadiumApp {
             .show(ui, |ui| self.show_toolbar(ui))
             .inner;
         let from_link = self.show_link(ui);
-        for command in [from_menu, from_toolbar, from_link].into_iter().flatten() {
+        let from_inline = self.show_inline(ui);
+        for command in [from_menu, from_toolbar, from_link, from_inline]
+            .into_iter()
+            .flatten()
+        {
             self.run(command);
         }
         if let Some(message) = self.canvas.notice().map(str::to_owned) {

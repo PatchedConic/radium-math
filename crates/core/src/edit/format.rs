@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use super::{Caret, Covered, Place, State};
 use crate::doc::{
-    BlockKind, Format, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, Text, TextScript, is_link_address,
+    BlockKind, Format, Inline, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, OBJECT, Text, TextScript,
+    is_link_address,
 };
 
 /// Something about text that is either on or off.
@@ -166,6 +167,60 @@ impl State {
             self.edit_text(block, |text| {
                 text.reformat(range, |format| format.link.clone_from(&address))
             });
+        }
+    }
+
+    /// The inline math or live value at the caret: the selected one, or else the one
+    /// before or after the caret.
+    pub fn inline(&self) -> Option<&Inline> {
+        let (block, range) = self.inline_range()?;
+        let format = self.doc.blocks[block].kind.text()?.format_at(range.start)?;
+        format.inline.as_ref()
+    }
+
+    fn inline_range(&self) -> Option<(usize, Range<usize>)> {
+        let Caret { block, place } = &self.selection.focus;
+        let Place::Text(at) = place else { return None };
+        let text = self.doc.blocks[*block].kind.text()?;
+        let length = OBJECT.len_utf8();
+        let starts = match self.selection.within(*block) {
+            Covered::Text(range) if range.len() == length => vec![range.start],
+            Covered::Nothing => {
+                let before = at.byte.checked_sub(length);
+                before.into_iter().chain([at.byte]).collect()
+            }
+            Covered::Text(_) | Covered::Math(..) | Covered::Whole => return None,
+        };
+        let written = text.to_string();
+        let is_inline = |start: &usize| {
+            let rest = written.get(*start..);
+            rest.is_some_and(|rest| rest.starts_with(OBJECT))
+        };
+        let start = starts.into_iter().find(is_inline)?;
+        Some((*block, start..start + length))
+    }
+
+    pub(super) fn set_inline(&mut self, inline: Inline) {
+        if let Some((block, range)) = self.inline_range() {
+            self.edit_text(block, |text| {
+                text.reformat(range, |format| format.inline = Some(inline.clone()))
+            });
+            return;
+        }
+        let format = Format {
+            inline: Some(inline),
+            ..self.format_for_typing()
+        };
+        if !self.selection.is_empty() {
+            self.delete_selection();
+        }
+        let Caret { block, place } = self.selection.focus.clone();
+        if let Place::Text(at) = place {
+            let inserted = Text::with_format(&OBJECT.to_string(), format);
+            let end = at.byte + inserted.len();
+            self.edit_text(block, |text| text.replace(at.byte..at.byte, inserted));
+            let caret = self.valid(Caret::text(block, end));
+            self.place_caret(caret);
         }
     }
 

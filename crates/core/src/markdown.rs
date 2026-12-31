@@ -2,14 +2,15 @@
 //! (TXT-05, EDT-04).
 //!
 //! Beyond standard Markdown: a line `$$…$$` is a math block in the text syntax
-//! of `math::text`, and `<u>`, `<sub>`, `<sup>`, `<b>` and `<i>` are marks.
+//! of `math::text`, `$…$` is the same inside text, and `<u>`, `<sub>`, `<sup>`, `<b>` and `<i>` are marks.
 //! Anything the document model has no type for becomes plain text or is dropped
 //! (SEC-12).
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::doc::{
-    BlockKind, Format, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, Run, Text, TextScript, is_link_address,
+    BlockKind, Format, Inline, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, OBJECT, Run, Text, TextScript,
+    is_link_address,
 };
 use crate::math::MathRow;
 
@@ -60,7 +61,7 @@ fn read_text(markdown: &str, blocks: &mut Vec<BlockKind>) {
         lists: Vec::new(),
         in_code_block: false,
     };
-    for event in Parser::new_ext(markdown, Options::empty()) {
+    for event in Parser::new_ext(markdown, Options::ENABLE_MATH) {
         reader.event(event);
     }
     reader.finish(false);
@@ -91,12 +92,10 @@ impl Reader<'_> {
             }
             Event::SoftBreak => self.push(" "),
             Event::HardBreak => self.finish(false),
+            Event::InlineMath(math) => self.math(&math, "$"),
+            Event::DisplayMath(math) => self.math(&math, "$$"),
             // Not switched on in the options, or without a block type.
-            Event::Rule
-            | Event::InlineMath(_)
-            | Event::DisplayMath(_)
-            | Event::FootnoteReference(_)
-            | Event::TaskListMarker(_) => {}
+            Event::Rule | Event::FootnoteReference(_) | Event::TaskListMarker(_) => {}
         }
     }
 
@@ -201,6 +200,22 @@ impl Reader<'_> {
         }
     }
 
+    /// Math inside text. What is not in our syntax, such as LaTeX, stays as text.
+    fn math(&mut self, math: &str, sign: &str) {
+        match math.parse::<MathRow>() {
+            Ok(row) if !row.0.is_empty() => {
+                let inline = Some(Inline::Math(row));
+                let format = Format {
+                    inline,
+                    ..self.format.clone()
+                };
+                let text = OBJECT.to_string();
+                self.runs.push(Run { text, format });
+            }
+            Ok(_) | Err(_) => self.push(&format!("{sign}{math}{sign}")),
+        }
+    }
+
     fn push(&mut self, text: &str) {
         self.runs.push(Run {
             text: text.to_owned(),
@@ -297,6 +312,7 @@ fn write_run(run: &Run, start: usize, out: &mut String) {
         code,
         script,
         link,
+        inline,
     } = &run.format;
     // `**` works only beside letters, and not beside another `*`.
     let edge = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
@@ -329,7 +345,14 @@ fn write_run(run: &Run, start: usize, out: &mut String) {
     for (open, _) in &marks {
         out.push_str(open);
     }
-    if *code {
+    if let Some(inline) = inline {
+        let text = match inline {
+            Inline::Math(row) => format!("${row}$"),
+            // Read back, this is only text: other programs use braces too.
+            Inline::Value(name) => format!("{{{name}}}"),
+        };
+        out.push_str(&text.repeat(run.text.chars().count()));
+    } else if *code {
         write_code(&run.text, out);
     } else {
         write_plain(&run.text, start, out);
@@ -371,7 +394,7 @@ fn write_plain(text: &str, start: usize, out: &mut String) {
         let after_number =
             !written.is_empty() && written.chars().all(|digit| digit.is_ascii_digit());
         let escape = match c {
-            '\\' | '`' | '[' | ']' => true,
+            '\\' | '`' | '[' | ']' | '$' => true,
             '*' => written.is_empty() || !(is_space(before) && is_space(after)),
             // Inside a name, as in sigma_max, it means nothing.
             '_' => {
@@ -380,7 +403,7 @@ fn write_plain(text: &str, start: usize, out: &mut String) {
             }
             '<' => !is_space(after),
             '&' => rest.contains(';'),
-            '#' | '-' | '+' | '>' | '~' | '=' | '$' => written.is_empty(),
+            '#' | '-' | '+' | '>' | '~' | '=' => written.is_empty(),
             '.' | ')' => after_number,
             _ => false,
         };
@@ -519,9 +542,20 @@ mod tests {
             ("# no", "\\# no"),
             ("1. no", "1\\. no"),
             ("*no*", "\\*no\\*"),
-            ("$$x$$", "\\$$x$$"),
+            ("$$x$$", "\\$\\$x\\$\\$"),
         ] {
             assert_eq!(write(&[plain(text)]), written);
+        }
+    }
+
+    #[test]
+    fn txt_03_math_in_text_is_read_and_other_dollar_signs_stay() {
+        let read_text = |markdown: &str| read(markdown)[0].text().unwrap().clone();
+        let text = read_text("The stress $σ=F/A$ is low.");
+        assert_eq!(text.to_string(), "The stress \u{FFFC} is low.");
+        assert_eq!(text.runs()[1].format.inline, Inline::math("σ=F/A"));
+        for same in ["It costs $5 and $6.", "$\\frac{a}{b}$", "a {MS} b"] {
+            assert_eq!(read_text(same), Text::plain(same));
         }
     }
 
@@ -538,12 +572,34 @@ mod tests {
             code,
             script,
             link,
+            inline: None,
         });
         let format = prop_oneof![Just(Format::default()), format];
         let run = ("[a1*_`#. <>&;$~+()\\[\\]\\\\é=-]{1,8}", format)
             .prop_map(|(text, format)| Run { text, format });
+        let math = prop::sample::select(vec!["σ=F/A", "x_1*y_2^(a+b)", "2{kN}<3"]);
+        let math = (math, any::<bool>()).prop_map(|(math, bold)| Run {
+            text: OBJECT.to_string(),
+            format: Format {
+                bold,
+                inline: Inline::math(math),
+                ..Format::default()
+            },
+        });
+        // Letters after it, because $a$$b$ and $a$1 are not math in Markdown.
+        let math = math.prop_map(|math| {
+            vec![
+                math,
+                Run {
+                    text: "m".into(),
+                    format: Format::default(),
+                },
+            ]
+        });
+        let run = prop_oneof![5 => run.prop_map(|run| vec![run]), 1 => math];
         // The edges are letters: Markdown drops spaces there.
-        prop::collection::vec(run, 0..4).prop_map(|mut runs| {
+        prop::collection::vec(run, 0..4).prop_map(|runs| {
+            let mut runs = runs.concat();
             let end = |text: &str| Run {
                 text: text.to_owned(),
                 format: Format::default(),

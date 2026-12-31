@@ -45,6 +45,44 @@ const GREEK: [(&str, char); 34] = [
     ("Omega", 'Ω'),
 ];
 
+/// The Greek letter with this name.
+fn greek(word: &str) -> Option<char> {
+    let (_, letter) = GREEK.into_iter().find(|(name, _)| *name == word)?;
+    Some(letter)
+}
+
+impl MathRow {
+    /// This row with Greek letters in place of their names, as typing it in a math
+    /// block gives.
+    pub fn with_greek(self) -> MathRow {
+        let mut result: Vec<MathNode> = Vec::new();
+        for mut node in self.0 {
+            if node.word_char().is_none() {
+                end_word(&mut result);
+                let parts: Vec<Part> = node.parts().iter().map(|(part, _)| *part).collect();
+                for part in parts.into_iter().filter(|part| *part != Part::Unit) {
+                    if let Some(row) = node.part_mut(part) {
+                        *row = std::mem::take(row).with_greek();
+                    }
+                }
+            }
+            result.push(node);
+        }
+        end_word(&mut result);
+        MathRow(result)
+    }
+}
+
+/// Turns the word at the end of `nodes` into a Greek letter if it names one.
+fn end_word(nodes: &mut Vec<MathNode>) {
+    let letters = nodes.iter().rev().map_while(MathNode::word_char).count();
+    let start = nodes.len() - letters;
+    let word: String = nodes[start..].iter().filter_map(MathNode::char).collect();
+    if let Some(letter) = greek(&word) {
+        nodes.splice(start.., [MathNode::Char(letter)]);
+    }
+}
+
 /// Names that become a structure when `(` is typed after them.
 const TEMPLATE_NAMES: [(&str, Template); 5] = [
     ("sqrt", Template::SquareRoot),
@@ -313,7 +351,7 @@ impl MathEdit {
         let row = self.here()?;
         let start = row.word_start(end);
         let word = row.word(start, end);
-        let (_, letter) = GREEK.into_iter().find(|(name, _)| *name == word)?;
+        let letter = greek(&word)?;
         let mut edit = self.clone();
         let (row, at) = edit.here_mut()?;
         row.splice(start..end, [MathNode::Char(letter)]);
@@ -642,6 +680,21 @@ mod tests {
         check("etalon+", "etalon+");
         check("eta1+xeta+", "eta1+xeta+");
         check("2 mu*", "2{mu*}");
+    }
+
+    #[test]
+    fn txt_03_greek_names_convert_in_a_whole_row() {
+        for (text, expected) in [
+            ("sigma", "σ"),
+            ("2*pi*r", "2*π*r"),
+            ("(sigma_max)/(alpha^beta)", "(σ_max)/(α^β)"),
+            ("sigmas+√(xi)", "sigmas+√(ξ)"),
+            ("2{mu}", "2{mu}"),
+            ("∑(i;1;n;pi)", "∑(i;1;n;π)"),
+        ] {
+            let row: MathRow = text.parse().unwrap();
+            assert_eq!(row.with_greek(), expected.parse().unwrap(), "{text}");
+        }
     }
 
     #[test]

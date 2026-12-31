@@ -41,6 +41,9 @@ pub enum Outcome {
         /// As in `Shown`.
         work: Option<MathRow>,
     },
+    /// For a text block: each name whose value stands in it, with that value as math
+    /// or the reason why there is none (TXT-04).
+    Live(Vec<(MathRow, Result<MathRow, String>)>),
     /// Something is still missing, as while typing.
     Incomplete(String),
     Error(String),

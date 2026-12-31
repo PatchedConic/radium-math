@@ -31,10 +31,12 @@ impl CheckState {
             Outcome::Check { pass: true, .. } => CheckState::Pass,
             Outcome::Check { pass: false, .. } => CheckState::Fail,
             Outcome::Pending => CheckState::Pending,
-            // The first two do not belong to a check.
-            Outcome::Nothing | Outcome::Value(_) | Outcome::Incomplete(_) | Outcome::Error(_) => {
-                CheckState::Error
-            }
+            // The first three do not belong to a check.
+            Outcome::Nothing
+            | Outcome::Live(_)
+            | Outcome::Value(_)
+            | Outcome::Incomplete(_)
+            | Outcome::Error(_) => CheckState::Error,
         }
     }
 }

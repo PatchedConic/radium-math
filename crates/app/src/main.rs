@@ -15,6 +15,7 @@ mod check_list;
 mod commands;
 mod dialogs;
 mod files;
+mod inline_dialog;
 mod links;
 mod number_dialog;
 mod recovery;

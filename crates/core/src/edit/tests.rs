@@ -1,5 +1,5 @@
 use super::*;
-use crate::doc::{Format, Settings};
+use crate::doc::{Format, Inline, OBJECT, Settings};
 use crate::math::MathRow;
 use proptest::prelude::*;
 
@@ -630,6 +630,8 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         1 => any::<bool>().prop_map(|down| Action::MoveBlocks { down }),
         1 => (0..9usize).prop_map(|to| Action::MoveBlocksTo { to }),
         1 => prop::sample::select(ALL_MARKS.to_vec()).prop_map(Action::ToggleMark),
+        1 => prop::sample::select(vec![Inline::math("a/b"), Inline::value("MS")])
+            .prop_map(|inline| Action::SetInline(inline.unwrap())),
         1 => prop::sample::select(vec![None, Some("https://a".to_owned())])
             .prop_map(Action::SetLink),
         1 => prop::sample::select(vec![
@@ -934,4 +936,84 @@ fn mth_10_showing_work_adds_the_equals_sign_it_needs() {
         let row = hidden.doc.blocks[0].kind.math().map(MathRow::to_string);
         assert_eq!(row.as_deref(), Some(expected));
     }
+}
+
+/// The text of the first block, with what stands in it in brackets.
+fn with_inline(state: &State) -> String {
+    let text = state.doc.blocks[0].kind.text().unwrap();
+    let run = |run: &crate::doc::Run| match &run.format.inline {
+        Some(Inline::Math(row)) => format!("[{row}]").repeat(run.text.chars().count()),
+        Some(Inline::Value(name)) => format!("<{name}>").repeat(run.text.chars().count()),
+        None => run.text.clone(),
+    };
+    text.runs().iter().map(run).collect()
+}
+
+#[test]
+fn txt_03_dollar_signs_and_braces_make_inline_math_and_values() {
+    for (keys, expected) in [
+        ("so $sigma=F/A$ is", "so [σ=F/A] is"),
+        ("MS is {MS}.", "MS is <MS>."),
+        ("{sigma_max}{sigma_max}", "<σ_max><σ_max>"),
+        ("$a$$b$", "[a][b]"),
+        // Ordinary text.
+        ("from $5 to $6", "from $5 to $6"),
+        ("$5-$6", "$5-$6"),
+        ("$$", "$$"),
+        ("{a b} {2}", "{a b} {2}"),
+        ("x}", "x}"),
+    ] {
+        let mut history = History::new(at(&[""], t(0, 0)));
+        for key in keys.chars() {
+            history.act(typed(&key.to_string()));
+        }
+        assert_eq!(with_inline(history.state()), expected);
+    }
+    // One Undo brings back what was typed.
+    let mut history = History::new(at(&[""], t(0, 0)));
+    for key in "{MS}".chars() {
+        history.act(typed(&key.to_string()));
+    }
+    history.undo();
+    assert_eq!(with_inline(history.state()), "{MS}");
+}
+
+#[test]
+fn txt_03_inline_math_is_edited_like_one_letter() {
+    let inline = |text: &str| Action::SetInline(Inline::math(text).unwrap());
+    let start = apply(&at(&["ab"], t(0, 1)), inline("x"));
+    assert_eq!(with_inline(&start), "a[x]b");
+    assert_eq!(start.selection.focus, t(0, 1 + OBJECT.len_utf8()));
+    // Typing beside it gives letters.
+    assert_eq!(with_inline(&apply(&start, typed("c"))), "a[x]cb");
+    // At the caret, before or after it, it is changed and not doubled.
+    let changed = apply(&start, inline("y"));
+    assert_eq!(with_inline(&changed), "a[y]b");
+    let back = Action::Move {
+        forward: false,
+        word: false,
+        extend: false,
+    };
+    let before = apply(&start, back.clone());
+    assert_eq!(before.selection.focus, t(0, 1));
+    assert_eq!(before.inline(), Inline::math("x").as_ref());
+    assert_eq!(apply(&before, back).inline(), None);
+    // Marks apply to it too, and Backspace removes it whole.
+    let bold = apply(
+        &apply(&start, Action::SelectAll),
+        Action::ToggleMark(Mark::Bold),
+    );
+    assert_eq!(
+        bold.doc.blocks[0].kind.text().unwrap().live_names().count(),
+        0
+    );
+    assert_eq!(with_inline(&bold), "a[x]b");
+    let delete = Action::Delete {
+        forward: false,
+        word: false,
+    };
+    assert_eq!(with_inline(&apply(&start, delete)), "ab");
+    // Math has none inside.
+    let math = at(&["$x"], m(0, 1));
+    assert_eq!(apply(&math, inline("y")), math);
 }

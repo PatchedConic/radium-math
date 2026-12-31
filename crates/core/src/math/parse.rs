@@ -76,6 +76,14 @@ pub fn defined_symbol(row: &MathRow) -> Option<Symbol> {
     matches!(parser.peek(), None | Some(MathNode::Paren(_))).then_some(Symbol::Name(name))
 }
 
+/// The name that a row consists of. `None` if it is anything else.
+pub fn plain_name(row: &MathRow) -> Option<Name> {
+    let nodes = &row.0;
+    let mut parser = Parser { nodes, at: 0 };
+    let name = parser.plain_name().ok()??;
+    parser.peek().is_none().then_some(name)
+}
+
 /// True if the region shows its value: any region but a definition without an
 /// = at the end.
 pub fn shows_result(row: &MathRow) -> bool {

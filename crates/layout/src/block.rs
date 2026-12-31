@@ -23,7 +23,7 @@ pub struct BlockContent<'a> {
     pub kind: &'a BlockKind,
     /// The number of a numbered list item.
     pub number: Option<u32>,
-    /// What to show beside a math block.
+    /// What to show beside a math block, or the live values in a text.
     pub outcome: &'a Outcome,
 }
 
@@ -49,7 +49,7 @@ pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLa
                 (page, Positions::Math(positions))
             }
             BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
-                let (page, positions) = text::layout(content.kind, content.number, PAGE_WIDTH)?;
+                let (page, positions) = text::layout(content, PAGE_WIDTH)?;
                 (page, Positions::Text(positions))
             }
         };

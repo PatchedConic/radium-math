@@ -6,7 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::calc::UnitSystem;
-use crate::math::MathRow;
+use crate::math::{MathRow, plain_name};
 use crate::numfmt::NumberFormat;
 
 /// A block's permanent number (FIL-04).
@@ -222,6 +222,33 @@ impl Document {
     }
 }
 
+/// Math inside a line of text. In the text it is one character, `OBJECT`, so that
+/// the caret, Delete and copying treat it like a letter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inline {
+    /// Math that is only shown and not calculated (TXT-03).
+    Math(MathRow),
+    /// The value that a name has here (TXT-04). The row is always a plain name.
+    Value(MathRow),
+}
+
+/// Unicode's own character for something that is not a letter.
+pub const OBJECT: char = '\u{FFFC}';
+
+impl Inline {
+    /// Math from typed text such as `sigma=F/A`. `None` if it is not valid.
+    pub fn math(typed: &str) -> Option<Inline> {
+        let row = typed.parse::<MathRow>().ok()?.with_greek();
+        (!row.0.is_empty()).then_some(Inline::Math(row))
+    }
+
+    /// A live value from a typed name. `None` if it is not a name.
+    pub fn value(typed: &str) -> Option<Inline> {
+        let row = typed.parse::<MathRow>().ok()?.with_greek();
+        plain_name(&row).is_some().then_some(Inline::Value(row))
+    }
+}
+
 /// How a run of text looks.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Format {
@@ -232,6 +259,8 @@ pub struct Format {
     pub script: Option<TextScript>,
     /// The address of a link. Always one that `is_link_address` accepts.
     pub link: Option<String>,
+    /// Drawn in place of every character of the run, which are all `OBJECT`.
+    pub inline: Option<Inline>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,8 +294,9 @@ pub struct Run {
     pub format: Format,
 }
 
-/// Formatted text on one line: no run is empty, neighbors differ in format, and
-/// there are no control characters such as line breaks.
+/// Formatted text on one line: no run is empty, neighbors differ in format, there
+/// are no control characters such as line breaks, and `OBJECT` stands exactly where
+/// there is something inline.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Text(Vec<Run>);
 
@@ -274,7 +304,9 @@ impl Text {
     pub fn new(runs: impl IntoIterator<Item = Run>) -> Text {
         let mut result: Vec<Run> = Vec::new();
         for mut run in runs {
-            run.text.retain(|c| !c.is_control());
+            let is_inline = run.format.inline.is_some();
+            run.text
+                .retain(|c| !c.is_control() && (c == OBJECT) == is_inline);
             match result.last_mut() {
                 Some(last) if last.format == run.format => last.text.push_str(&run.text),
                 Some(_) | None if run.text.is_empty() => {}
@@ -339,6 +371,14 @@ impl Text {
                 .into_iter()
                 .flat_map(|text| text.0),
         )
+    }
+
+    /// The names whose values stand in this text (TXT-04).
+    pub fn live_names(&self) -> impl Iterator<Item = &MathRow> {
+        self.0.iter().filter_map(|run| match &run.format.inline {
+            Some(Inline::Value(name)) => Some(name),
+            Some(Inline::Math(_)) | None => None,
+        })
     }
 
     /// The format of the character that starts at or covers this byte.
@@ -411,6 +451,37 @@ mod tests {
         assert_eq!(mixed().slice(1..3).to_string(), "bc");
         let all_bold = mixed().reformat(0..2, |format| format.bold = true);
         assert_eq!(all_bold, Text::with_format("abcd", bold()));
+    }
+
+    #[test]
+    fn txt_03_inline_math_is_one_character() {
+        let math = Format {
+            inline: Inline::math("sigma_max=F/A"),
+            ..Format::default()
+        };
+        let Some(Inline::Math(row)) = &math.inline else {
+            panic!("no math");
+        };
+        assert_eq!(row.to_string(), "σ_max=F/A");
+        // Letters cannot have it, and nothing else can have its character.
+        assert!(Text::with_format("ab", math.clone()).is_empty());
+        assert_eq!(Text::plain("a\u{FFFC}b"), Text::plain("ab"));
+        let text = Text::with_format("\u{FFFC}", math);
+        assert_eq!(text.len(), OBJECT.len_utf8());
+        assert_eq!(text.live_names().count(), 0);
+        for wrong in ["", "a b", "\\frac{1}{2}", "x)"] {
+            assert_eq!(Inline::math(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn txt_04_a_live_value_is_a_plain_name() {
+        for name in ["MS", "sigma_max", "x_(a,b)"] {
+            assert!(matches!(Inline::value(name), Some(Inline::Value(_))));
+        }
+        for wrong in ["", "2", "a+b", "x^2", "a_1^2", "f(x)", "a b"] {
+            assert_eq!(Inline::value(wrong), None, "{wrong}");
+        }
     }
 
     #[test]
