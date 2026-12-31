@@ -156,7 +156,7 @@ fn content(kind: &BlockKind, number: Option<u32>, is_blank: bool) -> (Content, P
             };
             list_item(content, &marker, *depth)
         }
-        BlockKind::Paragraph(_) | BlockKind::Math(_) => ParElem::new(content).pack(),
+        BlockKind::Paragraph(_) | BlockKind::Math { .. } => ParElem::new(content).pack(),
     };
     (content, pieces)
 }

@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T2
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T3
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -467,8 +467,10 @@ enum BlockKind {
     Heading { level: u8, text: Text },
     Paragraph(Text),
     ListItem { ordered: bool, depth: u8, text: Text },
-    Math(MathRow),
+    Math { row: MathRow, style: MathStyle },
 }
+
+struct MathStyle { numbers: Option<NumberFormat> }   // None: as the document
 
 struct Text(Vec<Run>);                   // no empty run, and neighbors differ in format
 struct Run { text: String, format: Format }
@@ -480,7 +482,7 @@ struct Format { bold: bool, italic: bool, underline: bool, code: bool,
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: number format per region (M4-T2), inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: inline math and value references (M4-T7), images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -751,7 +753,7 @@ A document is a `.rmath` zip with a fixed layout, written so that the same docum
 
 ```text
 example.rmath
-  manifest.json     { "format": "radium-math", "schemaVersion": 1, "appVersion": "0.1.0" }
+  manifest.json     { "format": "radium-math", "schemaVersion": 2, "appVersion": "0.1.0" }
   document.json     metadata, settings, theme, page setup, blocks
   assets/<sha256>.png
 ```
@@ -766,7 +768,7 @@ example.rmath
 - **Not in version 1 yet:** `assets/`, which comes with images (M5-T1).
 - **Readable math.** Math is stored in its text syntax, so diffs are readable.
 - **Separate structs.** The file has its own structs, apart from the in-memory model, so the model can change without changing the format.
-- **Versioning** (FIL-02). Each schema change adds one migration function with a golden test (a stored reference with a known correct result). Newer versions are refused with a message.
+- **Versioning** (FIL-02). Each schema version that changes what older files mean adds one migration function with a golden test (a stored reference with a known correct result). A version that only adds optional fields needs no function, because the new structs read the old files. That is so for version 2, which covers all of M4 (approved 2026-12-30). Newer versions are refused with a message.
 - **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, reads it back to check it, then renames it over the target. It keeps the permissions of the old file, and follows a link to the file it stands for. A read-only file is not replaced.
 - **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark. After "Don't save" and Open, the changes are given up only once a file is chosen, and only if nothing was edited meanwhile.
 - **Opening with the app.** The first argument on the command line is a file to open. Operating systems open a double-clicked document this way, except macOS (M6-T5 packaging).
@@ -977,7 +979,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 ### M4 Engineering completeness
 
 - [x] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
-- [ ] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
+- [x] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [ ] M4-T3 User-defined functions (MTH-08).
 - [ ] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Needs Q13.
 - [ ] M4-T5 Settle Q6, then implement show-work (MTH-10 formula, substituted values, result).
@@ -1025,3 +1027,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-26: The user added two tasks to M3 before its review. M3-T11 changes D12 (math syntax): a definition can end with `=` to show its value, so that no second math block is needed. M3-T12 takes the display unit (UNT-03) from M4-T2.
 - 2026-12-30: Reviewed M3 and closed it. Fixed the five gaps listed in its section. No decision changed. The Fedora Wayland test stays open.
 - 2026-12-30: The user approved the plan for M4 and its commits in advance, task by task. M4-T1 defines units in the document as `1 ply := 0.005 in`, and adds the built-in units t, oz, lbmol, Torr, mmHg, inHg, eV to GeV, ha, acre, gpm and cfm.
+- 2026-12-30: File format version 2 covers all of M4, because it only adds optional fields. The rule in Section 17 now asks for a migration function only when older files change their meaning. Approved with the plan for M4.

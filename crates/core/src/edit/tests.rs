@@ -1,5 +1,6 @@
 use super::*;
 use crate::doc::{Format, Settings};
+use crate::math::MathRow;
 use proptest::prelude::*;
 
 const BACKSPACE: Action = Action::Delete {
@@ -37,7 +38,7 @@ fn kind(line: &str) -> BlockKind {
     } else if let Some(text) = line.strip_prefix("1. ") {
         item(true, text)
     } else if let Some(math) = line.strip_prefix('$') {
-        BlockKind::Math(math.parse().unwrap())
+        BlockKind::from(math.parse::<MathRow>().unwrap())
     } else {
         BlockKind::Paragraph(Text::plain(line))
     }
@@ -75,7 +76,7 @@ fn lines(state: &State) -> Vec<String> {
                 ..
             } => format!("- {text}"),
             BlockKind::ListItem { text, .. } => format!("1. {text}"),
-            BlockKind::Math(row) => format!("${row}"),
+            BlockKind::Math { row, .. } => format!("${row}"),
         })
         .collect()
 }
@@ -876,4 +877,34 @@ fn unt_04_the_unit_system_can_be_set_and_undone() {
     history.undo();
     assert_eq!(history.state().doc.settings.units, UnitSystem::Si);
     assert!(!history.can_undo());
+}
+
+#[test]
+fn mth_11_math_keeps_its_number_format_while_it_is_edited() {
+    let numbers = crate::numfmt::NumberFormat {
+        digits: crate::numfmt::Digits::Decimals(2),
+        notation: crate::numfmt::Notation::Fixed,
+    };
+    let doc = Document::new(
+        Default::default(),
+        [
+            BlockKind::from("2=".parse::<MathRow>().unwrap()),
+            BlockKind::default(),
+            BlockKind::from("3=".parse::<MathRow>().unwrap()),
+        ],
+    );
+    let own = |state: &State| {
+        let blocks = state.doc.blocks.iter();
+        let styles = blocks.map(|block| block.kind.math_style().and_then(|style| style.numbers));
+        styles.collect::<Vec<_>>()
+    };
+    let one = apply(&State::new(doc), Action::SetBlockNumbers(Some(numbers)));
+    assert_eq!(own(&one), [Some(numbers), None, None]);
+    let typed = apply(&one, Action::Type("1".into()));
+    assert_eq!(own(&typed), own(&one));
+    let all = apply(&typed, Action::SelectAll);
+    let all = apply(&all, Action::SetBlockNumbers(Some(numbers)));
+    assert_eq!(own(&all), [Some(numbers), None, Some(numbers)]);
+    let none = apply(&all, Action::SetBlockNumbers(None));
+    assert_eq!(own(&none), [None; 3]);
 }

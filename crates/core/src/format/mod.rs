@@ -15,8 +15,9 @@ use serde::{Deserialize, Serialize};
 use self::archive::Entry;
 use crate::doc::{Document, MAX_BLOCKS};
 
-/// The version of the layout and schema that this app writes.
-const SCHEMA_VERSION: u32 = 1;
+/// The version of the layout and schema that this app writes. Version 2 came with
+/// M4, and only adds optional fields to version 1.
+const SCHEMA_VERSION: u32 = 2;
 
 const FORMAT_NAME: &str = "radium-math";
 const MANIFEST: &str = "manifest.json";
@@ -113,10 +114,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
     if manifest.format != FORMAT_NAME {
         return Err(FileError::NotRadium);
     }
-    // A later schema version adds its case here, and a function that turns the
-    // structs of version 1 into its own.
+    // Every document of version 1 is one of version 2 too, so the same structs read
+    // both. A later version adds its case here, and a function that turns the
+    // structs of version 2 into its own.
     match manifest.schema_version {
-        SCHEMA_VERSION => {}
+        1 | SCHEMA_VERSION => {}
         newer if newer > SCHEMA_VERSION => {
             // It ends up in a message, so it must look like a version.
             let is_version = |c: &char| c.is_ascii_alphanumeric() || ".-+".contains(*c);

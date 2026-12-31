@@ -2,6 +2,7 @@
 //! document and the selection.
 
 use super::{BlockKind, Caret, Place, State};
+use crate::doc::MathStyle;
 use crate::math::{MathEdit, MathRow, Symbol, Template, defined_symbol};
 use crate::units::suggest;
 
@@ -9,7 +10,7 @@ impl State {
     /// The expression with the caret, or `None` in a text block.
     pub(super) fn math_edit(&self) -> Option<MathEdit> {
         match (self.focus_kind(), &self.selection.focus.place) {
-            (BlockKind::Math(row), Place::Math(caret)) => Some(MathEdit {
+            (BlockKind::Math { row, .. }, Place::Math(caret)) => Some(MathEdit {
                 row: row.clone(),
                 caret: caret.clone(),
             }),
@@ -24,7 +25,9 @@ impl State {
             return false;
         };
         let block = self.selection.focus.block;
-        *self.kind_mut(block) = BlockKind::Math(row);
+        if let Some(old) = self.kind_mut(block).math_mut() {
+            *old = row;
+        }
         self.place_caret(Caret::math(block, caret));
         true
     }
@@ -32,11 +35,29 @@ impl State {
     /// Inserts a structure at the caret, or in a new math block.
     pub(super) fn insert_template(&mut self, template: Template) {
         if self.math_edit().is_none() {
-            self.insert_block(BlockKind::Math(MathRow::default()));
+            self.insert_block(BlockKind::from(MathRow::default()));
         } else if !self.selection.is_empty() {
             self.delete_selection();
         }
         self.edit_math(|edit| edit.with_template(template));
+    }
+
+    /// The style of the block with the caret. `None` in a text block.
+    pub fn math_style(&self) -> Option<&MathStyle> {
+        self.focus_kind().math_style()
+    }
+
+    /// Changes the style of every selected math block.
+    pub(super) fn restyle_math(&mut self, change: impl Fn(&mut MathStyle)) {
+        let (first, last) = self.selection.blocks();
+        for block in first..=last {
+            // Looks first, because `kind_mut` makes a new copy of a shared block.
+            if self.doc.blocks[block].kind.math_style().is_some()
+                && let BlockKind::Math { style, .. } = self.kind_mut(block)
+            {
+                change(style);
+            }
+        }
     }
 
     /// The letters of the unit being typed. `None` anywhere else, or with a

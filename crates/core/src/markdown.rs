@@ -22,7 +22,7 @@ pub fn read(markdown: &str) -> Vec<BlockKind> {
         match math_line(line) {
             Some(row) => {
                 read_text(&std::mem::take(&mut other), &mut blocks);
-                blocks.push(BlockKind::Math(row));
+                blocks.push(BlockKind::from(row));
             }
             None => {
                 other.push_str(line);
@@ -276,7 +276,7 @@ pub fn write(blocks: &[BlockKind]) -> String {
                 }
                 write_text(text, &mut out);
             }
-            BlockKind::Math(row) => out.push_str(&format!("$${row}$$")),
+            BlockKind::Math { row, .. } => out.push_str(&format!("$${row}$$")),
         }
     }
     out
@@ -431,7 +431,7 @@ mod tests {
                 depth,
                 text: t,
             } => format!("{}{depth} {}", if *ordered { "n" } else { "-" }, text(t)),
-            BlockKind::Math(row) => format!("${row}"),
+            BlockKind::Math { row, .. } => format!("${row}"),
         };
         read(markdown).iter().map(block).collect()
     }
@@ -509,7 +509,7 @@ mod tests {
             item(true, 0, "b"),
             item(false, 1, "c"),
             item(true, 0, "d"),
-            BlockKind::Math("F:=2{kN}".parse().unwrap()),
+            BlockKind::from("F:=2{kN}".parse::<MathRow>().unwrap()),
         ];
         let expected = "## Loads\n\nUse sigma_max * 2 < 3, 4 - 1.\n\n1. a\n2. b\n    - c\n3. d\n\n\
                         $$F:=2{kN}$$";
@@ -571,7 +571,7 @@ mod tests {
                 text
             }),
             prop::sample::select(vec!["x:=(a+b)/2", "x=", "5{kN}*y_1^2="])
-                .prop_map(|math| BlockKind::Math(math.parse().unwrap())),
+                .prop_map(|math| BlockKind::from(math.parse::<MathRow>().unwrap())),
         ]
     }
 

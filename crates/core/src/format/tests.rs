@@ -4,6 +4,7 @@ use super::*;
 use crate::calc::UnitSystem;
 use crate::doc::{BlockKind, Settings, Text};
 use crate::edit::{History, State};
+use crate::math::MathRow;
 use crate::numfmt::{Digits, Notation, NumberFormat};
 
 fn sample() -> Document {
@@ -51,7 +52,16 @@ fn fil_01_a_written_document_is_read_back() {
     // A definition that shows its value in a chosen unit (UNT-03).
     let shown = crate::markdown::read("$$x:=2{m}={mm}$$");
     let shown = Document::new(Settings::default(), shown);
-    for doc in [Document::default(), sample(), shown] {
+    let mut own_format = State::new(sample());
+    own_format = crate::edit::apply(&own_format, crate::edit::Action::SelectAll);
+    let numbers = NumberFormat {
+        digits: Digits::Decimals(1),
+        notation: Notation::Fixed,
+    };
+    let numbers = crate::edit::Action::SetBlockNumbers(Some(numbers));
+    own_format = crate::edit::apply(&own_format, numbers);
+    assert_ne!(own_format.doc, sample());
+    for doc in [Document::default(), sample(), shown, own_format.doc] {
         let bytes = write(&doc).unwrap();
         assert_eq!(read(&bytes), Ok(doc.clone()));
         // FIL-05
@@ -72,7 +82,7 @@ fn fil_02_a_file_of_version_1_still_opens() {
 
 #[test]
 fn fil_02_a_newer_version_is_refused_with_its_name() {
-    let manifest = r#"{ "format": "radium-math", "schemaVersion": 2, "appVersion": "3.0\n!",
+    let manifest = r#"{ "format": "radium-math", "schemaVersion": 3, "appVersion": "3.0\n!",
                         "new": [] }"#;
     let bytes = zip_of(&[(MANIFEST, manifest), ("new.bin", "")]);
     let app_version = "3.0".to_owned();
@@ -83,7 +93,7 @@ fn fil_02_a_newer_version_is_refused_with_its_name() {
 fn fil_03_only_what_the_user_typed_is_saved() {
     let doc = Document::new(
         Settings::default(),
-        [BlockKind::Math("6*7=".parse().unwrap())],
+        [BlockKind::from("6*7=".parse::<MathRow>().unwrap())],
     );
     let bytes = write(&doc).unwrap();
     let text = String::from_utf8_lossy(&bytes);
@@ -127,6 +137,8 @@ fn sec_10_a_document_that_breaks_a_rule_is_refused() {
         r#"{ "type": "paragraph", "id": 1, "text": [{ "text": "a", "link": "file:///x" }] }"#,
         r#"{ "type": "heading", "id": 1, "level": 5, "text": [] }"#,
         r#"{ "type": "heading", "id": 1, "level": 0, "text": [] }"#,
+        r#"{ "type": "math", "id": 1, "math": "1=",
+             "numbers": { "digits": { "significant": 0 }, "notation": "auto" } }"#,
         r#"{ "type": "listItem", "id": 1, "ordered": true, "depth": 9, "text": [] }"#,
         r#"{ "type": "math", "id": 1, "math": "import('x')" }"#,
         r#"{ "type": "math", "id": 1, "math": "(" }"#,

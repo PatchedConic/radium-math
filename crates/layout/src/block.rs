@@ -44,7 +44,7 @@ pub enum Positions {
 pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLayout, String> {
     contain(|| {
         let (page, positions) = match content.kind {
-            BlockKind::Math(row) => {
+            BlockKind::Math { row, .. } => {
                 let (page, positions) = math::layout(row, content.outcome, PAGE_WIDTH)?;
                 (page, Positions::Math(positions))
             }

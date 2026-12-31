@@ -4,7 +4,7 @@
 use std::fmt;
 
 /// Digits beyond this say nothing more about an `f64`.
-const MAX_DIGITS: usize = 17;
+pub const MAX_DIGITS: u8 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Digits {
@@ -68,7 +68,7 @@ struct Rounded {
 /// Rounds a positive number to `count` significant digits.
 fn round(size: f64, count: usize) -> Rounded {
     // Rust rounds the exact value of the f64 here, not an approximation of it.
-    let text = format!("{size:.*e}", count.clamp(1, MAX_DIGITS) - 1);
+    let text = format!("{size:.*e}", count.clamp(1, MAX_DIGITS.into()) - 1);
     let (digits, exponent) = text.split_once('e').unwrap_or((&text, "0"));
     Rounded {
         digits: digits.replace('.', ""),
@@ -115,7 +115,7 @@ pub fn format_number(value: f64, format: NumberFormat) -> FormattedNumber {
 
 fn fixed(size: f64, digits: Digits) -> String {
     match digits {
-        Digits::Decimals(count) => format!("{size:.*}", usize::from(count).min(MAX_DIGITS)),
+        Digits::Decimals(count) => format!("{size:.*}", count.min(MAX_DIGITS).into()),
         Digits::Significant(_) if size == 0.0 => "0".to_owned(),
         Digits::Significant(count) => {
             let rounded = round(size, count.into());
@@ -136,7 +136,7 @@ fn with_exponent(size: f64, digits: Digits, step: i32) -> (String, i32) {
             };
             // Rounding 9.99 up to 10.0 changes how many digits come before the
             // decimal point, so round again for the new exponent.
-            let first = round_for(round(size, MAX_DIGITS).exponent);
+            let first = round_for(round(size, MAX_DIGITS.into()).exponent);
             round_for(first.exponent)
         }
     };

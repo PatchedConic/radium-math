@@ -8,7 +8,8 @@ use eframe::egui::{
 use radium_core::calc::Outcome;
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place, Selection};
-use radium_core::math::Template;
+use radium_core::math::{MathRow, Template};
+use radium_core::numfmt::{Digits, Notation, NumberFormat};
 
 use super::*;
 
@@ -24,7 +25,7 @@ impl Window {
     /// `$` starts a math block.
     fn new(blocks: &[&str]) -> Window {
         let kinds = blocks.iter().map(|text| match text.strip_prefix('$') {
-            Some(math) => BlockKind::Math(math.parse().unwrap()),
+            Some(math) => BlockKind::from(math.parse::<MathRow>().unwrap()),
             None => BlockKind::Paragraph(Text::plain(text)),
         });
         let context = egui::Context::default();
@@ -783,4 +784,54 @@ fn prf_03_a_keystroke_takes_less_than_50_ms_in_50_pages() {
         println!("{name}: median {median:.1} ms, longest {longest:.1} ms");
         assert!(longest < 50.0);
     }
+}
+
+#[test]
+fn mth_11_the_number_format_of_some_math_is_its_own() {
+    let mut window = Window::new(&["$2/3=", "$2/3="]);
+    let shown = |window: &mut Window| {
+        window.settle();
+        let blocks = &window.app.history.state().doc.blocks;
+        let outcomes = window.app.calculation.outcomes();
+        let texts = blocks.iter().map(|block| match &outcomes[&block.id] {
+            Outcome::Value(shown) => shown.to_string(),
+            other => format!("{other:?}"),
+        });
+        texts.collect::<Vec<_>>()
+    };
+    // From the keyboard alone: the dialog opens on its button.
+    window.key(CTRL_SHIFT, Key::F);
+    assert!(window.app.is_asking());
+    let decimals = NumberFormat {
+        digits: Digits::Decimals(2),
+        notation: Notation::Fixed,
+    };
+    window.app.number_dialog = Some(NumberDialog::for_block(Some(decimals), decimals));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert!(!window.app.is_asking());
+    assert_eq!(shown(&mut window), ["0.67", "0.6667"]);
+    // A change for the document leaves it alone.
+    window.key(CTRL.plus(Modifiers::ALT), Key::F);
+    window.app.number_dialog = Some(NumberDialog::for_document(NumberFormat {
+        digits: Digits::Significant(6),
+        ..decimals
+    }));
+    window.frame(vec![]);
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    window.frame(vec![]);
+    assert_eq!(shown(&mut window), ["0.67", "0.666667"]);
+    // Escape changes nothing, and Undo takes back one step.
+    window.key(CTRL_SHIFT, Key::F);
+    assert!(window.app.is_asking());
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Escape);
+    window.frame(vec![]);
+    assert!(!window.app.is_asking());
+    window.key(CTRL, Key::Z);
+    window.key(CTRL, Key::Z);
+    assert_eq!(shown(&mut window), ["0.6667", "0.6667"]);
 }

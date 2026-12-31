@@ -1,4 +1,4 @@
-//! Version 1 of `document.json`. These structs are separate from the document
+//! Version 2 of `document.json`, which also reads version 1. These structs are separate from the document
 //! model, so that the model can change while the file format stays.
 
 use serde::{Deserialize, Serialize};
@@ -6,15 +6,14 @@ use serde::{Deserialize, Serialize};
 use super::{FileError, damaged};
 use crate::calc::UnitSystem;
 use crate::doc::{
-    self, BlockId, BlockKind, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, is_link_address,
+    self, BlockId, BlockKind, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
+    is_link_address,
 };
-use crate::numfmt::{self, NumberFormat};
+use crate::math::MathRow;
+use crate::numfmt::{self, MAX_DIGITS, NumberFormat};
 
 /// Beyond this, JSON numbers are not exact in every program.
 const MAX_ID: u64 = 1 << 53;
-
-/// More digits than an `f64` has.
-const MAX_DIGITS: u8 = 17;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -56,6 +55,13 @@ enum Notation {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Numbers {
+    digits: Digits,
+    notation: Notation,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Block {
     Heading {
@@ -73,10 +79,13 @@ enum Block {
         depth: u8,
         text: Vec<Run>,
     },
-    /// In the text syntax of `math::text`.
+    /// The math is in the text syntax of `math::text`.
     Math {
         id: u64,
         math: String,
+        /// Left out when the format of the document applies. Since version 2.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        numbers: Option<Numbers>,
     },
 }
 
@@ -113,21 +122,14 @@ fn is_off(mark: &bool) -> bool {
 impl From<&doc::Document> for Document {
     fn from(doc: &doc::Document) -> Document {
         let doc::Settings { units, numbers } = doc.settings;
+        let Numbers { digits, notation } = write_numbers(numbers);
         let settings = Settings {
             units: match units {
                 UnitSystem::Si => Units::Si,
                 UnitSystem::UsCustomary => Units::UsCustomary,
             },
-            digits: match numbers.digits {
-                numfmt::Digits::Significant(count) => Digits::Significant(count),
-                numfmt::Digits::Decimals(count) => Digits::Decimals(count),
-            },
-            notation: match numbers.notation {
-                numfmt::Notation::Auto => Notation::Auto,
-                numfmt::Notation::Fixed => Notation::Fixed,
-                numfmt::Notation::Scientific => Notation::Scientific,
-                numfmt::Notation::Engineering => Notation::Engineering,
-            },
+            digits,
+            notation,
         };
         Document {
             settings,
@@ -135,6 +137,38 @@ impl From<&doc::Document> for Document {
             blocks: doc.blocks.iter().map(|block| write_block(block)).collect(),
         }
     }
+}
+
+fn write_numbers(numbers: NumberFormat) -> Numbers {
+    Numbers {
+        digits: match numbers.digits {
+            numfmt::Digits::Significant(count) => Digits::Significant(count),
+            numfmt::Digits::Decimals(count) => Digits::Decimals(count),
+        },
+        notation: match numbers.notation {
+            numfmt::Notation::Auto => Notation::Auto,
+            numfmt::Notation::Fixed => Notation::Fixed,
+            numfmt::Notation::Scientific => Notation::Scientific,
+            numfmt::Notation::Engineering => Notation::Engineering,
+        },
+    }
+}
+
+fn read_numbers(numbers: Numbers) -> Result<NumberFormat, FileError> {
+    let digits = match numbers.digits {
+        Digits::Significant(count @ 1..=MAX_DIGITS) => numfmt::Digits::Significant(count),
+        Digits::Decimals(count @ 0..=MAX_DIGITS) => numfmt::Digits::Decimals(count),
+        Digits::Significant(_) | Digits::Decimals(_) => {
+            return damaged("its number of digits is not valid");
+        }
+    };
+    let notation = match numbers.notation {
+        Notation::Auto => numfmt::Notation::Auto,
+        Notation::Fixed => numfmt::Notation::Fixed,
+        Notation::Scientific => numfmt::Notation::Scientific,
+        Notation::Engineering => numfmt::Notation::Engineering,
+    };
+    Ok(NumberFormat { digits, notation })
 }
 
 fn write_block(block: &doc::Block) -> Block {
@@ -159,9 +193,10 @@ fn write_block(block: &doc::Block) -> Block {
             depth: *depth,
             text: write_text(text),
         },
-        BlockKind::Math(row) => Block::Math {
+        BlockKind::Math { row, style } => Block::Math {
             id,
             math: row.to_string(),
+            numbers: style.numbers.map(write_numbers),
         },
     }
 }
@@ -192,25 +227,12 @@ impl TryFrom<Document> for doc::Document {
             digits,
             notation,
         } = file.settings;
-        let digits = match digits {
-            Digits::Significant(count @ 1..=MAX_DIGITS) => numfmt::Digits::Significant(count),
-            Digits::Decimals(count @ 0..=MAX_DIGITS) => numfmt::Digits::Decimals(count),
-            Digits::Significant(_) | Digits::Decimals(_) => {
-                return damaged("its number of digits is not valid");
-            }
-        };
-        let notation = match notation {
-            Notation::Auto => numfmt::Notation::Auto,
-            Notation::Fixed => numfmt::Notation::Fixed,
-            Notation::Scientific => numfmt::Notation::Scientific,
-            Notation::Engineering => numfmt::Notation::Engineering,
-        };
         let settings = doc::Settings {
             units: match units {
                 Units::Si => UnitSystem::Si,
                 Units::UsCustomary => UnitSystem::UsCustomary,
             },
-            numbers: NumberFormat { digits, notation },
+            numbers: read_numbers(Numbers { digits, notation })?,
         };
         if file.blocks.len() > MAX_BLOCKS {
             return Err(FileError::TooLarge);
@@ -253,10 +275,14 @@ fn read_block(block: Block) -> Result<doc::Block, FileError> {
             };
             (id, kind)
         }
-        Block::Math { id, math } => match math.parse() {
-            Ok(row) => (id, BlockKind::Math(row)),
-            Err(error) => return damaged(format!("the math in block {id} is not valid ({error})")),
-        },
+        Block::Math { id, math, numbers } => {
+            let row: MathRow = math.parse().map_err(|error| {
+                FileError::Damaged(format!("the math in block {id} is not valid ({error})"))
+            })?;
+            let numbers = numbers.map(read_numbers).transpose()?;
+            let style = MathStyle { numbers };
+            (id, BlockKind::Math { row, style })
+        }
     };
     let id = BlockId(id);
     Ok(doc::Block { id, kind })

@@ -57,7 +57,7 @@ impl TextKind {
             BlockKind::Paragraph(_) => Some(TextKind::Paragraph),
             BlockKind::Heading { level, .. } => Some(TextKind::Heading(*level)),
             BlockKind::ListItem { ordered, .. } => Some(TextKind::List { ordered: *ordered }),
-            BlockKind::Math(_) => None,
+            BlockKind::Math { .. } => None,
         }
     }
 }
@@ -183,7 +183,7 @@ impl State {
             let kind = self.kind_mut(block);
             let old_depth = match kind {
                 BlockKind::ListItem { depth, .. } => *depth,
-                BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math(_) => 0,
+                BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math { .. } => 0,
             };
             let Some(text) = kind.text_mut().map(std::mem::take) else {
                 continue;

@@ -32,6 +32,10 @@ pub enum Command {
     /// Opens the link at the caret in the browser.
     OpenLink,
     Units(UnitSystem),
+    /// Asks for the number format of the document.
+    Numbers,
+    /// Asks for the number format of the selected math.
+    BlockNumbers,
     MoveBlocks {
         down: bool,
     },
@@ -214,19 +218,28 @@ pub const MENUS: [Menu; 5] = [
                     Key::OpenBracket,
                 ),
             ],
+            &[entry(
+                C::BlockNumbers,
+                "Number format of this math…",
+                CTRL_SHIFT,
+                Key::F,
+            )],
         ],
     },
     Menu {
         title: "Document",
-        groups: &[&[
-            entry(C::Units(UnitSystem::Si), "SI units", CTRL_ALT, Key::S),
-            entry(
-                C::Units(UnitSystem::UsCustomary),
-                "US customary units",
-                CTRL_ALT,
-                Key::U,
-            ),
-        ]],
+        groups: &[
+            &[entry(C::Numbers, "Number format…", CTRL_ALT, Key::F)],
+            &[
+                entry(C::Units(UnitSystem::Si), "SI units", CTRL_ALT, Key::S),
+                entry(
+                    C::Units(UnitSystem::UsCustomary),
+                    "US customary units",
+                    CTRL_ALT,
+                    Key::U,
+                ),
+            ],
+        ],
     },
 ];
 

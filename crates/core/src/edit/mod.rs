@@ -23,6 +23,7 @@ use crate::calc::UnitSystem;
 use crate::doc::{BlockId, BlockKind, Document, Format, Text};
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathEdit, Step, Template};
+use crate::numfmt::NumberFormat;
 
 /// Where a line wraps, one text position has two places on screen: the end of
 /// one line and the start of the next. The side says which one is meant.
@@ -206,6 +207,10 @@ pub enum Action {
     SetLink(Option<String>),
     /// Sets the units for results that have none of their own (UNT-04).
     SetUnits(UnitSystem),
+    /// Sets the number format for results that have none of their own (MTH-11).
+    SetNumbers(NumberFormat),
+    /// Sets it for the selected math blocks. `None` goes back to the document's.
+    SetBlockNumbers(Option<NumberFormat>),
     /// Changes the kind of the selected blocks, or back to paragraphs.
     SetTextKind(TextKind),
     /// Moves list items one level in or out.
@@ -288,6 +293,8 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::ToggleMark(mark) => state.toggle_mark(mark),
         Action::SetLink(address) => state.set_link(address),
         Action::SetUnits(units) => state.doc.settings.units = units,
+        Action::SetNumbers(numbers) => state.doc.settings.numbers = numbers,
+        Action::SetBlockNumbers(numbers) => state.restyle_math(|style| style.numbers = numbers),
         Action::SetTextKind(kind) => state.set_text_kind(kind),
         Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),
@@ -347,7 +354,7 @@ impl State {
             BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
                 Caret::text(block, 0)
             }
-            BlockKind::Math(_) => Caret::math(block, MathCaret::default()),
+            BlockKind::Math { .. } => Caret::math(block, MathCaret::default()),
         }
     }
 
@@ -356,7 +363,7 @@ impl State {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
             | BlockKind::ListItem { text, .. } => Caret::text(block, text.len()),
-            BlockKind::Math(row) => Caret::math(block, row.end()),
+            BlockKind::Math { row, .. } => Caret::math(block, row.end()),
         }
     }
 
@@ -373,7 +380,7 @@ impl State {
                 byte: text::boundary_at_or_after(&text.to_string(), at.byte),
                 side: at.side,
             }),
-            (BlockKind::Math(row), Place::Math(at)) if row.holds(&at) => Place::Math(at),
+            (BlockKind::Math { row, .. }, Place::Math(at)) if row.holds(&at) => Place::Math(at),
             _ => return self.start_of(block),
         };
         Caret { block, place }
@@ -426,7 +433,7 @@ impl State {
     fn select_word(&mut self) {
         let block = self.selection.focus.block;
         let range = match (&self.doc.blocks[block].kind, &self.selection.focus.place) {
-            (BlockKind::Math(row), Place::Math(at)) => {
+            (BlockKind::Math { row, .. }, Place::Math(at)) => {
                 let path = at.path.clone();
                 let end = row.at(&path).map_or(0, |row| row.0.len());
                 let caret = |index| {
@@ -475,7 +482,7 @@ impl State {
         let Caret { block, place } = &self.selection.focus;
         let block = *block;
         let inside = match (&self.doc.blocks[block].kind, place) {
-            (BlockKind::Math(row), Place::Math(at)) => {
+            (BlockKind::Math { row, .. }, Place::Math(at)) => {
                 let next = row.neighbor(at, forward);
                 next.map(|at| Caret::math(block, at))
             }

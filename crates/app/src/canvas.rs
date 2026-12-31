@@ -317,6 +317,8 @@ impl Canvas {
             Command::Paste
             | Command::EditLink
             | Command::OpenLink
+            | Command::Numbers
+            | Command::BlockNumbers
             | Command::New
             | Command::Open
             | Command::Save
@@ -326,7 +328,7 @@ impl Canvas {
             Command::Mark(mark) => Action::ToggleMark(mark),
             Command::Kind(kind) => Action::SetTextKind(kind),
             Command::Indent { deeper } => Action::Indent { deeper },
-            Command::InsertMath => Action::InsertBlock(BlockKind::Math(MathRow::default())),
+            Command::InsertMath => Action::InsertBlock(BlockKind::from(MathRow::default())),
             Command::InsertTemplate(template) => Action::InsertTemplate(template),
             Command::Units(units) => Action::SetUnits(units),
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
@@ -998,6 +1000,6 @@ fn guess_height(kind: &BlockKind) -> f32 {
             let bytes = kind.text().map_or(0, Text::len);
             32.0 + bytes as f32 * 0.25
         }
-        BlockKind::Math(_) => 60.0,
+        BlockKind::Math { .. } => 60.0,
     }
 }

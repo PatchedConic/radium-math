@@ -13,6 +13,7 @@ use crate::canvas::Canvas;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, entry_for};
 use crate::dialogs;
 use crate::links::{self, Answer, LinkDialog, Opener};
+use crate::number_dialog::NumberDialog;
 use crate::recovery::Recovery;
 use crate::session::{Session, Update};
 
@@ -24,6 +25,7 @@ pub struct RadiumApp {
     session: Session,
     recovery: Recovery,
     link_dialog: Option<LinkDialog>,
+    number_dialog: Option<NumberDialog>,
     open_link: Opener,
 }
 
@@ -41,6 +43,7 @@ impl RadiumApp {
             calculation: CalcThread::new(context),
             recovery,
             link_dialog: None,
+            number_dialog: None,
             open_link: Box::new(links::open),
         };
         if let Some(file) = file {
@@ -82,6 +85,18 @@ impl RadiumApp {
                     .and_then(|address| (self.open_link)(address).err()),
                 is_replaced: false,
             },
+            Command::Numbers => {
+                let numbers = history.state().doc.settings.numbers;
+                self.number_dialog = Some(NumberDialog::for_document(numbers));
+                Update::default()
+            }
+            Command::BlockNumbers => {
+                let state = history.state();
+                let own = state.math_style().and_then(|style| style.numbers);
+                let shared = state.doc.settings.numbers;
+                self.number_dialog = Some(NumberDialog::for_block(own, shared));
+                Update::default()
+            }
             Command::Paste => {
                 // The text arrives as an event in the next frame.
                 let request = ViewportCommand::RequestPaste;
@@ -115,6 +130,7 @@ impl RadiumApp {
             Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
             Command::EditLink => self.history.state().focus_kind().text().is_some(),
             Command::OpenLink => self.history.state().link().is_some(),
+            Command::BlockNumbers => self.history.state().math_style().is_some(),
             Command::New
             | Command::Open
             | Command::Save
@@ -128,6 +144,7 @@ impl RadiumApp {
             | Command::InsertMath
             | Command::InsertTemplate(_)
             | Command::Units(_)
+            | Command::Numbers
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
         }
@@ -142,6 +159,9 @@ impl RadiumApp {
             Command::Kind(kind) => TextKind::of(state.focus_kind()) == Some(kind),
             Command::EditLink => state.link().is_some(),
             Command::Units(units) => state.doc.settings.units == units,
+            Command::BlockNumbers => state
+                .math_style()
+                .is_some_and(|style| style.numbers.is_some()),
             Command::New
             | Command::Open
             | Command::Save
@@ -157,6 +177,7 @@ impl RadiumApp {
             | Command::InsertMath
             | Command::InsertTemplate(_)
             | Command::OpenLink
+            | Command::Numbers
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => false,
         }
@@ -239,6 +260,17 @@ impl RadiumApp {
         }
     }
 
+    fn show_number_dialog(&mut self) {
+        let dialog = self.number_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.number_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
     fn show_menus(&mut self, ui: &mut egui::Ui) -> Option<Command> {
         let mut chosen = None;
         egui::MenuBar::new().ui(ui, |ui| {
@@ -303,7 +335,10 @@ impl RadiumApp {
     }
 
     fn is_asking(&self) -> bool {
-        self.recovery.is_asking() || self.session.is_asking() || self.link_dialog.is_some()
+        self.recovery.is_asking()
+            || self.session.is_asking()
+            || self.link_dialog.is_some()
+            || self.number_dialog.is_some()
     }
 
     /// Shows everything in the window. Tests call this without a window.
@@ -320,6 +355,7 @@ impl RadiumApp {
             None => {}
         }
         self.show_link_dialog();
+        self.show_number_dialog();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();
         }

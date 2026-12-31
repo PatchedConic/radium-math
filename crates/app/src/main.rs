@@ -15,6 +15,7 @@ mod commands;
 mod dialogs;
 mod files;
 mod links;
+mod number_dialog;
 mod recovery;
 mod session;
 mod strip;

@@ -237,9 +237,12 @@ fn calculate(
     };
     let calculation = calculator.calculate(&blocks, control).ok()?;
     let results = calculation.results.iter().zip(&calculation.units);
-    let shown = blocks.iter().zip(results).map(|(block, (result, unit))| {
+    let blocks = input.blocks.iter().zip(&blocks);
+    let shown = blocks.zip(results).map(|((block, math), (result, unit))| {
         let Settings { units, numbers } = input.settings;
-        let shown = outcome(block.row, result, unit.as_ref(), units, numbers);
+        let style = block.kind.math_style().copied().unwrap_or_default();
+        let numbers = style.numbers.unwrap_or(numbers);
+        let shown = outcome(math.row, result, unit.as_ref(), units, numbers);
         (block.id, shown)
     });
     Some(shown.collect())
@@ -249,11 +252,12 @@ fn calculate(
 mod tests {
     use super::*;
     use radium_core::doc::BlockKind;
+    use radium_core::math::MathRow;
 
     fn doc(lines: &[&str]) -> Document {
         let kinds = lines
             .iter()
-            .map(|line| BlockKind::Math(line.parse().unwrap()));
+            .map(|line| BlockKind::from(line.parse::<MathRow>().unwrap()));
         Document::new(Settings::default(), kinds)
     }
 

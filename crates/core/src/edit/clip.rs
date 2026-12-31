@@ -25,9 +25,9 @@ impl State {
             let kind = &self.doc.blocks[block].kind;
             match (self.selection.within(block), kind) {
                 (Covered::Whole, _) => blocks.push(kind.clone()),
-                (Covered::Math(path, nodes), BlockKind::Math(row)) => {
+                (Covered::Math(path, nodes), BlockKind::Math { row, .. }) => {
                     let nodes = row.at(&path).and_then(|row| row.0.get(nodes));
-                    blocks.push(BlockKind::Math(MathRow(nodes.unwrap_or_default().to_vec())));
+                    blocks.push(BlockKind::from(MathRow(nodes.unwrap_or_default().to_vec())));
                 }
                 (Covered::Text(range), _) => {
                     let text = kind.text()?;
@@ -45,7 +45,7 @@ impl State {
         let text = match blocks.as_slice() {
             [] => return None,
             [BlockKind::Paragraph(text)] if text.is_plain() => text.to_string(),
-            [BlockKind::Math(row)] if first == last => row.to_string(),
+            [BlockKind::Math { row, .. }] if first == last => row.to_string(),
             blocks => markdown::write(blocks),
         };
         Some(Clip { blocks, text })
@@ -68,7 +68,7 @@ impl State {
                 .trim()
                 .parse()
                 .map_err(|error| format!("This text cannot be pasted into math. {error}"))?;
-            blocks = vec![BlockKind::Math(row)];
+            blocks = vec![BlockKind::from(row)];
         }
         Ok(blocks)
     }
@@ -93,14 +93,14 @@ impl State {
             self.delete_selection();
         }
         let block = self.selection.focus.block;
-        if let (Some(_), [BlockKind::Math(row)]) = (self.math_edit(), kinds.as_slice()) {
+        if let (Some(_), [BlockKind::Math { row, .. }]) = (self.math_edit(), kinds.as_slice()) {
             self.edit_math(|edit| edit.with_nodes(row));
             return;
         }
         let kind = self.doc.blocks[block].kind.clone();
         // The text before and after the caret. Math is not split.
         let (head, tail) = match (&kind, &self.selection.focus.place) {
-            (BlockKind::Math(_), _) => (kind.clone(), None),
+            (BlockKind::Math { .. }, _) => (kind.clone(), None),
             (_, Place::Text(at)) => {
                 let mut head = kind.clone();
                 let text = kind.text().cloned().unwrap_or_default();
@@ -127,7 +127,7 @@ impl State {
         // The caret goes after what was pasted.
         let last = block + new.len() - 1;
         let end = match new.last() {
-            Some(BlockKind::Math(row)) => Caret::math(last, row.end()),
+            Some(BlockKind::Math { row, .. }) => Caret::math(last, row.end()),
             Some(kind) => Caret::text(last, kind.text().map_or(0, Text::len)),
             None => return,
         };

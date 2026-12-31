@@ -104,7 +104,7 @@ impl State {
                 *kind = BlockKind::Paragraph(std::mem::take(text));
                 true
             }
-            BlockKind::Paragraph(_) | BlockKind::Math(_) => false,
+            BlockKind::Paragraph(_) | BlockKind::Math { .. } => false,
         }
     }
 
@@ -178,18 +178,20 @@ impl State {
                 return self.indent(false);
             }
             // It also ends a series of equations.
-            (BlockKind::ListItem { .. } | BlockKind::Math(_), _) if kind.is_empty() => {
+            (BlockKind::ListItem { .. } | BlockKind::Math { .. }, _) if kind.is_empty() => {
                 *self.kind_mut(block) = BlockKind::default();
                 return self.place_caret(Caret::text(block, 0));
             }
             // At the very start, it makes room above.
-            (BlockKind::Heading { .. } | BlockKind::Math(_), _) if at_start && !kind.is_empty() => {
+            (BlockKind::Heading { .. } | BlockKind::Math { .. }, _)
+                if at_start && !kind.is_empty() =>
+            {
                 let above = self.doc.new_block(BlockKind::default());
                 self.doc.blocks.insert(block, above);
                 self.selection.focus.block += 1;
                 return self.place_caret(self.selection.focus.clone());
             }
-            (BlockKind::Math(_), _) => BlockKind::Math(MathRow::default()),
+            (BlockKind::Math { .. }, _) => BlockKind::from(MathRow::default()),
             (_, Place::Text(at)) => {
                 let byte = at.byte;
                 let tail = kind.text().map(|text| text.slice(byte..usize::MAX));
@@ -201,9 +203,9 @@ impl State {
                         depth,
                         text: tail,
                     },
-                    BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math(_) => {
-                        BlockKind::Paragraph(tail)
-                    }
+                    BlockKind::Heading { .. }
+                    | BlockKind::Paragraph(_)
+                    | BlockKind::Math { .. } => BlockKind::Paragraph(tail),
                 }
             }
             (_, Place::Math(_)) => return,

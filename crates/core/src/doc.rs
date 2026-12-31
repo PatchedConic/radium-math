@@ -52,7 +52,24 @@ pub enum BlockKind {
         depth: u8,
         text: Text,
     },
-    Math(MathRow),
+    Math {
+        row: MathRow,
+        style: MathStyle,
+    },
+}
+
+/// How a math block shows its result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MathStyle {
+    /// Instead of the format of the document (MTH-11).
+    pub numbers: Option<NumberFormat>,
+}
+
+impl From<MathRow> for BlockKind {
+    fn from(row: MathRow) -> BlockKind {
+        let style = MathStyle::default();
+        BlockKind::Math { row, style }
+    }
 }
 
 /// A document with more blocks is not saved or opened: about 5,000 pages.
@@ -67,7 +84,7 @@ impl BlockKind {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
             | BlockKind::ListItem { text, .. } => Some(text),
-            BlockKind::Math(_) => None,
+            BlockKind::Math { .. } => None,
         }
     }
 
@@ -76,13 +93,13 @@ impl BlockKind {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
             | BlockKind::ListItem { text, .. } => Some(text),
-            BlockKind::Math(_) => None,
+            BlockKind::Math { .. } => None,
         }
     }
 
     pub fn math(&self) -> Option<&MathRow> {
         match self {
-            BlockKind::Math(row) => Some(row),
+            BlockKind::Math { row, .. } => Some(row),
             BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
                 None
             }
@@ -91,7 +108,16 @@ impl BlockKind {
 
     pub fn math_mut(&mut self) -> Option<&mut MathRow> {
         match self {
-            BlockKind::Math(row) => Some(row),
+            BlockKind::Math { row, .. } => Some(row),
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+                None
+            }
+        }
+    }
+
+    pub fn math_style(&self) -> Option<&MathStyle> {
+        match self {
+            BlockKind::Math { style, .. } => Some(style),
             BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
                 None
             }
@@ -103,7 +129,7 @@ impl BlockKind {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
             | BlockKind::ListItem { text, .. } => text.is_empty(),
-            BlockKind::Math(row) => row.0.is_empty(),
+            BlockKind::Math { row, .. } => row.0.is_empty(),
         }
     }
 }
@@ -185,7 +211,7 @@ impl Document {
                 *count = if *ordered { *count + 1 } else { 0 };
                 ordered.then_some(*count)
             }
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math(_) => {
+            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math { .. } => {
                 counts.clear();
                 None
             }
