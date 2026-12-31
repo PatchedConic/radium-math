@@ -6,10 +6,13 @@
 //! π and e stay as they are, and so do functions and the variables of sums,
 //! integrals and roots.
 
+use std::collections::HashMap;
+
 use super::show::{Outcome, Shown, outcome, show};
 use super::walk::{Calculation, MathBlock, RegionResult};
 use crate::doc::{MathStyle, Settings};
 use crate::math::parse::{definition_value, expression_range};
+use crate::math::tree::MAX_NODES;
 use crate::math::{
     Expr, MathNode, MathRow, Name, ParsedRegion, Part, Region, Symbol, defined_symbol,
     parse_region, plain_name,
@@ -164,18 +167,26 @@ fn shown_as_math(shown: &Shown) -> Option<MathRow> {
 fn substituted(row: &MathRow, find: &dyn Fn(&str) -> Option<MathRow>) -> Option<MathRow> {
     let mut work = Substitution {
         find,
+        found: HashMap::new(),
         bound: Vec::new(),
         count: 0,
+        size: 0,
     };
     let result = MathRow(work.nodes(&row.0[expression_range(row)]));
-    (work.count > 0 && result.check_limits().is_ok()).then_some(result)
+    let is_whole = work.size <= MAX_NODES;
+    (work.count > 0 && is_whole && result.check_limits().is_ok()).then_some(result)
 }
 
 struct Substitution<'a> {
     find: &'a dyn Fn(&str) -> Option<MathRow>,
+    /// What `find` gave, because a long expression can use a name many times.
+    found: HashMap<Name, Option<MathRow>>,
     /// The variables of the sums, integrals and roots around this place.
     bound: Vec<Name>,
     count: usize,
+    /// The nodes of all values so far. Beyond the limit the work is not shown, so no
+    /// more are added: many long values would need gigabytes (SEC-05).
+    size: usize,
 }
 
 impl Substitution<'_> {
@@ -225,10 +236,12 @@ impl Substitution<'_> {
                 at += 1;
                 continue;
             }
-            let value = if self.bound.contains(&name) {
+            let value = if self.bound.contains(&name) || self.size > MAX_NODES {
                 None
             } else {
-                (self.find)(&name)
+                let find = self.find;
+                let found = self.found.entry(name).or_insert_with_key(|name| find(name));
+                found.clone()
             };
             let Some(value) = value else {
                 result.extend(word.iter().cloned());
@@ -236,6 +249,8 @@ impl Substitution<'_> {
                 continue;
             };
             self.count += 1;
+            // A value too large to count is beyond the limit too.
+            self.size += value.count_nodes().unwrap_or(MAX_NODES + 1);
             let is_alone = word.len() + usize::from(script.is_some()) == nodes.len();
             let is_plain = value
                 .0
@@ -366,6 +381,30 @@ mod tests {
         ] {
             assert_eq!(work(lines).as_deref(), Some(expected), "{lines:?}");
         }
+    }
+
+    #[test]
+    fn sec_05_work_that_would_be_too_large_is_not_shown() {
+        let long = format!("a:=1.{}", "0".repeat(100));
+        let sum = |count: usize| format!("a{}=", "+a".repeat(count - 1));
+        // 102 characters for each value, and the + signs between them.
+        let shown = work(&[&long, &sum(97)]).unwrap();
+        assert_eq!(shown.len(), 97 * 102 + 96);
+        assert_eq!(work(&[&long, &sum(98)]), None);
+
+        // No more values are added once it is too large.
+        let value: MathRow = "1".repeat(9000).parse().unwrap();
+        let find = |_: &str| Some(value.clone());
+        let mut work = Substitution {
+            find: &find,
+            found: HashMap::new(),
+            bound: Vec::new(),
+            count: 0,
+            size: 0,
+        };
+        let row: MathRow = format!("a{}", "+a".repeat(4000)).parse().unwrap();
+        assert!(work.nodes(&row.0).len() < 30_000);
+        assert_eq!(work.count, 2);
     }
 
     /// 8 ply from before the change is not 8 ply after it.

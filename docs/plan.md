@@ -666,6 +666,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 - **Rationale:** a reader can check each line from the lines above it, and sees the same digits in both places.
 - **A redefined unit:** if the document defines the unit again between the value and its use, the value appears in the unit chosen for its result or in the default unit. Live values (Section 13.9) do the same.
 - **Not replaced:** π, e, function names, and the variables of sums, integrals and roots.
+- **Size limit** (SEC-05). Work of more than 10,000 characters is left out, and is not built further than that. The result still appears.
 - **Rounded on screen only.** The result comes from the full values (ACC-01), so the last digit can differ from what the shown values give.
 - **Parentheses** are added around a value where the meaning would change without them, as in `(2 m)²`.
 - **Per region:** Ctrl+Alt+W, or the Format menu. A definition that does not show its value yet gets an `=` at its end.

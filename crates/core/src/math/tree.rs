@@ -183,7 +183,12 @@ pub fn too_long() -> MathError {
 impl MathRow {
     /// An error if the tree is larger or deeper than the limits.
     pub fn check_limits(&self) -> Result<(), MathError> {
-        self.count(0, MAX_DEPTH).map(|_| ())
+        self.count_nodes().map(|_| ())
+    }
+
+    /// The number of nodes at all levels. An error beyond the limits.
+    pub fn count_nodes(&self) -> Result<usize, MathError> {
+        self.count(0, MAX_DEPTH)
     }
 
     /// Adds this row's nodes to `count`. Stops at the depth limit, so it is safe
