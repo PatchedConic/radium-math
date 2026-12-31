@@ -11,9 +11,11 @@ use super::walk::{Calculation, MathBlock, RegionResult};
 use crate::doc::{MathStyle, Settings};
 use crate::math::parse::{definition_value, expression_range};
 use crate::math::{
-    Expr, MathNode, MathRow, Name, Part, Region, Symbol, defined_symbol, parse_region, plain_name,
+    Expr, MathNode, MathRow, Name, ParsedRegion, Part, Region, Symbol, defined_symbol,
+    parse_region, plain_name,
 };
 use crate::numfmt::NumberFormat;
+use crate::units::written::WrittenUnit;
 
 /// Standard gravity is a built-in constant, but few readers know its value.
 const GRAVITY: (&str, &str) = ("g_0", "9.80665{m/(s^2)}");
@@ -32,10 +34,25 @@ impl Calculated<'_> {
         own.unwrap_or(self.settings.numbers)
     }
 
-    /// The value of the definition at `index`, as it appears where it is used.
-    fn written(&self, index: usize) -> Option<MathRow> {
+    /// The value of the definition at `index`, as it appears where it is used: after
+    /// the first `above` regions.
+    fn written(&self, index: usize, above: usize) -> Option<MathRow> {
         let row = self.blocks.get(index)?.row;
-        if let Some(typed) = typed_value(row) {
+        let parsed = parse_region(row);
+        // A unit of the document can have another size by then, and 8 ply would be
+        // wrong. The value then appears in another unit.
+        let between = self.blocks.get(index + 1..above).unwrap_or_default();
+        let is_redefined = |unit: &WrittenUnit| {
+            unit.names().any(|name| {
+                let symbol = Some(Symbol::Unit(name.to_owned()));
+                between
+                    .iter()
+                    .any(|block| defined_symbol(block.row) == symbol)
+            })
+        };
+        if let Some((typed, unit)) = typed_value(row, &parsed)
+            && !unit.is_some_and(is_redefined)
+        {
             return Some(typed);
         }
         let RegionResult::Value(value) = self.calculation.results.get(index)? else {
@@ -44,6 +61,8 @@ impl Calculated<'_> {
         // A unit that does not fit is reported at the definition.
         let unit = self.calculation.units.get(index)?.as_ref();
         let unit = unit.and_then(|unit| unit.as_ref().ok());
+        let chosen = parsed.unit.as_ref().and_then(|unit| unit.as_ref().ok());
+        let unit = unit.filter(|_| !chosen.is_some_and(is_redefined));
         let show = |unit| show(value, unit, self.settings.units, self.numbers(index));
         let shown = show(unit).or_else(|_| show(None)).ok()?;
         shown_as_math(&shown)
@@ -64,7 +83,7 @@ impl Calculated<'_> {
         if self.styles.get(index).is_some_and(|style| style.show_work) {
             let sources = &self.calculation.sources[index];
             let find = |name: &str| match sources.iter().find(|(source, _)| source == name) {
-                Some((_, at)) => self.written(*at),
+                Some((_, at)) => self.written(*at, index),
                 None if name == GRAVITY.0 => GRAVITY.1.parse().ok(),
                 None => None,
             };
@@ -98,7 +117,7 @@ impl Calculated<'_> {
         match &self.calculation.results[index] {
             RegionResult::Function(_) => Err(format!("{name} is a function and has no value.")),
             RegionResult::Value(_) => self
-                .written(index)
+                .written(index, above)
                 .ok_or_else(|| format!("The value of {name} cannot be shown.")),
             RegionResult::Check(_) | RegionResult::Error(_) | RegionResult::Blocked { .. } => {
                 Err(format!("The definition of {name} has an error."))
@@ -107,18 +126,21 @@ impl Calculated<'_> {
     }
 }
 
-/// The right side of a definition that is a single number, with or without a
-/// unit.
-fn typed_value(row: &MathRow) -> Option<MathRow> {
-    let Ok(Region::Definition { expr, .. }) = parse_region(row).region else {
+/// The right side of a definition that is a single number, and its unit if it has
+/// one.
+fn typed_value<'a>(
+    row: &MathRow,
+    parsed: &'a ParsedRegion,
+) -> Option<(MathRow, Option<&'a WrittenUnit>)> {
+    let Ok(Region::Definition { expr, .. }) = &parsed.region else {
         return None;
     };
-    let is_number = match &expr {
-        Expr::Number { .. } => true,
-        Expr::WithUnit { value, .. } => matches!(**value, Expr::Number { .. }),
-        _ => false,
+    let unit = match expr {
+        Expr::Number { .. } => None,
+        Expr::WithUnit { value, unit } if matches!(**value, Expr::Number { .. }) => Some(unit),
+        _ => return None,
     };
-    is_number.then(|| MathRow(definition_value(row).unwrap_or_default().to_vec()))
+    Some((MathRow(definition_value(row)?.to_vec()), unit))
 }
 
 fn shown_as_math(shown: &Shown) -> Option<MathRow> {
@@ -344,6 +366,35 @@ mod tests {
         ] {
             assert_eq!(work(lines).as_deref(), Some(expected), "{lines:?}");
         }
+    }
+
+    /// 8 ply from before the change is not 8 ply after it.
+    #[test]
+    fn mth_10_a_value_in_a_redefined_unit_appears_in_another() {
+        for (lines, expected) in [
+            (
+                &["1{ply}:=1{mm}", "t:=8{ply}", "1{ply}:=2{mm}", "t*2="][..],
+                "0.008000{m}*2",
+            ),
+            (&["1{ply}:=1{mm}", "t:=8{ply}", "t*2="], "8{ply}*2"),
+            // The unit chosen for the result still fits, or changes too.
+            (
+                &["1{ply}:=1{mm}", "t:=8{ply}={mm}", "1{ply}:=2{mm}", "t*2="],
+                "8.000{mm}*2",
+            ),
+            (
+                &["1{ply}:=1{m}", "t:=2{m}*3={ply}", "1{ply}:=2{m}", "t={ply}"],
+                "6.000{m}",
+            ),
+        ] {
+            assert_eq!(work(lines).as_deref(), Some(expected), "{lines:?}");
+        }
+        let lines = ["1{ply}:=1{m}", "t:=8{ply}", "1{ply}:=2{m}"];
+        with_lines(&lines, &[], |calculated| {
+            let live = |above| calculated.live_value(&"t".parse().unwrap(), above);
+            assert_eq!(live(2).unwrap().to_string(), "8{ply}");
+            assert_eq!(live(3).unwrap().to_string(), "8.000{m}");
+        });
     }
 
     #[test]

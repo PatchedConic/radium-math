@@ -664,6 +664,7 @@ An equation wider than the text breaks onto further lines, because Typst alone w
 
 - **Decision, 2026-12-30 (was Q6):** every name is replaced once, by its value with units. A value that the author typed, such as `A := 2.50 in²`, appears exactly as typed. A calculated one appears as at its own definition, in the same unit and number format.
 - **Rationale:** a reader can check each line from the lines above it, and sees the same digits in both places.
+- **A redefined unit:** if the document defines the unit again between the value and its use, the value appears in the unit chosen for its result or in the default unit. Live values (Section 13.9) do the same.
 - **Not replaced:** π, e, function names, and the variables of sums, integrals and roots.
 - **Rounded on screen only.** The result comes from the full values (ACC-01), so the last digit can differ from what the shown values give.
 - **Parentheses** are added around a value where the meaning would change without them, as in `(2 m)²`.
