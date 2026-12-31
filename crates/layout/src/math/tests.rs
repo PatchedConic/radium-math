@@ -172,6 +172,7 @@ fn value(text: &str) -> Outcome {
         lookup: &mut |_: &radium_core::math::Symbol| Ok(Lookup::Unknown),
         locals: Vec::new(),
         depth: 0,
+        may_lose: false,
         tick: &|| Ok(()),
     };
     let value = evaluator.value(&expr).unwrap();

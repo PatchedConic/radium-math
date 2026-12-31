@@ -298,6 +298,7 @@ fn evaluate(
             tick: &tick,
             locals: Vec::new(),
             depth: 0,
+            may_lose: false,
         };
         match region {
             Region::Definition { name, params, expr } if !params.is_empty() => {

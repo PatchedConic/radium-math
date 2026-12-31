@@ -7,8 +7,8 @@ use std::f64::consts::{E, PI};
 use std::sync::Arc;
 
 use super::function::Function;
-use super::numeric::{self, Total};
-use super::quantity::{Quantity, TempKind, not_lost};
+use super::numeric::{self, Bounded, Total};
+use super::quantity::{Quantity, TempKind, loss};
 use crate::error::{ErrorCode, MathError};
 use crate::math::expr::{Comparison, Term};
 use crate::math::{BigOp, Expr, Name, Symbol};
@@ -61,6 +61,9 @@ pub struct Evaluator<'a> {
     pub locals: Vec<(Name, Quantity)>,
     /// How many steps this one is inside of.
     pub depth: usize,
+    /// Inside an integral or sum, values may be rounded to zero (`Quantity::lost`).
+    /// Anywhere else that is an error.
+    pub may_lose: bool,
 }
 
 /// The unit that was written, which can use units that the document defines.
@@ -90,7 +93,13 @@ pub fn constant(name: &str) -> Option<Quantity> {
         _ => return None,
     };
     let temp = TempKind::Ordinary;
-    Some(Quantity { si, dim, temp })
+    let lost = 0.0;
+    Some(Quantity {
+        si,
+        dim,
+        temp,
+        lost,
+    })
 }
 
 impl Evaluator<'_> {
@@ -103,6 +112,9 @@ impl Evaluator<'_> {
         self.depth += 1;
         let value = self.step(expr);
         self.depth -= 1;
+        if !self.may_lose {
+            value.as_ref().map_or(Ok(()), Quantity::not_lost)?;
+        }
         value
     }
 
@@ -253,6 +265,7 @@ impl Evaluator<'_> {
             tick: self.tick,
             locals: params.iter().cloned().zip(args.iter().copied()).collect(),
             depth: self.depth,
+            may_lose: self.may_lose,
         };
         inside
             .value(&function.body)
@@ -277,11 +290,14 @@ impl Evaluator<'_> {
         total.map_or_else(|| Quantity::number(0.0), Ok)
     }
 
-    /// The value of `body` where the variable `var` is `at`.
-    fn value_at(&mut self, body: &Expr, var: &str, at: Quantity) -> Evaluated {
+    /// The value of `body` where the variable `var` is `at`. With `may_lose`, the caller
+    /// checks how much was rounded to zero.
+    fn value_at(&mut self, body: &Expr, var: &str, at: Quantity, may_lose: bool) -> Evaluated {
+        let before = std::mem::replace(&mut self.may_lose, may_lose);
         self.locals.push((var.to_owned(), at));
         let value = self.value(body);
         self.locals.pop();
+        self.may_lose = before;
         value
     }
 
@@ -303,19 +319,22 @@ impl Evaluator<'_> {
                 "This sum has no terms, because it ends before it starts.",
             ));
         }
-        let mut sum = self.value_at(body, var, Quantity::number(from)?)?;
+        let mut sum = self.value_at(body, var, Quantity::number(from)?, true)?;
         let mut total = Total::default();
         total.add(sum.si);
+        let (mut size, mut lost) = (sum.si.abs(), sum.lost);
         let mut at = from + 1.0;
         while at <= to {
-            let term = self.value_at(body, var, Quantity::number(at)?)?;
+            let term = self.value_at(body, var, Quantity::number(at)?, true)?;
             // Checks the units and the kind of temperature.
             sum = sum.plus(&term)?;
             total.add(term.si);
+            size += term.si.abs();
+            lost += term.lost;
             at += 1.0;
         }
-        let si = total.value();
-        Ok(Quantity { si, ..sum })
+        let Bounded { value: si, lost } = Bounded::total(total.value(), size, lost);
+        Ok(Quantity { si, lost, ..sum })
     }
 
     fn integral(&mut self, var: &str, from: Quantity, to: Quantity, body: &Expr) -> Evaluated {
@@ -323,25 +342,28 @@ impl Evaluator<'_> {
         // Gives the dimension, also if the limits are the same. In the middle,
         // because the function can be infinite at an end, as 1/√x is.
         let si = f64::midpoint(from.si, to.si);
-        let first = self.value_at(body, var, Quantity { si, ..from })?;
+        let first = self.value_at(body, var, Quantity { si, ..from }, true)?;
         let dim = first.dim.times(&from.dim)?;
         if from.si == to.si {
             return Quantity::new(0.0, dim);
         }
         let mut f = |x: f64| {
-            let value = self.value_at(body, var, Quantity { si: x, ..from })?;
+            let value = self.value_at(body, var, Quantity { si: x, ..from }, true)?;
             value.not_absolute("integrated")?;
-            Ok(value.si)
+            Ok(Bounded {
+                value: value.si,
+                lost: value.lost,
+            })
         };
-        let si = numeric::integral(&mut f, from.si, to.si)?;
-        Quantity::new(si, dim)
+        let Bounded { value, lost } = numeric::integral(&mut f, from.si, to.si)?;
+        Ok(Quantity::new(value, dim)?.losing(lost))
     }
 
     /// Where `body` is zero between two values of its variable.
     fn root(&mut self, var: &str, from: Quantity, to: Quantity, body: &Expr) -> Evaluated {
         same_scale(&from, &to)?;
         let mut f = |x: f64| {
-            let value = self.value_at(body, var, Quantity { si: x, ..from })?;
+            let value = self.value_at(body, var, Quantity { si: x, ..from }, false)?;
             value.not_absolute("compared with zero")?;
             Ok(value.si)
         };
@@ -367,8 +389,7 @@ impl Evaluator<'_> {
             return Err(undefined(message));
         }
         let result = base.powf(exponent);
-        not_lost(result, base != 0.0)?;
-        Quantity::number(result)
+        Ok(Quantity::number(result)?.losing(loss(result, base != 0.0)))
     }
 }
 
@@ -450,7 +471,7 @@ fn call(function: &str, args: &[Quantity]) -> Evaluated {
         "acosh" => plain(f64::acosh),
         "atanh" => plain(atanh),
         // e^x is never zero, so a zero has been rounded.
-        "exp" => plain(f64::exp).and_then(|y| not_lost(y.si, true).map(|()| y)),
+        "exp" => plain(f64::exp).map(|y| y.losing(loss(y.si, true))),
         "ln" => plain(f64::ln),
         "log" => plain(f64::log10),
         "floor" => plain(|x| near_whole(x).floor()),
@@ -547,6 +568,7 @@ mod tests {
                     si: 2.0,
                     dim: Dimension::new([1, 0, 0, 0, 0, 0, 0]),
                     temp: TempKind::Ordinary,
+                    lost: 0.0,
                 }),
                 "n" => Lookup::Value(Quantity::number(2.0)?),
                 "z" => Lookup::Value(Quantity::number(0.0)?),
@@ -559,6 +581,7 @@ mod tests {
             tick: &|| Ok(()),
             locals: Vec::new(),
             depth: 0,
+            may_lose: false,
         };
         match parse_region(&format!("{text}=").parse()?).region? {
             Region::Evaluation(expr) => evaluator.value(&expr),
@@ -573,6 +596,7 @@ mod tests {
             tick: &|| Ok(()),
             locals: Vec::new(),
             depth: 0,
+            may_lose: false,
         };
         match parse_region(&text.parse()?).region? {
             Region::Check {
@@ -771,6 +795,61 @@ mod tests {
         // Infinite at one end, which only the rule itself must not touch.
         let value = eval("∫(x;0;1;1/(√(x)))").unwrap().si;
         assert!((value - 2.0).abs() < 2e-12, "{value}");
+    }
+
+    /// Far from its peak, the function is too small for an `f64`.
+    #[test]
+    fn mth_16_negligible_values_count_as_zero_in_integrals_and_sums() {
+        let half = PI.sqrt() / 2.0;
+        // The sum of exp(-i^2) from 0, from its series.
+        let sum = 1.386_318_602_413_326;
+        for (text, expected) in [
+            ("∫(x;0;26;exp(-x^2))", half),
+            ("∫(x;0;50;exp(-x^2))", half),
+            ("∫(x;50;0;exp(-x^2))", -half),
+            ("∫(x;-5000;5000;exp(-x^2))", 2.0 * half),
+            ("∫(x;0;50;e^(-x^2))", half),
+            // What is lost is scaled, added, negated and squared.
+            ("∫(x;0;50;1e300*(exp(-x^2))/3)", 1e300 * half / 3.0),
+            ("∫(x;0;50;-x*exp(-x^2)+abs(exp(-x^2)))", half - 0.5),
+            ("∫(x;0;50;(exp(-(x^2)/2))^2)", half),
+            ("∫(x;0;50;(x*exp(-x^2)){mm})", 0.0005),
+            // Beside 1 it is less than rounding, so it can divide.
+            ("∫(x;-1000;1;1/(1+exp(x)))", 1001.0 - (1.0 + E).ln()),
+            // The inner integral is lost completely where x is large.
+            ("∫(x;0;50;∫(y;0;50;exp(-x^2-y^2)))", half * half),
+            ("∑(i;0;50;exp(-i^2))", sum),
+            ("∑(i;0;50;∑(j;0;50;exp(-i^2-j^2)))", sum * sum),
+        ] {
+            let value = eval(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert_eq!(value.lost, 0.0, "{text}");
+            let error = (value.si / expected - 1.0).abs();
+            assert!(error <= 2e-12, "{text}: {} is not {expected}", value.si);
+        }
+    }
+
+    #[test]
+    fn mth_16_values_that_may_matter_are_not_lost() {
+        for text in [
+            // Everything is too small, or no sample is near the peak.
+            "∫(x;100;200;exp(-x^2))",
+            "∫(x;0;1e6;exp(-x^2))",
+            "∑(i;100;200;exp(-i^2))",
+            // The integral is 1.96e-4, not 0.
+            "∫(x;0;10;(exp(-(x+30)^2))^0.01)",
+            "∫(x;0;10;√(exp(-(x+30)^2)))",
+            // A lost value is scaled up to where it could matter.
+            "∫(x;0;50;1e-200*exp(-x^2)+1e300*(1e-200*1e-200)*1e10)",
+            "∫(x;0;50;1/(exp(-x^2)))",
+            "∫(x;0;50;ln(exp(-x^2)))",
+            "∫(x;0;50;max(exp(-x^2),0))",
+            "∫(x;0;50;kelvin(exp(-x^2)*1{K}))",
+            // Outside the integral, and in a root inside one.
+            "∫(x;0;50;exp(-x^2))+exp(-1000)",
+            "∫(x;0;1;root(y-x+0*exp(-1000),y,-1,2))",
+        ] {
+            assert_error(text, ErrorCode::Undefined, "too small");
+        }
     }
 
     #[test]

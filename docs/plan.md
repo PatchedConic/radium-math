@@ -697,6 +697,8 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
   - **Rationale:** a root measured against its search interval, as first planned, would lose accuracy when it is much smaller than the interval.
   - **Rounding inside the function,** 2026-12-30: 1 − cos(x) near 0 has fewer than 12 correct digits, so its integral can never reach 1e-12. If halving no longer reduces the error, an estimated error of up to 1e-9 is accepted. Anything larger is still an error.
   - **Roots** are written `root(f, x, a, b)`, where f must have different signs at a and b. A function that jumps over zero, or is infinite there, has no root and gives an error. One that is only very steep there, as ∛x is at 0, has one: unlike at a jump, it is much larger a little further away. With several roots in the interval, one of them is found.
+  - **Values too small for an `f64`,** 2026-12-30: far from its peak, exp(−x²) is rounded to zero. In an integral or sum such a value counts as zero, and `Quantity` carries a bound on what was lost. Adding, scaling and whole powers pass the bound on. Any other use of the value, such as a root, a logarithm or dividing by it, is an error. The result counts only if everything lost is at most 1e-12 of ∫|f| dx, or of the sum of all |terms|.
+    - **Rationale:** always counting it as zero could be silently wrong. ∫ (exp(−(x+30)²))^0.01 dx from 0 to 10 is 1.96e-4, but would give 0. Numbers with a larger range would avoid the problem, but need their own version of every function.
   - **Limits** in °C or °F make the variable a temperature too, and dx then counts as a difference in K.
   - **Accepted gap:** an integral is judged from samples, at least 168 of them. A peak much narrower than their spacing can be missed without an error.
   - **Revisit if** a real analysis needs infinite limits, a looser tolerance, or has such a peak.
@@ -747,7 +749,7 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 - **Accepted gap:** a rounding error beside zero cannot be told from a real small value, so `ceil` of a difference that should be zero can give 1. `round` has no such rule, so a value that should be exactly halfway can round either way.
 - **Revisit if** a real analysis needs a different tolerance.
 
-**No silent infinities or zeros.** A result that is infinite, undefined, or rounded to zero because it is too small for an `f64` is an error. tan(90°) is an error too, although its `f64` value is a large number.
+**No silent infinities or zeros.** A result that is infinite, undefined, or rounded to zero because it is too small for an `f64` is an error. tan(90°) is an error too, although its `f64` value is a large number. Integrals and sums allow values rounded to zero if they provably do not matter (Section 14).
 
 - **Accepted gap, 2026-12-25:** cos(90°) gives 6e-17 and sin(180°) gives 1e-16, not 0, because π has no exact `f64` value. So 1/cos(90°) gives 1.6e16 with no error.
 - **Rationale:** changing results near zero to exactly zero would also change real small values.
@@ -1039,18 +1041,19 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **On Wayland** the desktop finds the icon through the `.desktop` file, whose name must match the application ID. The icon built into the app is used on X11, Windows and macOS.
   - **For development,** `assets/linux/install-dev.sh` installs the `.desktop` file and the icons for the current user.
   - **Checked by the user** on COSMIC under Wayland: the icon shows in the dock, the app launcher and the window switcher.
+- [x] M4-T11 Negligible values in integrals and sums (MTH-16 numeric methods). Settles the open decision of the M4 review; Section 14 has the rule.
 
 **Closing M4:**
 
 - [x] **Speed,** measured on 2026-12-30 on Linux (16 processor threads) in release builds. A full recalculation of 200 regions, among them 40 integrals and 40 roots, takes 13 ms (PRF-02, ≤ 500 ms). A keystroke in the 50-page test document takes 0.4 ms at the median and 2.3 ms at most (PRF-03, ≤ 50 ms), measured as in M3.
-- [ ] **Exit criterion:** one of the user's past analyses, rewritten in the app. It also tests the show-work convention (Section 13.8), and shows which units are missing.
-- [ ] **A look at the new features in a real window.** So far they have been tested without a screen, and show-work and math in text also as rendered pictures.
+- [x] **Exit criterion:** met on 2026-12-30 with the user's `examples/Contact Stress in a Maxwell Coupling.rmath`. It asked for one of the user's past analyses, rewritten in the app. It also tests the show-work convention (Section 13.8), and shows which units are missing.
+- [x] **A look at the new features in a real window.** So far they have been tested without a screen, and show-work and math in text also as rendered pictures.
   - **Seen on 2026-12-30** in a window under X11 on Fedora, from parts of the tutorial: tabs, number formats, show-work, own units and functions, sums, integrals, roots, math in text, errors and a failed check. All were drawn correctly.
-  - **Still to try by hand:** the dialogs, the list of checks, the mark on redefined names, live values that follow a change, Tab, and scrolling under Wayland, which was fixed on 2026-12-30.
+  - **Tried by the user** on 2026-12-30, who found no problems.
 - [ ] **CI** on all three systems, after a push.
-- [ ] **Review** in a fresh session. Done on 2026-12-30, with one decision still open.
+- [x] **Review** in a fresh session. Done on 2026-12-30.
   - **Fixed:** M3 files with U+FFFC in their text were refused; a wrong redefinition of a unit left the old one in use; show-work and live values repeated a value in a unit that had changed; show-work could take gigabytes of memory; roots of steep functions were refused as jumps; integrals of functions with few correct digits did not converge; constants had no live value; an unknown unit in a function was reported only at its calls.
-  - **Open:** ∫ exp(−x²) dx from 0 to 50 is an error, because the function is too small for an `f64` far from its peak ("No silent infinities or zeros", Section 15). The user decides whether such values count as zero inside integrals.
+  - **Decided afterwards:** ∫ exp(−x²) dx from 0 to 50 was an error, because the function is too small for an `f64` far from its peak. M4-T11 fixed it.
   - **Not covered:** the window was not opened. Its code was read, and its tests pass.
 
 ### M5 Report quality
@@ -1104,3 +1107,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Finished M4-T9. Text can now hold tabs, so file format version 2 allows them too. The tab width and Shift+Tab were settled during the work, after the user asked to proceed with the rest of M4 (Section 13.2).
 - 2026-12-30: Reviewed M4 and fixed the gaps listed in its section. An integral of a function that is itself inexact may now have an estimated error of up to 1e-9 instead of 1e-12 (Section 14). No decision in Section 2 changed. M4 stays open.
 - 2026-12-30: The user added M4-T10 to M4 after its review: an application icon, and "Radium Notebook" as the displayed name. Embedding the icon in the Windows and macOS files is left to M6-T5. No decision in Section 2 changed.
+- 2026-12-30: The user added M4-T11 to M4, which settles the last open decision of its review: values too small for an `f64` count as zero in integrals and sums if they provably do not matter (Section 14). The user's Maxwell coupling analysis meets the exit criterion of M4. No decision in Section 2 changed.

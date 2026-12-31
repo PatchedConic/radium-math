@@ -4,7 +4,7 @@
 //! places. A result that does not converge is an error. Both end by themselves,
 //! and the function they are given checks the time limit (SEC-04).
 
-use super::quantity::not_lost;
+use super::quantity::{loss, scaled_loss};
 use crate::error::{ErrorCode, MathError};
 
 /// The largest relative error of a result. The verification suite asks for the
@@ -62,6 +62,25 @@ const PAIRS: [(f64, f64, f64); 10] = [
 ];
 const MIDDLE_WEIGHT: f64 = 0.149_445_554_002_916_9;
 
+/// A number, and how far it can be from the exact one because something was too small
+/// for an `f64` and became zero (see `Quantity`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bounded {
+    pub value: f64,
+    pub lost: f64,
+}
+
+impl Bounded {
+    /// A sum or integral. `size` is that of the terms without their signs. What was lost
+    /// no longer counts if it is within the tolerance.
+    pub fn total(value: f64, size: f64, lost: f64) -> Bounded {
+        let is_negligible = lost <= TOLERANCE * size;
+        let lost = if is_negligible { 0.0 } else { lost };
+        Bounded { value, lost }
+    }
+}
+
+type Integrand<'a> = dyn FnMut(f64) -> Result<Bounded, MathError> + 'a;
 type Function<'a> = dyn FnMut(f64) -> Result<f64, MathError> + 'a;
 
 fn failed<T>(message: &str) -> Result<T, MathError> {
@@ -76,20 +95,28 @@ struct Part {
     /// The integral of the size of the function.
     size: f64,
     error: f64,
+    /// How far `value` can be off because of what became zero.
+    lost: f64,
 }
 
 impl Part {
-    fn new(f: &mut Function, from: f64, to: f64) -> Result<Part, MathError> {
+    fn new(f: &mut Integrand, from: f64, to: f64) -> Result<Part, MathError> {
         let middle = f64::midpoint(from, to);
         let half = (to - from) / 2.0;
-        let at_middle = f(middle)?;
+        let Bounded {
+            value: at_middle,
+            lost,
+        } = f(middle)?;
+        let mut lost = scaled_loss(lost, MIDDLE_WEIGHT);
         let mut kronrod = MIDDLE_WEIGHT * at_middle;
         let mut gauss = 0.0;
         let mut size = MIDDLE_WEIGHT * at_middle.abs();
         let mut samples = [(MIDDLE_WEIGHT, at_middle); 2 * PAIRS.len() + 1];
         for (i, (distance, weight, gauss_weight)) in PAIRS.into_iter().enumerate() {
             for (side, sign) in [-1.0, 1.0].into_iter().enumerate() {
-                let y = f(middle + sign * half * distance)?;
+                let sample = f(middle + sign * half * distance)?;
+                let y = sample.value;
+                lost += scaled_loss(sample.lost, weight);
                 kronrod += weight * y;
                 gauss += gauss_weight * y;
                 size += weight * y.abs();
@@ -108,13 +135,13 @@ impl Part {
             difference
         };
         let half = half.abs();
-        not_lost(size * half, size > 0.0)?;
         Ok(Part {
             from,
             to,
             value: kronrod * (to - from) / 2.0,
             size: size * half,
             error: error * half,
+            lost: scaled_loss(lost, half) + loss(size * half, size > 0.0),
         })
     }
 }
@@ -125,7 +152,10 @@ impl Part {
 ///
 /// If halving no longer helps, the error comes from rounding inside `f`, and a small
 /// one is accepted.
-pub fn integral(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> {
+///
+/// Far from a peak, `f` can be too small for an `f64`. Such values count as zero, and
+/// the result says how much they could add if that is not negligible.
+pub fn integral(f: &mut Integrand, from: f64, to: f64) -> Result<Bounded, MathError> {
     let step = |i: u32| {
         if i == FIRST_PARTS {
             to
@@ -143,7 +173,9 @@ pub fn integral(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> 
         let error: f64 = parts.iter().map(|part| part.error).sum();
         let is_rounding = useless_halvings >= MAX_USELESS_HALVINGS;
         if error <= TOLERANCE * size || (is_rounding && error <= ROUNDED_TOLERANCE * size) {
-            return Ok(compensated_sum(parts.iter().map(|part| part.value)));
+            let value = compensated_sum(parts.iter().map(|part| part.value));
+            let lost = parts.iter().map(|part| part.lost).sum();
+            return Ok(Bounded::total(value, size, lost));
         }
         let by_error = |a: &(usize, &Part), b: &(usize, &Part)| a.1.error.total_cmp(&b.1.error);
         let worst = parts.iter().enumerate().max_by(by_error);
@@ -330,8 +362,14 @@ mod tests {
     use proptest::prelude::*;
     use std::f64::consts::PI;
 
+    fn exact(value: f64) -> Bounded {
+        Bounded { value, lost: 0.0 }
+    }
+
     fn integrate(f: fn(f64) -> f64, from: f64, to: f64) -> f64 {
-        integral(&mut |x| Ok(f(x)), from, to).unwrap()
+        let result = integral(&mut |x| Ok(exact(f(x))), from, to).unwrap();
+        assert_eq!(result.lost, 0.0);
+        result.value
     }
 
     #[track_caller]
@@ -344,9 +382,9 @@ mod tests {
     #[test]
     fn mth_16_the_rule_is_exact_for_polynomials() {
         for power in 0..=31 {
-            let part = Part::new(&mut |x| Ok(x.powi(power)), 0.0, 1.0).unwrap();
-            let exact = 1.0 / f64::from(power + 1);
-            assert!((part.value - exact).abs() < 1e-15, "{power}");
+            let part = Part::new(&mut |x| Ok(exact(x.powi(power))), 0.0, 1.0).unwrap();
+            let expected = 1.0 / f64::from(power + 1);
+            assert!((part.value - expected).abs() < 1e-15, "{power}");
         }
         let gauss: f64 = PAIRS.iter().map(|(_, _, weight)| 2.0 * weight).sum();
         assert!((gauss - 2.0).abs() < 1e-15);
@@ -372,8 +410,9 @@ mod tests {
             0.01 * PI.sqrt(),
         );
         assert_close(integrate(|x| x * 1e-200, 0.0, 1e-50), 5e-301);
-        let lost = integral(&mut |_| Ok(1e-200), 0.0, 1e-200).unwrap_err();
-        assert_eq!(lost.code, ErrorCode::Undefined);
+        // All of it is too small.
+        let result = integral(&mut |_| Ok(exact(1e-200)), 0.0, 1e-200).unwrap();
+        assert!(result.value == 0.0 && result.lost > 0.0, "{result:?}");
     }
 
     /// Subtracting nearly equal numbers leaves few correct digits. The exact values
@@ -381,7 +420,7 @@ mod tests {
     #[test]
     fn mth_16_integrals_of_inexact_functions_converge() {
         let h: f64 = 1e-3;
-        for (f, exact) in [
+        for (f, expected) in [
             (
                 (|x| 1.0 - x.cos()) as fn(f64) -> f64,
                 h.powi(3) / 6.0 - h.powi(5) / 120.0,
@@ -394,14 +433,14 @@ mod tests {
             let mut calls = 0;
             let count = &mut |x| {
                 calls += 1;
-                Ok(f(x))
+                Ok(exact(f(x)))
             };
-            let value = integral(count, 0.0, h).unwrap();
-            assert!((value / exact - 1.0).abs() < 1e-9, "{value} {exact}");
+            let value = integral(count, 0.0, h).unwrap().value;
+            assert!((value / expected - 1.0).abs() < 1e-9, "{value} {expected}");
             assert!(calls < 10_000, "{calls}");
         }
         // With too few correct digits left, it is still an error.
-        let lost = integral(&mut |x: f64| Ok(1.0 - x.cos()), 0.0, 1e-6);
+        let lost = integral(&mut |x: f64| Ok(exact(1.0 - x.cos())), 0.0, 1e-6);
         assert_eq!(lost.unwrap_err().code, ErrorCode::NoConvergence);
     }
 
@@ -422,7 +461,7 @@ mod tests {
             (|x| x.powf(-1.001), 0.0, 1.0),
         ];
         for (index, (f, from, to)) in all.into_iter().enumerate() {
-            let result = integral(&mut |x| Ok(f(x)), from, to);
+            let result = integral(&mut |x| Ok(exact(f(x))), from, to);
             let error = result.expect_err(&index.to_string());
             assert_eq!(error.code, ErrorCode::NoConvergence);
         }
@@ -487,10 +526,10 @@ mod tests {
             a in -10f64..10.0, b in -10f64..10.0, from in -5f64..5.0, width in 0.1f64..10.0,
         ) {
             let to = from + width;
-            let value = integral(&mut |x| Ok(a * x * x + b), from, to).unwrap();
-            let exact = |x: f64| a * x.powi(3) / 3.0 + b * x;
+            let value = integral(&mut |x| Ok(exact(a * x * x + b)), from, to).unwrap().value;
+            let antiderivative = |x: f64| a * x.powi(3) / 3.0 + b * x;
             let scale = a.abs() * (from.abs().powi(3) + to.abs().powi(3)) + b.abs() * 20.0 + 1e-3;
-            prop_assert!((value - (exact(to) - exact(from))).abs() <= 1e-13 * scale);
+            prop_assert!((value - (antiderivative(to) - antiderivative(from))).abs() <= 1e-13 * scale);
         }
 
         /// Such a function is still far from zero at the numbers next to its root.
