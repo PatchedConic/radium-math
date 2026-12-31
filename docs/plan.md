@@ -1040,7 +1040,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Seen on 2026-12-30** in a window under X11 on Fedora, from parts of the tutorial: tabs, number formats, show-work, own units and functions, sums, integrals, roots, math in text, errors and a failed check. All were drawn correctly.
   - **Still to try by hand:** the dialogs, the list of checks, the mark on redefined names, live values that follow a change, Tab, and scrolling under Wayland, which was fixed on 2026-12-30.
 - [ ] **CI** on all three systems, after a push.
-- [ ] **Review** in a fresh session.
+- [ ] **Review** in a fresh session. Done on 2026-12-30, with one decision still open.
+  - **Fixed:** M3 files with U+FFFC in their text were refused; a wrong redefinition of a unit left the old one in use; show-work and live values repeated a value in a unit that had changed; show-work could take gigabytes of memory; roots of steep functions were refused as jumps; integrals of functions with few correct digits did not converge; constants had no live value; an unknown unit in a function was reported only at its calls.
+  - **Open:** ∫ exp(−x²) dx from 0 to 50 is an error, because the function is too small for an `f64` far from its peak ("No silent infinities or zeros", Section 15). The user decides whether such values count as zero inside integrals.
+  - **Not covered:** the window was not opened. Its code was read, and its tests pass.
 
 ### M5 Report quality
 
@@ -1089,3 +1092,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: The user added M4-T8 to M4 before its review: `=` typed in a math block goes to the end of the entry (Section 13.6).
 - 2026-12-30: The user added M4-T9 to M4 before its review: Tab does nothing in paragraphs and headings.
 - 2026-12-30: Finished M4-T9. Text can now hold tabs, so file format version 2 allows them too. The tab width and Shift+Tab were settled during the work, after the user asked to proceed with the rest of M4 (Section 13.2).
+- 2026-12-30: Reviewed M4 and fixed the gaps listed in its section. An integral of a function that is itself inexact may now have an estimated error of up to 1e-9 instead of 1e-12 (Section 14). No decision in Section 2 changed. M4 stays open.

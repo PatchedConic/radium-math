@@ -515,7 +515,7 @@ impl State {
         })
     }
 
-    /// Replaces the selection with typed text.
+    /// The Tab key in a paragraph or heading, as in `Action::Tab`.
     fn tab(&mut self, forward: bool) {
         let (first, last) = self.selection.blocks();
         let Place::Text(at) = self.selection.focus.place else {
@@ -535,6 +535,7 @@ impl State {
         }
     }
 
+    /// Replaces the selection with typed text.
     fn type_text(&mut self, typed: &str) {
         let format = self.format_for_typing();
         self.typing = None;
