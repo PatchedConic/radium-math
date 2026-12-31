@@ -551,6 +551,10 @@ mod tests {
             assert_error(&results[index], code, part);
         }
         assert_eq!(results[5], blocked(4, "g"));
+        let units = run(&["f(x):=x*2{zz}", "g(x):=x*2{u}", "1{u}:=1{m}", "f(1)="]);
+        assert_error(&units[0], ErrorCode::UnknownUnit, "no unit named zz");
+        assert_error(&units[1], ErrorCode::UnknownName, "only further down");
+        assert_eq!(units[3], blocked(0, "f"));
     }
 
     #[test]

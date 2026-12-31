@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::eval::{Lookup, constant, is_built_in};
 use crate::error::{ErrorCode, MathError};
 use crate::math::{Expr, Name, Symbol};
+use crate::units::written::unknown_unit;
 
 /// How many functions can build on each other. It bounds the memory and stack
 /// that a chain of definitions needs (SEC-05).
@@ -50,11 +51,14 @@ impl Function {
                 Lookup::DefinedBelow | Lookup::Unknown => {
                     // The mistake is in this block, so it is reported here and not
                     // where the function is used.
-                    if let Symbol::Name(name) = &symbol
-                        && constant(name).is_none()
-                        && !is_built_in(name)
-                    {
-                        return Err(found.missing(name));
+                    match &symbol {
+                        Symbol::Name(name) if constant(name).is_some() || is_built_in(name) => {}
+                        Symbol::Unit(unit) if found == Lookup::Unknown => {
+                            return Err(unknown_unit(unit));
+                        }
+                        Symbol::Name(name) | Symbol::Unit(name) => {
+                            return Err(found.missing(name));
+                        }
                     }
                 }
             }

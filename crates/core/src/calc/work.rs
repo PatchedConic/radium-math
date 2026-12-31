@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 
+use super::eval::constant;
 use super::show::{Outcome, Shown, outcome, show};
 use super::walk::{Calculation, MathBlock, RegionResult};
 use crate::doc::{MathStyle, Settings};
@@ -104,6 +105,16 @@ impl Calculated<'_> {
         shown
     }
 
+    /// The value of a built-in constant, for text.
+    fn constant(&self, name: &str) -> Option<MathRow> {
+        if name == GRAVITY.0 {
+            return GRAVITY.1.parse().ok();
+        }
+        let settings = self.settings;
+        let shown = show(&constant(name)?, None, settings.units, settings.numbers);
+        shown_as_math(&shown.ok()?)
+    }
+
     /// The value that `name` has after the first `above` regions, for showing it in
     /// text (TXT-04). It appears as at its own definition.
     pub fn live_value(&self, name: &MathRow, above: usize) -> Result<MathRow, String> {
@@ -111,6 +122,9 @@ impl Calculated<'_> {
         let defines = |block: &MathBlock| defined_symbol(block.row) == symbol;
         let (before, after) = self.blocks.split_at(above);
         let Some(index) = before.iter().rposition(defines) else {
+            if let Some(value) = plain_name(name).and_then(|name| self.constant(&name)) {
+                return Ok(value);
+            }
             return Err(if after.iter().any(defines) {
                 format!("{name} is defined only further down.")
             } else {
@@ -478,6 +492,9 @@ mod tests {
                 ("f", 4, "f is a function and has no value."),
                 ("a", 6, "3"),
                 ("zz", 6, "zz is not defined."),
+                // Built-in constants need no definition.
+                ("π", 0, "3.142"),
+                ("g_0", 0, "9.80665{m/(s^2)}"),
             ] {
                 let value = calculated.live_value(&name.parse().unwrap(), above);
                 let shown = value.map_or_else(|error| error, |row| row.to_string());

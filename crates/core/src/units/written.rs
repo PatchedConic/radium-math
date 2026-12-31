@@ -95,7 +95,7 @@ fn build(
     Ok(unit)
 }
 
-fn unknown_unit(symbol: &str) -> MathError {
+pub fn unknown_unit(symbol: &str) -> MathError {
     let message = match symbol {
         "lb" | "lbs" => "Use lbm for a mass or lbf for a force.".to_owned(),
         _ => format!("There is no unit named {symbol}."),
