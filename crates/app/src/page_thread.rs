@@ -209,6 +209,8 @@ fn start_worker(context: egui::Context) -> std::io::Result<Worker> {
 #[derive(PartialEq)]
 struct Source {
     block: Arc<Block>,
+    /// Its own page break, or that of a block above it that is left out.
+    starts_page: bool,
     numbers: Numbers,
     outcome: Outcome,
     design: Design,
@@ -222,13 +224,19 @@ impl Typeset {
     /// `None` if a newer edit arrived meanwhile.
     fn pages(&mut self, input: &Input, is_old: &dyn Fn() -> bool) -> Option<Paged> {
         let Input { doc, outcomes } = input;
+        let mut starts_page = false;
         for (block, numbers) in doc.blocks.iter().zip(numbers(doc)) {
             if is_old() {
                 return None;
             }
+            starts_page |= block.starts_page;
+            if block.is_excluded {
+                continue;
+            }
             let outcome = outcomes.get(&block.id).cloned();
             let source = Source {
                 block: Arc::clone(block),
+                starts_page: std::mem::take(&mut starts_page),
                 numbers,
                 outcome: outcome.unwrap_or(Outcome::Nothing),
                 design: doc.design,
@@ -245,11 +253,12 @@ impl Typeset {
             };
             // Not even the message for a block that fails can fail. If it does, then
             // it ends this thread, which is reported.
-            let typeset = PageBlock::new(content, block.starts_page)
+            let typeset = PageBlock::new(content, source.starts_page)
                 .unwrap_or_else(|error| panic!("no message could be typeset: {error}"));
             self.0.insert(block.id, (source, typeset));
         }
-        let blocks: Vec<BlockId> = doc.blocks.iter().map(|block| block.id).collect();
+        let exported = doc.blocks.iter().filter(|block| !block.is_excluded);
+        let blocks: Vec<BlockId> = exported.map(|block| block.id).collect();
         let typeset = blocks.iter().filter_map(|id| self.0.get(id));
         let pages = Pages::new(typeset.map(|(_, block)| block), &doc.design, &doc.info)
             .unwrap_or_else(|error| panic!("no pages could be made: {error}"));
@@ -303,9 +312,29 @@ mod tests {
         let id = doc.blocks[1].id;
         assert_eq!(paged.starts().collect::<Vec<_>>(), [(1, id, 0.0)]);
         assert_eq!(paged.page_of(doc.blocks[2].id), Some(1));
+        // Without the first block of a page, the next one is on it.
+        Arc::make_mut(&mut doc.blocks[1]).is_excluded = true;
+        settle(&mut pages, &mut calculation, &doc);
+        let paged = pages.paged().unwrap();
+        assert_eq!(paged.blocks, [doc.blocks[0].id, doc.blocks[2].id]);
+        assert_eq!(paged.page_of(doc.blocks[2].id), Some(1));
+        // It is still calculated.
+        let last = calculation.outcomes().get(&doc.blocks[2].id);
+        assert!(matches!(last, Some(Outcome::Value(_))));
+        // With nothing left, there is still a page to look at.
+        let all: Vec<bool> = doc.blocks.iter().map(|b| b.is_excluded).collect();
+        for block in &mut doc.blocks {
+            Arc::make_mut(block).is_excluded = true;
+        }
+        settle(&mut pages, &mut calculation, &doc);
+        assert_eq!(pages.paged().unwrap().pages.len(), 1);
+        assert!(pages.paged().unwrap().pages.pdf().is_ok());
+        for (block, is_excluded) in doc.blocks.iter_mut().zip(all) {
+            Arc::make_mut(block).is_excluded = is_excluded;
+        }
         doc.blocks.remove(2);
         settle(&mut pages, &mut calculation, &doc);
-        assert_eq!(pages.paged().unwrap().blocks.len(), 2);
+        assert_eq!(pages.paged().unwrap().blocks.len(), 1);
     }
 
     #[test]

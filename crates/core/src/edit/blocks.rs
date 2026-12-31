@@ -1,5 +1,7 @@
 //! Edits that join, split, insert, delete and move blocks (EDT-02).
 
+use std::sync::Arc;
+
 use super::{Caret, Covered, Place, State, text};
 use crate::doc::{BlockKind, Text};
 use crate::image::ImageStyle;
@@ -175,6 +177,10 @@ impl State {
         if lower >= self.doc.blocks.len() {
             return;
         }
+        // Delete first shows what it would join.
+        if self.doc.blocks[upper].is_collapsed && self.doc.hidden()[lower] {
+            return self.toggle_collapsed(upper);
+        }
         // The page break between them goes first.
         if self.doc.blocks[lower].starts_page {
             return self.set_page_break(lower, false);
@@ -273,7 +279,9 @@ impl State {
             }
             (_, Place::Math(_)) => return,
         };
-        let new = self.doc.new_block(new);
+        let mut new = self.doc.new_block(new);
+        // Half of a text is not left out alone.
+        Arc::make_mut(&mut new).is_excluded = self.doc.blocks[block].is_excluded;
         self.doc.blocks.insert(block + 1, new);
         self.place_caret(self.start_of(block + 1));
     }
@@ -333,30 +341,34 @@ impl State {
     }
 
     pub(super) fn delete_blocks(&mut self) {
-        let (first, last) = self.selection.blocks();
+        let (first, last) = self.whole_blocks();
         self.doc.blocks.drain(first..=last);
         self.doc.fill_if_empty();
         let caret = if first < self.doc.blocks.len() {
             self.start_of(first)
         } else {
-            self.end_of(first - 1)
+            let shown = self.next_shown(first, false);
+            self.end_of(shown.unwrap_or(first - 1))
         };
         self.place_caret(caret);
     }
 
     pub(super) fn move_blocks(&mut self, down: bool) {
-        let (first, last) = self.selection.blocks();
+        let (first, last) = self.whole_blocks();
         if down {
             // Before the block after the next one.
             self.move_blocks_to(last + 2);
-        } else if first > 0 {
-            self.move_blocks_to(first - 1);
+        } else if let Some(above) = self.next_shown(first, false) {
+            self.move_blocks_to(above);
         }
     }
 
     pub(super) fn move_blocks_to(&mut self, to: usize) {
-        let (first, last) = self.selection.blocks();
-        let to = to.min(self.doc.blocks.len());
+        let (first, last) = self.whole_blocks();
+        // Not between a collapsed heading and what it hides.
+        let hidden = self.doc.hidden();
+        let shown = (to..hidden.len()).find(|to| !hidden[*to]);
+        let to = shown.unwrap_or(hidden.len());
         if (first..=last + 1).contains(&to) {
             return;
         }

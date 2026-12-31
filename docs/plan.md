@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T6
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: close M5
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -472,7 +472,10 @@ These types are the contract between crates.
 struct Document { settings: Settings, design: Design, info: Arc<Info>,
                   blocks: Vec<Arc<Block>>, next_id: u64 }   // never without blocks
 
-struct Block { id: BlockId, starts_page: bool, kind: BlockKind }   // starts_page: a page break above it
+struct Block { id: BlockId, kind: BlockKind,
+               starts_page: bool,        // a page break above it
+               is_collapsed: bool,       // hides the section below a heading, only in the editor
+               is_excluded: bool }       // calculated, but not exported
 struct BlockId(u64);                     // from next_id, never reused
 
 enum BlockKind {
@@ -508,7 +511,7 @@ enum Inline { Math(MathRow), Value(MathRow),    // the second is a plain name
 - **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: collapse and exclude flags (M5-T6).
+- **A collapsed section** (STY-05) is a mark on its heading. `Document::hidden` works out which blocks it hides, and after every action the ends of the selection are not among them.
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -1116,7 +1119,10 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
   - **Speed,** in a release build: in a document of about 40 pages, the pages follow 3 ms after a keystroke. The longest keystroke takes 10 ms with this running beside it (PRF-03, ≤ 50 ms).
   - **Preview:** Ctrl+P. It cannot be edited, but undo, theme and page setup work and are seen at once.
   - **Accepted gaps:** copied blocks lose their page breaks. The preview has no zoom of its own.
-- [ ] M5-T6 Collapse regions and exclude them from export (STY-05).
+- [x] M5-T6 Collapse regions and exclude them from export (STY-05).
+  - **Collapse:** a heading hides its section, up to the next heading that is not deeper (Ctrl+Alt+H, or the triangle beside it). This is only for the editor: preview and PDF show everything. The caret passes a collapsed section, and whatever else leads into it opens it. Moving or deleting the heading takes the section along.
+  - **Leave out of the export** (Ctrl+Alt+L) works on any selected blocks, and on all of a collapsed section. They look faded, are still calculated, and get no number. The app tells how many there are before an export.
+  - **Accepted gaps:** a pasted copy of blocks is neither collapsed nor left out. Opening a section is a step to undo.
 - [x] M5-T7 PDF export (EXP-01 vector, searchable PDF; EXP-02 matches screen layout).
   - **Checked** with `pdftotext` and `pdffonts` on both examples: the text can be extracted, and every font is embedded. Links in the text can be clicked.
   - **Speed:** a document with a photo of 12 million pixels takes 0.4 s in a release build, during which the window waits.

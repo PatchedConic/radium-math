@@ -1250,6 +1250,70 @@ fn sty_04_equations_get_numbers_and_references() {
 }
 
 #[test]
+fn sty_05_a_section_is_collapsed_with_the_keyboard_or_the_mouse() {
+    let mut window = Window::new(&["a", "b", "c", "d"]);
+    for (edge, up) in [(Key::Home, 0), (Key::End, 1)] {
+        window.key(CTRL, edge);
+        (0..up).for_each(|_| window.key(Modifiers::NONE, Key::ArrowUp));
+        let heading = Action::SetTextKind(TextKind::Heading(1));
+        window.app.canvas.act(&mut window.app.history, heading);
+    }
+    let hidden = |window: &Window| window.app.history.state().doc.hidden();
+    let is_told = |window: &mut Window| {
+        let output = window.frame(vec![]);
+        find_text(&output, "1 block hidden").is_some()
+    };
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(CTRL_ALT, Key::H);
+    assert_eq!(hidden(&window), [false, true, false, false]);
+    assert!(is_told(&mut window));
+    // The arrow keys go past it, and typing is in the right block.
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(Modifiers::NONE, Key::End);
+    window.text("X");
+    window.key(Modifiers::NONE, Key::ArrowUp);
+    window.text("Y");
+    let typed = window.lines();
+    assert_eq!(typed[2], "cX");
+    assert!(typed[0].contains('Y'), "{typed:?}");
+    // Below the caret of the second heading and at the left edge of its text.
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(Modifiers::NONE, Key::Home);
+    let caret = window.caret();
+    let triangle = Pos2::new(caret.left() - 10.0, caret.center().y);
+    window.click(triangle);
+    assert_eq!(hidden(&window), [false, true, false, true]);
+    // A click far below the last heading does not open it.
+    window.click(triangle + vec2(60.0, 200.0));
+    assert_eq!(hidden(&window), [false, true, false, true]);
+    window.key(CTRL_ALT, Key::H);
+    assert_eq!(hidden(&window), [false, true, false, false]);
+}
+
+#[test]
+fn sty_05_an_excluded_block_is_calculated_but_not_exported() {
+    let mut window = Window::new(&["one", "$x:=2", "$x="]);
+    window.key(CTRL, Key::Home);
+    window.key(Modifiers::NONE, Key::ArrowDown);
+    window.key(CTRL_ALT, Key::L);
+    window.settle();
+    window.key(CTRL_SHIFT, Key::E);
+    window.turn_pages();
+    (0..2).for_each(|_| drop(window.frame(vec![])));
+    let output = window.frame(vec![]);
+    let text = "The document has 1 block that is left out.";
+    assert!(find_text(&output, text).is_some());
+    let paged = window.app.pages.paged().unwrap();
+    assert_eq!(paged.blocks.len(), 2);
+    window.key(Modifiers::NONE, Key::Escape);
+    (0..3).for_each(|_| drop(window.frame(vec![])));
+    // The same key takes it back.
+    window.key(CTRL_ALT, Key::L);
+    assert!(!window.app.history.state().is_excluded());
+}
+
+#[test]
 fn sty_08_a_comment_is_written_in_a_dialog() {
     let mut window = Window::new(&["$a:=1"]);
     let comment = |window: &Window| {

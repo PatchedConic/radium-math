@@ -177,7 +177,8 @@ fn sty_07_a_page_break_starts_a_page() {
     // The first line is at the top margin on every page.
     let tops: Vec<_> = pages.pages.iter().map(|p| lines(&p.frame)[0].0).collect();
     assert!((tops[1] - tops[2]).abs() < 6.0, "{tops:?}");
-    assert_eq!(pages_with(&[], &design, &Info::default()).len(), 0);
+    // Without blocks there is one empty page, because a PDF needs one (STY-05).
+    assert_eq!(pages_with(&[], &design, &Info::default()).len(), 1);
 }
 
 #[test]

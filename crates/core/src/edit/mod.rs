@@ -5,6 +5,7 @@
 
 mod blocks;
 mod clip;
+mod folds;
 mod format;
 mod history;
 mod math;
@@ -257,6 +258,10 @@ pub enum Action {
     InsertBlock(BlockKind),
     /// Starts a new page at the caret, or takes the page break there away (STY-07).
     TogglePageBreak,
+    /// Hides or shows the section below this heading (STY-05).
+    ToggleCollapsed(usize),
+    /// Leaves the selected blocks out of the export, or not (STY-05).
+    SetExcluded(bool),
     /// Deletes every block that the selection touches.
     DeleteBlocks,
     /// Moves those blocks past the next or previous one.
@@ -363,10 +368,13 @@ pub fn apply(state: &State, action: Action) -> State {
             state.edit_math(|edit| edit.next_slot(forward));
         }
         Action::TogglePageBreak => state.toggle_page_break(),
+        Action::ToggleCollapsed(heading) => state.toggle_collapsed(heading),
+        Action::SetExcluded(is_excluded) => state.set_excluded(is_excluded),
         Action::DeleteBlocks => state.delete_blocks(),
         Action::MoveBlocks { down } => state.move_blocks(down),
         Action::MoveBlocksTo { to } => state.move_blocks_to(to),
     }
+    state.open_folds();
     state
 }
 
@@ -572,9 +580,9 @@ impl State {
         };
         inside.or_else(|| {
             if forward {
-                (block + 1 < self.doc.blocks.len()).then(|| self.start_of(block + 1))
+                Some(self.start_of(self.next_shown(block, true)?))
             } else {
-                Some(self.end_of(block.checked_sub(1)?))
+                Some(self.end_of(self.next_shown(block, false)?))
             }
         })
     }

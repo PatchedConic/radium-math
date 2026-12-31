@@ -669,6 +669,8 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
             Action::Paste(vec![BlockKind::Paragraph(text)])
         }),
         1 => any::<bool>().prop_map(Action::SetNumbered),
+        2 => (0..7usize).prop_map(Action::ToggleCollapsed),
+        1 => any::<bool>().prop_map(Action::SetExcluded),
         1 => prop::sample::select(vec!["", " Eq.\n3-68 "])
             .prop_map(|text| Action::SetComment(text.into())),
         1 => any::<(bool, bool, Option<u8>)>().prop_map(|(equations, figures, sections)| {
@@ -890,6 +892,7 @@ proptest! {
             let state = history.state();
             for caret in [&state.selection.anchor, &state.selection.focus] {
                 prop_assert_eq!(&state.valid(caret.clone()), caret);
+                prop_assert!(!state.doc.hidden()[caret.block]);
             }
             let blocks = state.doc.blocks.iter().map(|block| (**block).clone()).collect();
             let saved = Document::from_saved(
@@ -949,6 +952,126 @@ fn sty_04_a_copied_reference_never_leads_to_a_new_block() {
     }
     assert!(state.doc.blocks.iter().all(|block| block.id != BlockId(7)));
     assert_eq!(crate::numbering::broken_references(&state.doc), 1);
+}
+
+/// The lines that are not hidden.
+fn shown(state: &State) -> Vec<String> {
+    let lines = lines(state).into_iter().zip(state.doc.hidden());
+    let lines = lines.filter(|(_, is_hidden)| !is_hidden);
+    lines.map(|(line, _)| line).collect()
+}
+
+#[test]
+fn sty_05_a_collapsed_heading_hides_its_section() {
+    // `# ` is heading 1. The third one is made deeper.
+    let mut start = at(&["a", "# b", "c", "# d", "e", "# f", "g"], t(4, 1));
+    if let BlockKind::Heading { level, .. } = start.kind_mut(3) {
+        *level = 2;
+    }
+    let toggle = |state: &State, block| apply(state, Action::ToggleCollapsed(block));
+    let deep = toggle(&start, 3);
+    assert_eq!(shown(&deep), ["a", "# b", "c", "# d", "# f", "g"]);
+    // The caret does not stay in it.
+    assert_eq!(deep.selection, Selection::caret(t(3, 1)));
+    let both = toggle(&deep, 1);
+    assert_eq!(shown(&both), ["a", "# b", "# f", "g"]);
+    // The section inside is as it was.
+    assert_eq!(shown(&toggle(&both, 1)), shown(&deep));
+    // Text has no section, and one with nothing in it cannot be collapsed.
+    assert_eq!(toggle(&start, 0), start);
+    let empty = at(&["# a", "# b"], t(0, 0));
+    assert_eq!(toggle(&toggle(&empty, 0), 1), empty);
+    assert_eq!(toggle(&start, 99), start);
+}
+
+#[test]
+fn sty_05_the_caret_goes_past_a_collapsed_section_or_opens_it() {
+    let closed = |caret: Caret| {
+        let start = at(&["# a", "bc", "# d", "e"], caret);
+        apply(&start, Action::ToggleCollapsed(0))
+    };
+    let above = closed(t(0, 1));
+    assert_eq!(apply(&above, RIGHT).selection, Selection::caret(t(2, 0)));
+    assert_eq!(
+        apply(&closed(t(2, 0)), LEFT).selection,
+        Selection::caret(t(0, 1))
+    );
+    // Whatever would act on the hidden text shows it first.
+    let all = ["# a", "bc", "# d", "e"];
+    let deleted = apply(&above, DELETE);
+    assert_eq!(
+        (shown(&deleted), deleted.selection),
+        (all.map(String::from).to_vec(), above.selection.clone())
+    );
+    let jumped = apply(&above, Action::Select(Selection::caret(t(1, 1))));
+    assert_eq!(shown(&jumped), all);
+    assert_eq!(
+        shown(&apply(&above, Action::Enter)),
+        ["# a", "", "bc", "# d", "e"]
+    );
+    assert_eq!(
+        shown(&apply(
+            &closed(t(2, 0)),
+            Action::SetTextKind(TextKind::Heading(1))
+        )),
+        ["# a", "bc", "d", "e"]
+    );
+    let plain = apply(&closed(t(0, 0)), BACKSPACE);
+    assert_eq!(shown(&plain), ["a", "bc", "# d", "e"]);
+    assert!(!plain.doc.blocks[0].is_collapsed);
+}
+
+#[test]
+fn sty_05_a_collapsed_section_is_moved_and_deleted_as_one() {
+    let start = at(&["x", "# a", "b", "# c", "d", "# e"], t(1, 1));
+    let closed = apply(&start, Action::ToggleCollapsed(1));
+    let closed = apply(&closed, Action::ToggleCollapsed(3));
+    let down = apply(&closed, Action::MoveBlocks { down: true });
+    assert_eq!(lines(&down), ["x", "# c", "d", "# a", "b", "# e"]);
+    assert_eq!(shown(&down), ["x", "# c", "# a", "# e"]);
+    assert_eq!(apply(&down, Action::MoveBlocks { down: false }), closed);
+    // Dropped between a heading and what it hides, it goes below both.
+    let dropped = apply(&closed, Action::MoveBlocksTo { to: 4 });
+    assert_eq!(lines(&dropped), lines(&down));
+    let deleted = apply(&closed, Action::DeleteBlocks);
+    assert_eq!(lines(&deleted), ["x", "# c", "d", "# e"]);
+    assert_eq!(shown(&deleted), ["x", "# c", "# e"]);
+    let excluded = apply(&closed, Action::SetExcluded(true));
+    let left_out = |state: &State| {
+        let blocks = state.doc.blocks.iter();
+        blocks.map(|block| block.is_excluded).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        left_out(&excluded),
+        [false, true, true, false, false, false]
+    );
+    assert_eq!(apply(&excluded, Action::SetExcluded(false)), closed);
+}
+
+#[test]
+fn sty_05_the_rest_of_an_excluded_text_stays_excluded() {
+    let start = apply(&at(&["abcd", "e"], t(0, 2)), Action::SetExcluded(true));
+    let kinds = || vec![kind("x"), kind("$y"), kind("z")];
+    for (action, expected) in [
+        (Action::Enter, vec![true, true, false]),
+        (Action::Paste(kinds()), vec![true, true, true, false]),
+    ] {
+        let after = apply(&start, action);
+        let blocks = after.doc.blocks.iter();
+        assert_eq!(blocks.map(|b| b.is_excluded).collect::<Vec<_>>(), expected);
+    }
+}
+
+#[test]
+fn sty_05_an_excluded_block_leaves_no_gap_in_the_numbers() {
+    let start = at(&["$a", "$b", "$c", "1. x", "1. y", "1. z"], m(1, 0));
+    let mut state = apply(&start, Action::SetExcluded(true));
+    state = apply(&state, Action::Select(Selection::caret(t(4, 0))));
+    state = apply(&state, Action::SetExcluded(true));
+    state.doc.design.numbering.equations = true;
+    let numbers = crate::numbering::numbers(&state.doc).into_iter();
+    let own: Vec<_> = numbers.map(|n| n.own.unwrap_or_default()).collect();
+    assert_eq!(own, ["(1)", "", "(2)", "1.", "", "2."]);
 }
 
 #[test]

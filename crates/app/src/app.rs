@@ -131,6 +131,7 @@ impl RadiumApp {
         let doc = &self.history.state().doc;
         let problems = || Problems {
             broken_references: broken_references(doc),
+            excluded: doc.blocks.iter().filter(|b| b.is_excluded).count(),
             ..Problems::of(outcomes.values())
         };
         match self.export.update(&self.context, &self.pages, problems) {
@@ -281,6 +282,8 @@ impl RadiumApp {
             | Command::ShowWork
             | Command::NumberEquation
             | Command::PageBreak
+            | Command::Collapse
+            | Command::Exclude
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => Update::default(),
         };
@@ -333,6 +336,8 @@ impl RadiumApp {
             | Command::Preview
             | Command::Export
             | Command::PageBreak
+            | Command::Collapse
+            | Command::Exclude
             | Command::MoveBlocks { .. }
             | Command::DeleteBlocks => true,
         }
@@ -350,6 +355,10 @@ impl RadiumApp {
             Command::Checks => self.shows_checks,
             Command::Preview => self.preview.is_some(),
             Command::PageBreak => state.is_at_page_break(),
+            Command::Collapse => state
+                .section()
+                .is_some_and(|heading| state.doc.blocks[heading].is_collapsed),
+            Command::Exclude => state.is_excluded(),
             Command::ShowWork => state.math_style().is_some_and(|style| style.show_work),
             Command::NumberEquation => {
                 let is_on = state.doc.design.numbering.equations;
@@ -839,6 +848,8 @@ fn works_in_preview(command: Command) -> bool {
         | Command::ShowWork
         | Command::BlockNumbers
         | Command::PageBreak
+        | Command::Collapse
+        | Command::Exclude
         | Command::MoveBlocks { .. }
         | Command::DeleteBlocks => false,
     }

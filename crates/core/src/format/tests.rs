@@ -407,7 +407,7 @@ fn sty_03_title_headers_and_footers_are_saved() {
 }
 
 #[test]
-fn sty_04_numbering_references_and_comments_are_saved() {
+fn sty_04_numbers_comments_and_flags_are_saved() {
     use crate::design::Numbering;
     use crate::doc::{Format, Inline};
     let document = |doc: &Document| {
@@ -427,6 +427,10 @@ fn sty_04_numbering_references_and_comments_are_saved() {
         style.is_unnumbered = true;
         *comment = "Eq. 3-68".into();
     }
+    Arc::make_mut(&mut doc.blocks[math]).is_excluded = true;
+    let heading = |block: &Arc<crate::doc::Block>| matches!(block.kind, BlockKind::Heading { .. });
+    let heading = doc.blocks.iter().position(heading).unwrap();
+    Arc::make_mut(&mut doc.blocks[heading]).is_collapsed = true;
     doc.design.numbering = Numbering {
         equations: true,
         figures: false,

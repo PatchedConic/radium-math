@@ -52,6 +52,10 @@ pub enum Command {
     EditComment,
     /// Starts a new page at the caret, or takes the page break there away.
     PageBreak,
+    /// Hides or shows the section with the caret.
+    Collapse,
+    /// Leaves the selected blocks out of the export, or not.
+    Exclude,
     /// Writes the pages to a PDF file.
     Export,
     /// Shows the pages as they will be printed, or goes back to editing.
@@ -161,6 +165,10 @@ pub const MENUS: [Menu; 5] = [
                     Key::ArrowDown,
                 ),
                 entry(C::DeleteBlocks, "Delete block", CTRL_SHIFT, Key::K),
+            ],
+            &[
+                entry(C::Collapse, "Collapse this section", CTRL_ALT, Key::H),
+                entry(C::Exclude, "Leave out of the export", CTRL_ALT, Key::L),
             ],
         ],
     },

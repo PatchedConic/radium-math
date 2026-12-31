@@ -72,6 +72,8 @@ pub const PAPER_COLOR: Color32 = Color32::WHITE;
 const SELECTION_COLOR: Color32 = Color32::from_rgba_premultiplied(20, 60, 110, 90);
 const CARET_COLOR: Color32 = Color32::from_rgb(20, 60, 200);
 const HANDLE_COLOR: Color32 = Color32::from_gray(150);
+/// Over a block that is left out of the export, so that it looks faded.
+const EXCLUDED_COLOR: Color32 = Color32::from_rgba_premultiplied(150, 150, 150, 150);
 const MATH_FRAME_COLOR: Color32 = Color32::from_gray(205);
 /// The mark on a name that is defined again (MTH-05). It is small enough to stay
 /// above the math, in the margin of its block.
@@ -176,6 +178,8 @@ pub struct Canvas {
     design: Design,
     /// The top of each block, and the bottom of the last.
     tops: Vec<f32>,
+    /// Which blocks are in a collapsed section. They have no height.
+    hidden: Vec<bool>,
     /// The height of the visible area.
     window_height: f32,
     preedit: Option<Preedit>,
@@ -209,6 +213,7 @@ impl Canvas {
             heights: HashMap::new(),
             design: Design::default(),
             tops: Vec::new(),
+            hidden: Vec::new(),
             window_height: 0.0,
             preedit: None,
             goal_x: None,
@@ -410,6 +415,11 @@ impl Canvas {
             }
             Command::MoveBlocks { down } => Action::MoveBlocks { down },
             Command::PageBreak => Action::TogglePageBreak,
+            Command::Collapse => match history.state().section() {
+                Some(heading) => Action::ToggleCollapsed(heading),
+                None => return true,
+            },
+            Command::Exclude => Action::SetExcluded(!history.state().is_excluded()),
             Command::DeleteBlocks => Action::DeleteBlocks,
         };
         self.act(history, action);
@@ -451,8 +461,12 @@ impl Canvas {
     fn update_tops(&mut self, state: &State) {
         let mut top = TOP_SPACE;
         self.tops.clear();
-        for block in &state.doc.blocks {
+        self.hidden = state.doc.hidden();
+        for (block, is_hidden) in state.doc.blocks.iter().zip(&self.hidden) {
             self.tops.push(top);
+            if *is_hidden {
+                continue;
+            }
             let height = self.heights.get(&block.id).copied();
             top += height.unwrap_or_else(|| guess_height(&block.kind));
         }
@@ -463,7 +477,12 @@ impl Canvas {
     fn block_at(&self, y: f32) -> usize {
         let last = self.tops.len().saturating_sub(2);
         let tops = &self.tops[..=last];
-        tops.partition_point(|top| *top <= y).saturating_sub(1)
+        let mut block = tops.partition_point(|top| *top <= y).saturating_sub(1);
+        // A collapsed section at the end of the document.
+        while block > 0 && self.hidden[block] {
+            block -= 1;
+        }
+        block
     }
 
     /// The caret position nearest to a place on the page. `x` is in points from
@@ -713,13 +732,9 @@ impl Canvas {
         x: f64,
         direction: Direction,
     ) -> Option<Caret> {
-        let next = match direction {
-            Direction::Up => block.checked_sub(1)?,
-            Direction::Down => block + 1,
-        };
-        if next >= view.state.doc.blocks.len() {
-            return None;
-        }
+        let next = view
+            .state
+            .next_shown(block, matches!(direction, Direction::Down))?;
         let cached = self.layout(view, next);
         let y = match direction {
             Direction::Up => f64::from(cached.height() / ZOOM),
@@ -819,6 +834,7 @@ impl Canvas {
         for &block in &visible {
             let corner = pos2(origin.x, top_of(&self.tops, block));
             self.show_block(ui, &view, block, corner);
+            self.show_marks(ui, &view, block, corner);
             if redefined[block] {
                 // Beside the number of the equation.
                 let is_numbered = view.numbers[block].own.is_some();
@@ -846,9 +862,78 @@ impl Canvas {
         }
         for block in visible {
             self.show_handle(ui, &shown, block, history, origin);
+            self.show_triangle(ui, &shown, block, history, origin);
         }
         self.finish_drag(ui, history, origin);
         shift
+    }
+
+    /// Shows that a block is left out of the export, or that it hides others (STY-05).
+    fn show_marks(&self, ui: &egui::Ui, view: &View, block: usize, corner: Pos2) {
+        let painter = ui.painter();
+        let height = self.tops[block + 1] - self.tops[block];
+        let width = text_width(&self.design);
+        if view.state.doc.blocks[block].is_excluded {
+            let whole = Rect::from_min_size(corner, vec2(width, height));
+            painter.rect_filled(whole, 0.0, EXCLUDED_COLOR);
+            let edge = Stroke::new(2.0, PAGE_END_COLOR);
+            painter.vline(whole.right(), whole.y_range(), edge);
+        }
+        if view.state.doc.blocks[block].is_collapsed {
+            let hidden = self.hidden[block + 1..].iter();
+            let count = hidden.take_while(|is_hidden| **is_hidden).count();
+            let text = match count {
+                1 => "1 block hidden".to_owned(),
+                _ => format!("{count} blocks hidden"),
+            };
+            let at = corner + vec2(width - 4.0, height / 2.0);
+            let font = FontId::proportional(REDEFINED_SIZE);
+            painter.text(at, egui::Align2::RIGHT_CENTER, text, font, REDEFINED_COLOR);
+        }
+    }
+
+    /// The triangle beside a heading. A click hides or shows its section.
+    fn show_triangle(
+        &mut self,
+        ui: &egui::Ui,
+        state: &State,
+        block: usize,
+        history: &mut History,
+        origin: Pos2,
+    ) {
+        let Block {
+            id,
+            is_collapsed,
+            ref kind,
+            ..
+        } = *state.doc.blocks[block];
+        let (top, bottom) = (self.tops[block], self.tops[block + 1]);
+        let band = Rect::from_min_max(
+            pos2(origin.x - GUTTER, origin.y + top),
+            pos2(origin.x + text_width(&self.design), origin.y + bottom),
+        );
+        let is_shown = is_collapsed || ui.rect_contains_pointer(band);
+        if !matches!(kind, BlockKind::Heading { .. }) || !is_shown {
+            return;
+        }
+        let center = pos2(origin.x, band.center().y);
+        let corners = if is_collapsed {
+            [vec2(-3.0, -5.0), vec2(4.0, 0.0), vec2(-3.0, 5.0)]
+        } else {
+            [vec2(-5.0, -3.0), vec2(5.0, -3.0), vec2(0.0, 4.0)]
+        };
+        let corners = corners.map(|corner| center + corner).to_vec();
+        let shape = egui::Shape::convex_polygon(corners, HANDLE_COLOR, Stroke::NONE);
+        ui.painter().add(shape);
+        let area = Rect::from_center_size(center, vec2(HANDLE_WIDTH, 24.0));
+        let response = ui.interact(area, Id::unique(("collapse", id)), Sense::click());
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if response.clicked() {
+            self.act(history, Action::ToggleCollapsed(block));
+            self.take_focus();
+        }
     }
 
     /// Marks where pages end (STY-07): with a dashed line, or with a whole one at a page
@@ -900,7 +985,7 @@ impl Canvas {
     fn measure_some(&mut self, ui: &egui::Ui, view: &View) {
         let start = Instant::now();
         for (index, block) in view.state.doc.blocks.iter().enumerate() {
-            if self.heights.contains_key(&block.id) {
+            if self.hidden[index] || self.heights.contains_key(&block.id) {
                 continue;
             }
             if start.elapsed() > MEASURING_TIME {
@@ -924,7 +1009,7 @@ impl Canvas {
             let shift = self.tops[first] - window.top();
             let above = self.block_at(self.tops[first] - shift.max(0.0) - NEAR);
             let below = self.block_at(window.bottom() + shift.max(0.0) + NEAR);
-            let mut blocks: Vec<usize> = (above..=below).collect();
+            let mut blocks: Vec<usize> = (above..=below).filter(|b| !self.hidden[*b]).collect();
             let focus = view.state.selection.focus.block;
             if !blocks.contains(&focus) {
                 blocks.push(focus);

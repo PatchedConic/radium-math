@@ -66,7 +66,7 @@ impl Export {
             Export::Asking(paged, problems) => {
                 let text = describe(problems);
                 let names = ["Export anyway", "Cancel"];
-                match ask(context, "Export with these problems?", &text, names) {
+                match ask(context, "Export this document?", &text, names) {
                     Some(0) => {
                         *self = Export::Choosing(paged);
                         Step::ChooseFile
@@ -99,6 +99,7 @@ fn describe(problems: Problems) -> String {
         errors,
         failed_checks,
         broken_references,
+        excluded,
     } = problems;
     let count = |count: usize, one: &str, many: &str| match count {
         0 => None,
@@ -117,6 +118,11 @@ fn describe(problems: Problems) -> String {
             "reference that leads nowhere",
             "references that lead nowhere",
         ),
+        count(
+            excluded,
+            "block that is left out",
+            "blocks that are left out",
+        ),
     ];
     let found: Vec<String> = found.into_iter().flatten().collect();
     let list = match found.as_slice() {
@@ -132,6 +138,13 @@ mod tests {
 
     #[test]
     fn exp_01_problems_are_counted_in_words() {
+        let only = |excluded| Problems {
+            excluded,
+            ..Problems::default()
+        };
+        let text = "The document has 1 block that is left out.";
+        assert_eq!(describe(only(1)), text);
+        assert!(describe(only(2)).contains("2 blocks that are left out"));
         for (errors, failed_checks, broken_references, expected) in [
             (1, 0, 0, "1 error or unfinished calculation"),
             (
@@ -152,6 +165,7 @@ mod tests {
                 errors,
                 failed_checks,
                 broken_references,
+                excluded: 0,
             };
             let text = format!("The document has {expected}.");
             assert_eq!(describe(problems), text);

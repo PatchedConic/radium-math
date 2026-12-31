@@ -1,6 +1,8 @@
 //! Copy and paste (EDT-04). What is copied is a list of blocks; `markdown` turns
 //! it into text for the clipboard, and back.
 
+use std::sync::Arc;
+
 use super::{BlockKind, Caret, Covered, MathEdit, Place, State, Text};
 use crate::doc::MAX_BLOCKS;
 use crate::image::{MAX_IMAGE_BYTES, MAX_IMAGES, add_distinct};
@@ -207,7 +209,14 @@ impl State {
         if let Some(first) = new.next() {
             *self.kind_mut(block) = first;
         }
-        let rest: Vec<_> = new.map(|kind| self.doc.new_block(kind)).collect();
+        let is_excluded = self.doc.blocks[block].is_excluded;
+        let add = |kind| {
+            let mut added = self.doc.new_block(kind);
+            // Half of a text is not left out alone.
+            Arc::make_mut(&mut added).is_excluded = is_excluded;
+            added
+        };
+        let rest: Vec<_> = new.map(add).collect();
         self.doc.blocks.splice(block + 1..block + 1, rest);
         let caret = self.valid(end);
         self.place_caret(caret);

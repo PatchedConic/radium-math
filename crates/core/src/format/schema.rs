@@ -160,7 +160,8 @@ struct Numbers {
     notation: Notation,
 }
 
-/// `page_break` puts a block at the top of a page. Since version 3.
+/// `page_break` puts a block at the top of a page, and `excluded` leaves it out of the
+/// export. Since version 3.
 #[derive(Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -173,6 +174,11 @@ enum Block {
         id: u64,
         #[serde(default, skip_serializing_if = "is_off")]
         page_break: bool,
+        #[serde(default, skip_serializing_if = "is_off")]
+        excluded: bool,
+        /// Since version 3.
+        #[serde(default, skip_serializing_if = "is_off")]
+        collapsed: bool,
         level: u8,
         text: Vec<Run>,
     },
@@ -180,12 +186,16 @@ enum Block {
         id: u64,
         #[serde(default, skip_serializing_if = "is_off")]
         page_break: bool,
+        #[serde(default, skip_serializing_if = "is_off")]
+        excluded: bool,
         text: Vec<Run>,
     },
     ListItem {
         id: u64,
         #[serde(default, skip_serializing_if = "is_off")]
         page_break: bool,
+        #[serde(default, skip_serializing_if = "is_off")]
+        excluded: bool,
         ordered: bool,
         depth: u8,
         text: Vec<Run>,
@@ -195,6 +205,8 @@ enum Block {
         id: u64,
         #[serde(default, skip_serializing_if = "is_off")]
         page_break: bool,
+        #[serde(default, skip_serializing_if = "is_off")]
+        excluded: bool,
         math: String,
         /// Left out when the format of the document applies. Since version 2.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,6 +226,8 @@ enum Block {
         id: u64,
         #[serde(default, skip_serializing_if = "is_off")]
         page_break: bool,
+        #[serde(default, skip_serializing_if = "is_off")]
+        excluded: bool,
         /// The name of its file in `assets`.
         file: String,
         /// In percent of the width of the text.
@@ -489,16 +503,20 @@ fn read_numbers(numbers: Numbers) -> Result<NumberFormat, FileError> {
 fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block {
     let id = block.id.0;
     let page_break = block.starts_page;
+    let excluded = block.is_excluded;
     match &block.kind {
         BlockKind::Heading { level, text } => Block::Heading {
             id,
             page_break,
+            excluded,
+            collapsed: block.is_collapsed,
             level: *level,
             text: write_text(text),
         },
         BlockKind::Paragraph(text) => Block::Paragraph {
             id,
             page_break,
+            excluded,
             text: write_text(text),
         },
         BlockKind::ListItem {
@@ -508,6 +526,7 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
         } => Block::ListItem {
             id,
             page_break,
+            excluded,
             ordered: *ordered,
             depth: *depth,
             text: write_text(text),
@@ -519,6 +538,7 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
         } => Block::Math {
             id,
             page_break,
+            excluded,
             math: row.to_string(),
             numbers: style.numbers.map(write_numbers),
             show_work: style.show_work,
@@ -534,6 +554,7 @@ fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block
             Block::Image {
                 id,
                 page_break,
+                excluded,
                 file: file.map(|(name, _)| name.clone()).unwrap_or_default(),
                 width: style.width,
                 align: match style.align {
@@ -666,10 +687,13 @@ impl Document {
 }
 
 fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Block, FileError> {
-    let (id, starts_page, kind) = match block {
+    let mut is_collapsed = false;
+    let (id, starts_page, is_excluded, kind) = match block {
         Block::Heading {
             id,
             page_break,
+            excluded,
+            collapsed,
             level,
             text,
         } => {
@@ -677,16 +701,24 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 return damaged(format!("the level of heading {id} is not valid"));
             }
             let text = read_text(id, text)?;
-            (id, page_break, BlockKind::Heading { level, text })
+            is_collapsed = collapsed;
+            (id, page_break, excluded, BlockKind::Heading { level, text })
         }
         Block::Paragraph {
             id,
             page_break,
+            excluded,
             text,
-        } => (id, page_break, BlockKind::Paragraph(read_text(id, text)?)),
+        } => (
+            id,
+            page_break,
+            excluded,
+            BlockKind::Paragraph(read_text(id, text)?),
+        ),
         Block::ListItem {
             id,
             page_break,
+            excluded,
             ordered,
             depth,
             text,
@@ -700,11 +732,12 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 depth,
                 text,
             };
-            (id, page_break, kind)
+            (id, page_break, excluded, kind)
         }
         Block::Math {
             id,
             page_break,
+            excluded,
             math,
             numbers,
             show_work,
@@ -728,11 +761,12 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 style,
                 comment,
             };
-            (id, page_break, kind)
+            (id, page_break, excluded, kind)
         }
         Block::Image {
             id,
             page_break,
+            excluded,
             file,
             width,
             align,
@@ -754,13 +788,15 @@ fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Bl
                 style: ImageStyle { width, align },
                 caption: read_text(id, caption)?,
             };
-            (id, page_break, kind)
+            (id, page_break, excluded, kind)
         }
     };
     let id = BlockId(id);
     Ok(doc::Block {
         id,
         starts_page,
+        is_collapsed,
+        is_excluded,
         kind,
     })
 }

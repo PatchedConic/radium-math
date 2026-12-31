@@ -50,6 +50,8 @@ pub struct Problems {
     /// References to something that has no number. They are not outcomes, so `of` does not
     /// count them.
     pub broken_references: usize,
+    /// Blocks that are left out of the export (STY-05). `of` does not count these either.
+    pub excluded: usize,
 }
 
 impl Problems {
@@ -137,6 +139,7 @@ mod tests {
             errors: 4,
             failed_checks: 1,
             broken_references: 0,
+            excluded: 0,
         };
         assert_eq!(Problems::of(&outcomes), expected);
         assert_eq!(Problems::of(&outcomes[..1]), Problems::default());

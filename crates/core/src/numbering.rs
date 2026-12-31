@@ -46,8 +46,12 @@ impl Counter {
     }
 
     /// The number drawn with a block, and the text of a reference to it.
-    fn count(&mut self, kind: &BlockKind) -> Option<(String, String)> {
-        match kind {
+    fn count(&mut self, block: &Block) -> Option<(String, String)> {
+        // No number may be missing in the export.
+        if block.is_excluded {
+            return None;
+        }
+        match &block.kind {
             BlockKind::Heading { level, .. } => {
                 let depth = usize::from(level.checked_sub(self.numbering.sections?)?);
                 *self.sections.get_mut(depth)? += 1;
@@ -86,7 +90,7 @@ pub fn numbers(doc: &Document) -> Vec<Numbers> {
     let mut found: Vec<Numbers> = Vec::with_capacity(doc.blocks.len());
     for (block, item) in doc.blocks.iter().zip(doc.list_numbers()) {
         let mut own = item.map(|number| format!("{number}."));
-        if let Some((number, name)) = counter.count(&block.kind) {
+        if let Some((number, name)) = counter.count(block) {
             own = Some(number);
             names.insert(block.id, name);
         }
@@ -105,7 +109,7 @@ pub fn numbers(doc: &Document) -> Vec<Numbers> {
 pub fn targets(doc: &Document) -> Vec<Target> {
     let mut counter = Counter::new(doc.design.numbering);
     let target = |block: &std::sync::Arc<Block>| {
-        let (_, name) = counter.count(&block.kind)?;
+        let (_, name) = counter.count(block)?;
         let text = match (block.kind.text(), block.kind.math()) {
             (Some(text), _) => text.to_string().replace(OBJECT, "…"),
             (None, Some(row)) => row.to_string(),
@@ -117,10 +121,12 @@ pub fn targets(doc: &Document) -> Vec<Target> {
     doc.blocks.iter().filter_map(target).collect()
 }
 
-/// How many references show no number.
+/// How many references in the export show no number.
 pub fn broken_references(doc: &Document) -> usize {
     let numbers = numbers(doc);
-    let references = numbers.iter().flat_map(|numbers| &numbers.references);
+    let exported = doc.blocks.iter().zip(&numbers);
+    let exported = exported.filter(|(block, _)| !block.is_excluded);
+    let references = exported.flat_map(|(_, numbers)| &numbers.references);
     references.filter(|(_, name)| name.is_none()).count()
 }
 

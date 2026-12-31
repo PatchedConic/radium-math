@@ -42,6 +42,10 @@ pub struct Block {
     pub id: BlockId,
     /// Whether there is a page break above it. The first block does not need one.
     pub starts_page: bool,
+    /// Hides what is below a heading, but only in the editor (STY-05).
+    pub is_collapsed: bool,
+    /// Is calculated, but is not on the pages (STY-05).
+    pub is_excluded: bool,
     pub kind: BlockKind,
 }
 
@@ -269,6 +273,8 @@ impl Document {
         Arc::new(Block {
             id,
             starts_page: false,
+            is_collapsed: false,
+            is_excluded: false,
             kind,
         })
     }
@@ -300,12 +306,31 @@ impl Document {
         blocks.into_iter().zip(images).collect()
     }
 
+    /// Whether a collapsed heading above hides each block. A section ends at the next
+    /// heading that is not deeper.
+    pub fn hidden(&self) -> Vec<bool> {
+        let mut closed: Option<u8> = None;
+        let hidden = self.blocks.iter().map(|block| {
+            if let BlockKind::Heading { level, .. } = block.kind {
+                closed = closed.filter(|closed| level > *closed);
+                if closed.is_none() && block.is_collapsed {
+                    closed = Some(level);
+                    return false;
+                }
+            }
+            closed.is_some()
+        });
+        hidden.collect()
+    }
+
     /// The number of each numbered list item, and `None` for other blocks. A
     /// list ends at the first block that is not an item. Deeper items do not end
-    /// it, but shallower ones do, and so does a bullet at the same depth.
+    /// it, but shallower ones do, and so does a bullet at the same depth. Blocks that are
+    /// left out of the export do not count, so that no number is missing there.
     pub fn list_numbers(&self) -> Vec<Option<u32>> {
         let mut counts: Vec<u32> = Vec::new();
         let numbers = self.blocks.iter().map(|block| match &block.kind {
+            _ if block.is_excluded => None,
             BlockKind::ListItem { ordered, depth, .. } => {
                 counts.resize(usize::from(*depth) + 1, 0);
                 let count = counts.last_mut()?;
@@ -663,6 +688,8 @@ mod tests {
         let block = |id| Block {
             id: BlockId(id),
             starts_page: false,
+            is_collapsed: false,
+            is_excluded: false,
             kind: BlockKind::default(),
         };
         let saved = |ids: &[u64], next| {

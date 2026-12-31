@@ -6,7 +6,7 @@
 use radium_core::design::Design;
 use radium_core::doc::{BlockKind, Text};
 use radium_core::info::Info;
-use typst::foundations::Smart;
+use typst::foundations::{Content, Smart};
 use typst::layout::{Abs, Axes, Frame, FrameItem, GroupItem, Point, Ratio, Size, Transform};
 use typst::model::DocumentInfo;
 use typst_layout::{Page, PagedDocument};
@@ -14,7 +14,7 @@ use typst_pdf::PdfOptions;
 
 use crate::block::{BlockContent, Positions, contain, typeset_block};
 use crate::image;
-use crate::page::MARGIN;
+use crate::page::{MARGIN, typeset};
 use crate::picture::Picture;
 use crate::surround::Lines;
 
@@ -174,6 +174,13 @@ impl Pages {
             writer.add(index, block);
         }
         let mut pages = writer.pages;
+        // Everything can be left out. A PDF needs a page all the same.
+        if pages.is_empty() {
+            let mut page = typeset(Content::empty(), None, &design.theme)?;
+            let (width, height) = pages.size;
+            page.frame = Frame::hard(Size::new(Abs::pt(width), Abs::pt(height)));
+            pages.pages.push(page);
+        }
         // Only now it is known how many there are.
         let count = pages.len();
         let mut lines = Lines::new(design, info);
