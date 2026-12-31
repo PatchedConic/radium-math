@@ -194,8 +194,33 @@ const MAX_ROOT_STEPS: usize = 2000;
 const ZERO_ROOT: f64 = 1e-30;
 
 /// Beside a root, a function is small compared with its values at the ends of
-/// the interval. If it is larger than this share of them, it jumps instead.
+/// the interval. If it is larger than this share of them, it may jump instead.
 const JUMP: f64 = 1e-6;
+
+/// True if `f` jumps between `b` and `c`, which are next to each other, and does not
+/// just rise steeply there, as the cube root of x does at 0. A steep function is much
+/// larger a little further away on both sides. One that jumps is about the same
+/// there, and one that is infinite is smaller.
+fn jumps(
+    f: &mut Function,
+    b: (f64, f64),
+    c: (f64, f64),
+    ends: [f64; 2],
+) -> Result<bool, MathError> {
+    let ((b, fb), (c, fc)) = (b, c);
+    let whole = (ends[1] - ends[0]).abs();
+    // Far from the root beside the distance of `b` and `c`, and close beside the
+    // whole interval.
+    let distance = (whole * (c - b).abs()).sqrt();
+    let (low, high) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+    let away = distance.copysign(b - c);
+    for (x, y, away) in [(b, fb, away), (c, fc, -away)] {
+        if f((x + away).clamp(low, high))?.abs() < 2.0 * y.abs() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 
 /// A place between `from` and `to` where `f` is zero, by Brent's method: a line
 /// or curve through the last places gives the next one, and halving the interval
@@ -237,7 +262,8 @@ pub fn root(f: &mut Function, from: f64, to: f64) -> Result<f64, MathError> {
         let smallest = 2.0 * f64::EPSILON * b.abs() + nearly_zero / 2.0;
         let to_middle = (c - b) / 2.0;
         if fb == 0.0 || to_middle.abs() <= smallest {
-            if fb.abs() > JUMP * largest {
+            let is_large = fb.abs() > JUMP * largest;
+            if is_large && jumps(f, (b, fb), (c, fc), [from, to])? {
                 return failed(
                     "The function changes its sign here without being zero: it jumps, or is \
                      infinite. Choose an interval without that place.",
@@ -393,6 +419,12 @@ mod tests {
             ((|x| x * x + 1.0) as fn(f64) -> f64, "same sign"),
             (|x| 1.0 / (x - 0.3), "jumps, or is infinite"),
             (|x| (x - 0.3).signum(), "jumps, or is infinite"),
+            (|x| 1.0 / (x - 0.3).cbrt(), "jumps, or is infinite"),
+            (
+                |x| x - 0.3 + 0.01 * (x - 0.3).signum(),
+                "jumps, or is infinite",
+            ),
+            (|x| (x - 0.3).signum() * (1.0 + x), "jumps, or is infinite"),
         ] {
             let error = solve(f, 0.0, 1.0).unwrap_err();
             assert_eq!(error.code, ErrorCode::NoConvergence);
@@ -410,6 +442,23 @@ mod tests {
             let exact = |x: f64| a * x.powi(3) / 3.0 + b * x;
             let scale = a.abs() * (from.abs().powi(3) + to.abs().powi(3)) + b.abs() * 20.0 + 1e-3;
             prop_assert!((value - (exact(to) - exact(from))).abs() <= 1e-13 * scale);
+        }
+
+        /// Such a function is still far from zero at the numbers next to its root.
+        #[test]
+        fn mth_16_a_root_where_the_function_is_steep_is_found(
+            x in 0.001f64..0.999, index in 2i32..8, scale in 1e-6f64..1e6,
+        ) {
+            let power = 1.0 / f64::from(index);
+            let f = |t: f64| scale * (t - x).abs().powf(power).copysign(t - x);
+            let found = root(&mut |t| Ok(f(t)), 0.0, 1.0);
+            prop_assert!(found.is_ok_and(|found| (found - x).abs() <= 1e-15), "{x} {index}");
+        }
+
+        #[test]
+        fn mth_16_a_jump_is_no_root(x in 0.001f64..0.999, slope in -1f64..1.0) {
+            let f = |t: f64| (1.0 + slope * (t - x)).copysign(t - x);
+            prop_assert!(root(&mut |t| Ok(f(t)), 0.0, 1.0).is_err());
         }
 
         #[test]
