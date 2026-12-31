@@ -193,6 +193,9 @@ fn parse_target(nodes: &[MathNode]) -> Parsed<(Name, Vec<Name>)> {
             }
         }
     }
+    if name == ROOT && !params.is_empty() {
+        return syntax("root is the function that finds roots. Choose another name.");
+    }
     if parser.peek().is_some() {
         return syntax("Before := there must be only a name, or a name with parameters.");
     }
@@ -325,6 +328,10 @@ impl<'a> Parser<'a> {
                     }
                 } else if let Some(MathNode::Paren(args)) = self.peek() {
                     self.at += 1;
+                    if name == ROOT {
+                        let root = parse_root(args)?;
+                        return self.end_of_factor(root);
+                    }
                     let args = parse_args(args)?;
                     let function = name;
                     self.power(Expr::Call { function, args })?
@@ -357,14 +364,8 @@ impl<'a> Parser<'a> {
                 body,
             } => {
                 self.at += 1;
-                let mut name = Parser {
-                    nodes: &var.0,
-                    at: 0,
-                };
-                let var = match name.plain_name()? {
-                    Some(var) if name.peek().is_none() => var,
-                    _ => return syntax("A sum or integral needs the name of its variable."),
-                };
+                let var =
+                    parse_variable(&var.0, "A sum or integral needs the name of its variable.")?;
                 Expr::Big {
                     op: *op,
                     var,
@@ -375,6 +376,10 @@ impl<'a> Parser<'a> {
             }
             MathNode::Script { .. } | MathNode::Unit(_) => return self.unexpected(),
         };
+        self.end_of_factor(expr)
+    }
+
+    fn end_of_factor(&self, expr: Expr) -> Parsed<Expr> {
         // What may follow a factor is an operator, or the end of the row.
         let ends = self.peek().is_none();
         if ends || matches!(self.peek_char(), Some('+' | '-' | '*' | '·' | '×')) {
@@ -521,6 +526,38 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// The name of the function that finds roots. It is no ordinary function, because
+/// its second argument is the name of a variable and not a value.
+const ROOT: &str = "root";
+
+/// The arguments of `root(f, x, a, b)`.
+fn parse_root(row: &MathRow) -> Parsed<Expr> {
+    let args: Vec<_> = row.0.split(|node| node.is_char(',')).collect();
+    let [body, var, from, to] = args.as_slice() else {
+        return syntax(
+            "root needs four parts, as in root(x^2-2, x, 0, 5): what must be zero, its variable, \
+             and the two ends of the interval to search.",
+        );
+    };
+    Ok(Expr::Solve {
+        body: Box::new(parse_sum(body)?),
+        var: parse_variable(
+            var,
+            "The second part of root must be the name of a variable.",
+        )?,
+        from: Box::new(parse_sum(from)?),
+        to: Box::new(parse_sum(to)?),
+    })
+}
+
+fn parse_variable(nodes: &[MathNode], problem: &str) -> Parsed<Name> {
+    let mut parser = Parser { nodes, at: 0 };
+    match parser.plain_name()? {
+        Some(name) if parser.peek().is_none() => Ok(name),
+        _ => syntax(problem),
+    }
+}
+
 fn parse_args(row: &MathRow) -> Parsed<Vec<Expr>> {
     row.0
         .split(|node| node.is_char(','))
@@ -657,6 +694,15 @@ mod tests {
                 let parts = [from, to, body].map(|part| show(part)).join(" ");
                 format!("({} {var} {parts})", op.symbol())
             }
+            Expr::Solve {
+                body,
+                var,
+                from,
+                to,
+            } => {
+                let parts = [from, to, body].map(|part| show(part)).join(" ");
+                format!("(root of {var} {parts})")
+            }
         }
     }
 
@@ -685,6 +731,10 @@ mod tests {
             ("sin(x)^2", "(pow sin(x) 2)"),
             ("∑(i;1;n;i)", "(∑ i 1 n i)"),
             ("∫(x;0;L;x)", "(∫ x 0 L x)"),
+            (
+                "2*root(x^2-2,x,0,5)",
+                "(mul 2 (root of x 0 5 (sum +(pow x 2) -2)))",
+            ),
         ] {
             assert_eq!(shape(text), expected, "{text}");
         }
@@ -788,6 +838,10 @@ mod tests {
             ("^2=", "parentheses around"),
             ("∑(1;1;2;i)=", "name of its variable"),
             ("a<b<c", "does not belong"),
+            ("root(x,x,0)=", "four parts"),
+            ("root(x,2,0,1)=", "name of a variable"),
+            ("root(x,x,0,1)y=", "Type *"),
+            ("root(x):=x", "Choose another name"),
             ("a:b=", "does not belong"),
         ] {
             assert!(message(text).contains(part), "{text}: {}", message(text));

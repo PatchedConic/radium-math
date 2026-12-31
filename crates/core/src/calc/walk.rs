@@ -160,8 +160,12 @@ fn walk(
         let result = match &entry.result {
             Some(result) if unchanged => result.clone(),
             _ => {
-                let mut reads = Vec::new();
+                let mut reads: Vec<(Symbol, Read)> = Vec::new();
                 let mut read = |name: &Symbol| {
+                    // An integral asks for the same names many times.
+                    if let Some((_, found)) = reads.iter().find(|(read, _)| read == name) {
+                        return found.clone();
+                    }
                     let found = look_up(name);
                     reads.push((name.clone(), found.clone()));
                     found
@@ -694,6 +698,30 @@ mod tests {
         let retried = rerun(&mut calculator, &lines, UNLIMITED).unwrap();
         assert_eq!(retried.evaluated, ids(&[0, 1]));
         assert_eq!(retried.results[1], number(21.0));
+    }
+
+    #[test]
+    fn sec_04_endless_sums_and_integrals_time_out() {
+        let now = Cell::new(0);
+        let time = || {
+            now.set(now.get() + 1);
+            Duration::from_millis(now.get())
+        };
+        let control = Control {
+            time: &time,
+            ..UNLIMITED
+        };
+        let lines = [
+            "∑(i;1;1e15;i)=",
+            "∫(x;0;1;∫(y;0;1;∫(z;0;1;x*y*z)))=",
+            "f(x):=∑(i;1;1e15;i)",
+            "f(1)=",
+        ];
+        let results = rerun(&mut Calculator::default(), &lines, control);
+        let results = results.unwrap().results;
+        for index in [0, 1, 3] {
+            assert_error(&results[index], ErrorCode::TimedOut, "longer than 5 s");
+        }
     }
 
     #[test]

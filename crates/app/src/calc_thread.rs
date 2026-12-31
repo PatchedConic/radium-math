@@ -343,6 +343,15 @@ mod tests {
         let mut lines = vec![format!("f_0(x):={}", body("x"))];
         lines.extend((1..20).map(|i| format!("f_{i}(x):={}", body(&format!("f_{}(x)", i - 1)))));
         lines.extend((0..20).map(|i| format!("f_{i}(1)=")));
+        // Sums inside each other take more stack for each step.
+        lines.push(format!("{}1{}=", "∑(i;1;1;".repeat(60), ")".repeat(60)));
+        lines.push(format!(
+            "g(x):={}x{}",
+            "∑(i;1;1;".repeat(60),
+            ")".repeat(60)
+        ));
+        lines.extend((0..30).map(|_| "h(x):=g(g(x))".to_owned()));
+        lines.push("∫(x;0;1;h(root(t-f_0(x),t,-1e99,1e99)))=".to_owned());
         let lines: Vec<_> = lines.iter().map(String::as_str).collect();
         let mut calc = CalcThread::new(&egui::Context::default());
         let shown = settled(&mut calc, &doc(&lines));

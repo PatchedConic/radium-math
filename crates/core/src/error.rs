@@ -21,8 +21,8 @@ pub enum ErrorCode {
     Temperature,
     /// No finite real value, such as 1/0.
     Undefined,
-    /// Planned for a later version of the app.
-    NotSupported,
+    /// A numeric method found no result it can trust (MTH-16).
+    NoConvergence,
     /// Uses a name whose definition failed.
     Blocked,
     /// Took longer than the time limit (SEC-04).

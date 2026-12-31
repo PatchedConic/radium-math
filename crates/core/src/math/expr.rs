@@ -66,6 +66,13 @@ pub enum Expr {
         to: Box<Expr>,
         body: Box<Expr>,
     },
+    /// `root(body, var, from, to)`: where `body` is zero (MTH-16).
+    Solve {
+        body: Box<Expr>,
+        var: Name,
+        from: Box<Expr>,
+        to: Box<Expr>,
+    },
 }
 
 /// One part of a sum, added or subtracted.
@@ -169,6 +176,12 @@ impl Expr {
                 from,
                 to,
                 body,
+            }
+            | Expr::Solve {
+                body,
+                var,
+                from,
+                to,
             } => {
                 from.collect_symbols(bound, found);
                 to.collect_symbols(bound, found);
@@ -203,7 +216,8 @@ impl Expr {
             | Expr::Product(_)
             | Expr::Power { .. }
             | Expr::Root { .. }
-            | Expr::Big { .. } => None,
+            | Expr::Big { .. }
+            | Expr::Solve { .. } => None,
         }
     }
 }

@@ -1,0 +1,31 @@
+# Source: written by Claude for Radium Math, 2026-12-30; not from a past analysis.
+# Expected values: exact by hand where that is possible, and otherwise 50-digit
+# decimal arithmetic in Python (series and bisection), separate from the app.
+
+# A cantilever with the load w(x) = w_0*(1 - x^2/L^2). By hand, the shear force
+# at the wall is 2/3*w_0*L and the moment of the load about the tip is 5/12*w_0*L^2.
+L:=3{m}
+w_0:=4{kN/m}
+w(x):=w_0*(1-(x^2)/(L^2))
+∫(x;0{m};L;w(x))= => 8{kN}
+∫(x;0{m};L;w(x)*(L-x))= => 15{kN*m}
+
+# Heat to warm steel, whose specific heat rises with temperature:
+# 450*480 + 0.28*480^2/2.
+c(T):=450{J/(kg*K)}+0.28{J/(kg*K^2)}*(T-20{°C})
+∫(T;20{°C};500{°C};c(T))= => 248256{J/kg}
+
+# The integral of a bell curve, and a sum of 1000 terms.
+∫(x;0;2;exp(-x^2))= => 0.88208139076242167996748103591
+∑(i;1;1000;1/(i^2))= => 1.6439345666815598031390580238
+
+# The friction factor of a rough pipe, from the Colebrook equation.
+Re:=100000
+k_r:=0.00046
+g(f):=1/(√(f))+2*log((k_r)/3.7+2.51/(Re*√(f)))
+root(g(f),f,0.001,0.1)= => 0.020162032044414756256113208663
+
+# Units defined here: a tensile specimen of 8 plies.
+1{ply}:=0.005{in}
+t:=8{ply}
+(1200{lbf})/(1.5{in}*t)= => 20000{psi}

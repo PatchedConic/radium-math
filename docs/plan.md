@@ -1,6 +1,6 @@
 # Radium Math: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T4
+Dec 30, 2026 · Isaiah Ware · Status: M4 in progress · Next task: M4-T5
 
 **Abstract.** Radium Math is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -68,7 +68,7 @@ flowchart TB
 | M1 Editor spike | A go or fall-back decision on the editor | None |
 | M2 Calculation | Correct answers with units, checked against 10 worked problems; no window yet | None left: Q11, Q12, Q15 and the time limit in Q9 are settled |
 | M3 Editor and files | **The first version you can use:** write, calculate, save and reopen | None left |
-| M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention), Q13 (convergence tolerance) |
+| M4 Engineering completeness | One of your past analyses, rewritten in the app | Q6 (show-work convention) |
 | M5 Report quality | That analysis as a PDF fit to hand to a checker | None |
 | M6 Release | v1.0.0, portable on all three operating systems | Q9 (reference machine), Q10 (macOS versions) |
 | v2 | Plots, spreadsheet tables, vectors and matrices, equation systems and optimization, parameter sweeps, shared libraries, CSV and Excel import | To be planned after v1 |
@@ -332,14 +332,13 @@ These features are deferred or dropped.
 
 ## 8. Open questions
 
-These questions are still open; none blocks M3. The change log (Section 23) records when each of the others was settled.
+These questions are still open. The change log (Section 23) records when each of the others was settled.
 
 | ID | Question | Options | Recommendation | Needed by |
 | --- | --- | --- | --- | --- |
 | Q6 | Show-work convention | Which values are substituted (inputs only, or intermediates too), and whether units show at each step | Decide from your own reports | M4-T5 |
 | Q9 | Reference machine for speed targets | Which computer the PRF numbers are judged on | To be chosen | M6-T2 |
 | Q10 | macOS coverage | Which versions | Apple Silicon, current plus previous two | M6-T5 |
-| Q13 | Convergence tolerance for integrals and root finding (MTH-16, numeric methods that never fail silently) | One fixed tolerance, or adjustable per region | Fixed at 1e-12 relative, to match ACC-02 (verification suite). Scale integrals by ∫\|f\| dx, where f is the integrand, and roots by the search interval, so that answers near zero still converge | M4-T4 |
 
 ## 9. Verification
 
@@ -656,7 +655,13 @@ The engine walks regions once, top to bottom, and recomputes a region only when 
 - **Change detection.** Each region remembers its own input and what it found for each name it read. If these are the same, its result is used again. If a definition is edited but its value stays the same, nothing below it is evaluated again.
 - **Errors.** A failed definition enters the scope marked failed. Regions that use it show as blocked, never with a stale value (MTH-12, errors in plain language). Each names the block with the original error, not the nearest one in the chain. A definition with a syntax error also blocks its name, so an earlier value cannot take its place.
 - **Functions** (MTH-08, user-defined functions). `f(x):=…` captures what its body uses at the place of the definition, so a later definition of the same name does not change `f`, and a function cannot call itself. An unknown name is reported at the definition. Units are checked at every call, and an error there starts with "In f:".
-- **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error; tolerances are Q13.
+- **Numeric methods** (MTH-16, integrals, sums and roots). Integrals use adaptive quadrature, which refines the interval where the error is largest. Roots use Brent's method, which keeps the root bracketed throughout. Failing to converge is an error. The code is in `calc/numeric.rs`.
+  - **Decision, 2026-12-30 (was Q13):** the tolerance is fixed at 1e-12. For an integral it is relative to ∫|f| dx, where f is the integrand. For a root it is relative to the root itself, and in practice as exact as an `f64` allows.
+  - **Rationale:** a root measured against its search interval, as first planned, would lose accuracy when it is much smaller than the interval.
+  - **Roots** are written `root(f, x, a, b)`, where f must have different signs at a and b. A function that jumps over zero, or is infinite there, has no root and gives an error. With several roots in the interval, one of them is found.
+  - **Limits** in °C or °F make the variable a temperature too, and dx then counts as a difference in K.
+  - **Accepted gap:** an integral is judged from samples, at least 168 of them. A peak much narrower than their spacing can be missed without an error.
+  - **Revisit if** a real analysis needs infinite limits, a looser tolerance, or has such a peak.
 - **Time limit** (SEC-04, per-region limit). Evaluation runs on its own thread (PRF-04, UI never blocked). Every step of the evaluator checks a deadline and a "newer edit arrived" flag, so a slow region ends as a timeout error. A timeout is not remembered, so the region is tried again at the next calculation. The app passes in the clock, because tests need one they control. The limit is 5 s per region (decided 2026-12-25, was part of Q9). Revisit if a real calculation needs longer.
 - **Showing results.** After an edit, the window waits up to 10 ms for new results, so most never flicker. After that, every region from the edit down shows "…" until they arrive, never an old value (MTH-12). A newer edit cancels the calculation in progress.
 - **Size limits** (SEC-05). The parser limits expression size and depth. The evaluator allows 1,000 steps inside each other, counted through all calls, and 64 functions that build on each other. A limit on calls alone is not enough, because each body can be deep. The calculation thread has a 16 MB stack; 1,000 steps need about 5 MB in a debug build.
@@ -688,7 +693,7 @@ Every quantity is held as an SI magnitude plus a dimension, so mixed compatible 
 | abs | Keeps the argument's dimension |
 | ∫ f dx | Dimension of f times dimension of x; limits must match x |
 | sum | Every term has the same dimension |
-| root(f, x, a, b) | Dimension of x; a and b must match x |
+| root(f, x, a, b) | Dimension of x; a and b must match, and f can have any dimension |
 
 **Exponents.** The exponent n is read from the expression tree as an exact fraction, not from an `f64` result, because 1/3 has no exact `f64` value.
 
@@ -983,7 +988,7 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - [x] M4-T1 Full unit library and user-defined units (UNT-05 unit library; UNT-09 user units).
 - [x] M4-T2 Number format per region in the UI (MTH-11 number format). The display unit moved to M3-T12.
 - [x] M4-T3 User-defined functions (MTH-08).
-- [ ] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Needs Q13.
+- [x] M4-T4 Sums, definite integrals and root finding (MTH-16 numeric methods with units). Q13 (tolerance) is settled in Section 14.
 - [ ] M4-T5 Settle Q6, then implement show-work (MTH-10 formula, substituted values, result).
 - [ ] M4-T6 Check regions and summary panel; marking of redefined names (MTH-14 pass/fail with summary; MTH-05 redefinition marked).
 - [ ] M4-T7 Inline math and live values in text (TXT-03 inline math; TXT-04 live values).
@@ -1030,3 +1035,4 @@ Ideas outside the current milestone. Triage at each milestone boundary.
 - 2026-12-30: Reviewed M3 and closed it. Fixed the five gaps listed in its section. No decision changed. The Fedora Wayland test stays open.
 - 2026-12-30: The user approved the plan for M4 and its commits in advance, task by task. M4-T1 defines units in the document as `1 ply := 0.005 in`, and adds the built-in units t, oz, lbmol, Torr, mmHg, inHg, eV to GeV, ha, acre, gpm and cfm.
 - 2026-12-30: File format version 2 covers all of M4, because it only adds optional fields. The rule in Section 17 now asks for a migration function only when older files change their meaning. Approved with the plan for M4.
+- 2026-12-30: Settled Q13 (convergence tolerance): 1e-12, with roots measured against the root itself (Section 14).

@@ -7,10 +7,11 @@ use std::f64::consts::{E, PI};
 use std::sync::Arc;
 
 use super::function::Function;
+use super::numeric::{self, Total};
 use super::quantity::{Quantity, TempKind, not_lost};
 use crate::error::{ErrorCode, MathError};
 use crate::math::expr::{Comparison, Term};
-use crate::math::{Expr, Name, Symbol};
+use crate::math::{BigOp, Expr, Name, Symbol};
 use crate::units::expr::DefinedUnit;
 use crate::units::written::WrittenUnit;
 use crate::units::{Dimension, Exponent, UnitExpr};
@@ -149,10 +150,46 @@ impl Evaluator<'_> {
                 };
                 self.value(body)?.to_exact_power(index.recip())
             }
-            Expr::Big { .. } => Err(MathError::new(
-                ErrorCode::NotSupported,
-                "Sums and integrals are not supported yet.",
-            )),
+            Expr::Big { .. } | Expr::Solve { .. } => self.numeric(expr),
+        }
+    }
+
+    /// Sums, integrals and roots. They are apart from `step` to keep the stack that
+    /// each step needs small.
+    fn numeric(&mut self, expr: &Expr) -> Evaluated {
+        match expr {
+            Expr::Big {
+                op,
+                var,
+                from,
+                to,
+                body,
+            } => {
+                let (from, to) = (self.value(from)?, self.value(to)?);
+                match op {
+                    BigOp::Sum => self.big_sum(var, from, to, body),
+                    BigOp::Integral => self.integral(var, from, to, body),
+                }
+            }
+            Expr::Solve {
+                body,
+                var,
+                from,
+                to,
+            } => {
+                let (from, to) = (self.value(from)?, self.value(to)?);
+                self.root(var, from, to, body)
+            }
+            Expr::Number { .. }
+            | Expr::WithUnit { .. }
+            | Expr::Name(_)
+            | Expr::Call { .. }
+            | Expr::Negate(_)
+            | Expr::Sum(_)
+            | Expr::Product(_)
+            | Expr::Quotient(..)
+            | Expr::Power { .. }
+            | Expr::Root { .. } => self.step(expr),
         }
     }
 
@@ -240,6 +277,78 @@ impl Evaluator<'_> {
         total.map_or_else(|| Quantity::number(0.0), Ok)
     }
 
+    /// The value of `body` where the variable `var` is `at`.
+    fn value_at(&mut self, body: &Expr, var: &str, at: Quantity) -> Evaluated {
+        self.locals.push((var.to_owned(), at));
+        let value = self.value(body);
+        self.locals.pop();
+        value
+    }
+
+    /// The sum of `body` for every whole number between the limits.
+    fn big_sum(&mut self, var: &str, from: Quantity, to: Quantity, body: &Expr) -> Evaluated {
+        let whole = |limit: Quantity| {
+            let limit = near_whole(limit.plain("The limits of a sum must be plain numbers")?);
+            if limit.fract() == 0.0 && limit.abs() <= MAX_WHOLE {
+                Ok(limit)
+            } else {
+                Err(undefined(format!(
+                    "The limits of a sum must be whole numbers. This one is {limit}."
+                )))
+            }
+        };
+        let (from, to) = (whole(from)?, whole(to)?);
+        if to < from {
+            return Err(undefined(
+                "This sum has no terms, because it ends before it starts.",
+            ));
+        }
+        let mut sum = self.value_at(body, var, Quantity::number(from)?)?;
+        let mut total = Total::default();
+        total.add(sum.si);
+        let mut at = from + 1.0;
+        while at <= to {
+            let term = self.value_at(body, var, Quantity::number(at)?)?;
+            // Checks the units and the kind of temperature.
+            sum = sum.plus(&term)?;
+            total.add(term.si);
+            at += 1.0;
+        }
+        let si = total.value();
+        Ok(Quantity { si, ..sum })
+    }
+
+    fn integral(&mut self, var: &str, from: Quantity, to: Quantity, body: &Expr) -> Evaluated {
+        same_scale(&from, &to)?;
+        // Gives the dimension, also if the limits are the same. In the middle,
+        // because the function can be infinite at an end, as 1/√x is.
+        let si = f64::midpoint(from.si, to.si);
+        let first = self.value_at(body, var, Quantity { si, ..from })?;
+        let dim = first.dim.times(&from.dim)?;
+        if from.si == to.si {
+            return Quantity::new(0.0, dim);
+        }
+        let mut f = |x: f64| {
+            let value = self.value_at(body, var, Quantity { si: x, ..from })?;
+            value.not_absolute("integrated")?;
+            Ok(value.si)
+        };
+        let si = numeric::integral(&mut f, from.si, to.si)?;
+        Quantity::new(si, dim)
+    }
+
+    /// Where `body` is zero between two values of its variable.
+    fn root(&mut self, var: &str, from: Quantity, to: Quantity, body: &Expr) -> Evaluated {
+        same_scale(&from, &to)?;
+        let mut f = |x: f64| {
+            let value = self.value_at(body, var, Quantity { si: x, ..from })?;
+            value.not_absolute("compared with zero")?;
+            Ok(value.si)
+        };
+        let si = numeric::root(&mut f, from.si, to.si)?;
+        Ok(Quantity { si, ..from })
+    }
+
     fn power(&mut self, base: &Quantity, exponent: &Expr) -> Evaluated {
         if let Some(exact) = exponent.exact_fraction() {
             return base.to_exact_power(exact?);
@@ -261,6 +370,21 @@ impl Evaluator<'_> {
         not_lost(result, base != 0.0)?;
         Quantity::number(result)
     }
+}
+
+/// Beyond this, not every whole number is an `f64`.
+const MAX_WHOLE: f64 = 9_007_199_254_740_992.0;
+
+/// The ends of an interval must have the same dimension, and mean the same kind
+/// of temperature, which the variable then has too.
+fn same_scale(from: &Quantity, to: &Quantity) -> Result<(), MathError> {
+    from.compare(to)?;
+    if from.temp == to.temp {
+        return Ok(());
+    }
+    let message = "One end of this interval is in °C or °F and the other in K or °R. Write both \
+                   the same way.";
+    Err(MathError::new(ErrorCode::Temperature, message))
 }
 
 fn undefined(message: impl Into<String>) -> MathError {
@@ -619,11 +743,59 @@ mod tests {
         );
         assert_error("sin(1,2)", ErrorCode::Syntax, "takes one argument");
         assert_error("sqrt(1,2)", ErrorCode::Syntax, "takes one argument");
-        assert_error("∑(i;1;3;i)", ErrorCode::NotSupported, "not supported yet");
         assert_eq!(
             extreme("min", &[], Ordering::Less).unwrap_err().code,
             ErrorCode::Syntax
         );
+    }
+
+    #[test]
+    fn mth_16_sums_and_integrals_carry_units() {
+        for (text, si, dim) in [
+            ("∑(i;1;4;i^2)", 30.0, "1"),
+            ("∑(i;1;3;i*L)", 12.0, "m"),
+            ("∑(i;-1;n;1)", 4.0, "1"),
+            ("∑(i;2;2;i)*∑(i;1;2;∑(j;1;i;i*j))", 14.0, "1"),
+            ("∫(x;0{m};L;x)", 2.0, "m^2"),
+            ("∫(x;L;0{m};x)", -2.0, "m^2"),
+            ("∫(x;0{in};L;3{N/m})", 6.0, "kg*m*s^-2"),
+            ("∫(x;L;L;x^2)", 0.0, "m^3"),
+            // The variable hides a definition of the same name.
+            ("∫(L;0;1;L)", 0.5, "1"),
+            ("∫(T;0{°C};100{°C};1)", 100.0, "K"),
+            ("root(x^2-4{m^2},x,0{m},3{m})", 2.0, "m"),
+            ("root(x-L,x,0{m},100{in})", 2.0, "m"),
+        ] {
+            assert_value(text, si, dim);
+        }
+        // Infinite at one end, which only the rule itself must not touch.
+        let value = eval("∫(x;0;1;1/(√(x)))").unwrap().si;
+        assert!((value - 2.0).abs() < 2e-12, "{value}");
+    }
+
+    #[test]
+    fn mth_16_mistakes_in_numeric_methods_are_explained() {
+        use ErrorCode::{Dimension, NoConvergence, Temperature, Undefined, UnknownName};
+        for (text, code, part) in [
+            ("∑(i;1;L;i)", Dimension, "limits of a sum must be plain"),
+            ("∑(i;1;2.5;i)", Undefined, "must be whole numbers"),
+            ("∑(i;3;1;i)", Undefined, "no terms"),
+            ("∑(i;1;3;i)+i", UnknownName, "i is not defined"),
+            ("∑(i;1;2;L^2*i+i)", Dimension, "cannot add"),
+            (
+                "∫(x;0;L;x)",
+                Dimension,
+                "a plain number and a quantity in m",
+            ),
+            ("∫(x;0;1;1/x)", NoConvergence, "does not converge"),
+            ("∫(x;-1;1;ln(x))", Undefined, "ln is not defined"),
+            ("∫(T;0{°C};300{K};1)", Temperature, "the same way"),
+            ("∫(T;0{°C};1{°C};T)", Temperature, "integrated"),
+            ("root(x^2+1,x,0,1)", NoConvergence, "same sign"),
+            ("root(x-1,x,0{m},1{m})", Dimension, "cannot subtract"),
+        ] {
+            assert_error(text, code, part);
+        }
     }
 
     /// `kind` is the meaning of the result: "" for ordinary, "abs" or "diff".
