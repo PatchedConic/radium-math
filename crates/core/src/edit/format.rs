@@ -43,7 +43,7 @@ impl Mark {
     }
 }
 
-/// The kinds of block that hold text.
+/// The kinds of block that are text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextKind {
     Paragraph,
@@ -52,13 +52,13 @@ pub enum TextKind {
 }
 
 impl TextKind {
-    /// `None` for a block without text.
+    /// `None` for math and images.
     pub fn of(kind: &BlockKind) -> Option<TextKind> {
         match kind {
             BlockKind::Paragraph(_) => Some(TextKind::Paragraph),
             BlockKind::Heading { level, .. } => Some(TextKind::Heading(*level)),
             BlockKind::ListItem { ordered, .. } => Some(TextKind::List { ordered: *ordered }),
-            BlockKind::Math { .. } => None,
+            BlockKind::Math { .. } | BlockKind::Image { .. } => None,
         }
     }
 }
@@ -225,7 +225,7 @@ impl State {
     }
 
     /// Makes the selected blocks this kind. If they all are already, they become
-    /// paragraphs. Math blocks do not change.
+    /// paragraphs. Math and images do not change.
     pub(super) fn set_text_kind(&mut self, kind: TextKind) {
         let (first, last) = self.selection.blocks();
         let kinds = (first..=last).filter_map(|i| TextKind::of(&self.doc.blocks[i].kind));
@@ -235,10 +235,17 @@ impl State {
             kind
         };
         for block in first..=last {
+            // An image has a caption, but cannot become text.
+            if TextKind::of(&self.doc.blocks[block].kind).is_none() {
+                continue;
+            }
             let kind = self.kind_mut(block);
             let old_depth = match kind {
                 BlockKind::ListItem { depth, .. } => *depth,
-                BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math { .. } => 0,
+                BlockKind::Heading { .. }
+                | BlockKind::Paragraph(_)
+                | BlockKind::Math { .. }
+                | BlockKind::Image { .. } => 0,
             };
             let Some(text) = kind.text_mut().map(std::mem::take) else {
                 continue;

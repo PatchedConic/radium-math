@@ -82,7 +82,8 @@ fn fil_01_the_feature_tour_opens_and_calculates() {
             }
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
-            | BlockKind::ListItem { text, .. } => {
+            | BlockKind::ListItem { text, .. }
+            | BlockKind::Image { caption: text, .. } => {
                 for run in text.runs() {
                     if run.text == MISTAKES {
                         before_mistakes = Some(blocks.len());

@@ -6,6 +6,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::calc::UnitSystem;
+use crate::image::{ImageData, ImageStyle, add_distinct};
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::NumberFormat;
 
@@ -56,6 +57,13 @@ pub enum BlockKind {
         row: MathRow,
         style: MathStyle,
     },
+    Image {
+        /// Shared, so that copies and undo steps cost no memory.
+        image: Arc<ImageData>,
+        style: ImageStyle,
+        /// Empty if it has none (IMG-02).
+        caption: Text,
+    },
 }
 
 /// How a math block shows its result.
@@ -81,11 +89,13 @@ pub const MAX_HEADING_LEVEL: u8 = 4;
 pub const MAX_LIST_DEPTH: u8 = 8;
 
 impl BlockKind {
+    /// The text that can be edited in it: for an image, its caption.
     pub fn text(&self) -> Option<&Text> {
         match self {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
-            | BlockKind::ListItem { text, .. } => Some(text),
+            | BlockKind::ListItem { text, .. }
+            | BlockKind::Image { caption: text, .. } => Some(text),
             BlockKind::Math { .. } => None,
         }
     }
@@ -94,7 +104,8 @@ impl BlockKind {
         match self {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
-            | BlockKind::ListItem { text, .. } => Some(text),
+            | BlockKind::ListItem { text, .. }
+            | BlockKind::Image { caption: text, .. } => Some(text),
             BlockKind::Math { .. } => None,
         }
     }
@@ -102,36 +113,51 @@ impl BlockKind {
     pub fn math(&self) -> Option<&MathRow> {
         match self {
             BlockKind::Math { row, .. } => Some(row),
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
-                None
-            }
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => None,
         }
     }
 
     pub fn math_mut(&mut self) -> Option<&mut MathRow> {
         match self {
             BlockKind::Math { row, .. } => Some(row),
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
-                None
-            }
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => None,
         }
     }
 
     pub fn math_style(&self) -> Option<&MathStyle> {
         match self {
             BlockKind::Math { style, .. } => Some(style),
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
-                None
-            }
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => None,
         }
     }
 
+    pub fn image(&self) -> Option<(&Arc<ImageData>, &ImageStyle)> {
+        match self {
+            BlockKind::Image { image, style, .. } => Some((image, style)),
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Math { .. } => None,
+        }
+    }
+
+    /// True if nothing is lost without this block. An image never is empty.
     pub fn is_empty(&self) -> bool {
         match self {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
             | BlockKind::ListItem { text, .. } => text.is_empty(),
             BlockKind::Math { row, .. } => row.0.is_empty(),
+            BlockKind::Image { .. } => false,
         }
     }
 }
@@ -201,6 +227,21 @@ impl Document {
         self.blocks.iter().position(|block| block.id == id)
     }
 
+    /// Every different image, with the first block that shows it.
+    pub fn images(&self) -> Vec<(BlockId, &Arc<ImageData>)> {
+        let mut images = Vec::new();
+        let mut blocks = Vec::new();
+        for block in &self.blocks {
+            if let Some((image, _)) = block.kind.image() {
+                add_distinct(&mut images, image);
+                if images.len() > blocks.len() {
+                    blocks.push(block.id);
+                }
+            }
+        }
+        blocks.into_iter().zip(images).collect()
+    }
+
     /// The number of each numbered list item, and `None` for other blocks. A
     /// list ends at the first block that is not an item. Deeper items do not end
     /// it, but shallower ones do, and so does a bullet at the same depth.
@@ -213,7 +254,10 @@ impl Document {
                 *count = if *ordered { *count + 1 } else { 0 };
                 ordered.then_some(*count)
             }
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::Math { .. } => {
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::Math { .. }
+            | BlockKind::Image { .. } => {
                 counts.clear();
                 None
             }

@@ -1,6 +1,6 @@
 # Radium Notebook: Project Plan
 
-Dec 30, 2026 · Isaiah Ware · Status: M4 done · Next task: M5-T1
+Dec 30, 2026 · Isaiah Ware · Status: M5 in progress · Next task: M5-T2
 
 **Abstract.** Radium Notebook is a desktop app for writing engineering calculations as finished reports. Text, images and live math share one page, every result is checked for consistent units, and the document exports to PDF. This plan defines version 1 (v1): what it must do, how it is built, and the order of work.
 
@@ -421,6 +421,7 @@ radium-math/
     core/deny.toml        the only crates core may use
     core/src/
       doc.rs              Document, Block, Text, settings
+      image.rs            image formats, size and place
       markdown.rs         blocks to and from clipboard text
       edit/               Caret, Selection, Action, apply, undo
       math/               editing tree, text syntax, parser, Expr
@@ -431,6 +432,7 @@ radium-math/
     layout/src/
       block.rs            one block: layout_block and Positions
       text.rs, math.rs    text and math to Typst content
+      image.rs            checks images, and puts one above its caption
       positions.rs        caret places in text
       picture.rs          a typeset block and its pixels
       paged.rs            pages, page breaks, PDF
@@ -470,6 +472,7 @@ enum BlockKind {
     Paragraph(Text),
     ListItem { ordered: bool, depth: u8, text: Text },
     Math { row: MathRow, style: MathStyle },
+    Image { image: Arc<ImageData>, style: ImageStyle, caption: Text },
 }
 
 struct MathStyle {
@@ -488,9 +491,11 @@ enum Inline { Math(MathRow), Value(MathRow) }   // the second is a plain name
 - **A math region is one row.** Its text decides its kind: `A:=…` defines, `A:=…=` defines and shows the value, `1{ply}:=…` defines a unit, `…=` evaluates, and a comparison such as `MS≥0` checks. A unit slot after the last `=`, as in `σ={MPa}`, sets the display unit. The parser reports the kind, so it cannot disagree with the text.
 - **Inline math and live values are one character** (TXT-03, TXT-04). The character is U+FFFC, which Unicode reserves for objects in text, and the format of its run says what to draw. The caret, Delete, copying and marks then need no special case. `Text::new` ensures that the character and the format always occur together.
 - **Lists are flat.** Each item is a block with a depth, so every block is a leaf and a caret position never needs a path through nested blocks.
+- **An image keeps the bytes of its file** (IMG-04), shared by all its copies and undo steps. `ImageStyle` is its width, in percent of the text width, and its side.
+- **A caption is edited like any text,** but never joins the text of another block. Backspace in an empty caption deletes the image, and copying with nothing selected copies the image.
 - **IDs are counters,** which is enough for a single user. Pasted blocks get new IDs (FIL-04, stable block IDs).
 - **Undo is snapshots.** Blocks are shared through `Arc` (a reference-counted pointer), so a snapshot copies only a list of pointers. One mechanism covers every block type (EDT-03, undo across all blocks).
-- **Not represented yet,** each added by the task that first uses it: images (M5-T1), theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
+- **Not represented yet,** each added by the task that first uses it: theme and page setup (M5-T2), title and other metadata (M5-T3), page breaks (M5-T5), and collapse and exclude flags (M5-T6).
 
 **Math editing tree.** What the caret moves through mirrors what is on screen.
 
@@ -791,7 +796,8 @@ Untrusted bytes enter in exactly three ways: opening a file, pasting, and import
 | Typst reads files or packages | Our Typst environment (`world.rs`) serves bundled fonts and this document's own images, and refuses everything else | SEC-06 (SVG isolation), SEC-07 (no network) |
 | Runaway calculation | Time, size and depth limits (Section 14) | SEC-04 (time limit), SEC-05 (size limits) |
 | Malicious file | Zip limits on entry count and size; entry names checked against a fixed layout; everything parsed into typed structs before the open document is replaced | SEC-10 (validate first), SEC-11 (zip limits) |
-| Malicious image | Format and pixel limits before decoding | SEC-06 |
+| Malicious image | The format is read from the first bytes, and more than 50 million pixels are refused before decoding. This is checked at import and again at each layout, which covers opened files | SEC-06 |
+| SVG with another image or an SVG bomb inside | An SVG with a `data:` image or XML entities is refused, and so is a compressed one. Typst's SVG reader stops at a fixed number of elements | SEC-06 |
 | SVG that links to another file | Typst rejects URLs and absolute paths but does ask our environment for relative ones, so `world.rs` must refuse them. A hostile SVG in the test corpus covers this | SEC-06 |
 | Hostile paste | Reduced to the model's own block and mark types | SEC-12 (paste reduced) |
 | Panic in layout | `catch_unwind` per block; the block shows an error box and stays editable | REL-02 (failures contained) |
@@ -802,7 +808,7 @@ A document is a `.rmath` zip with a fixed layout, written so that the same docum
 
 ```text
 example.rmath
-  manifest.json     { "format": "radium-math", "schemaVersion": 2, "appVersion": "0.1.0" }
+  manifest.json     { "format": "radium-math", "schemaVersion": 3, "appVersion": "0.1.0" }
   document.json     metadata, settings, theme, page setup, blocks
   assets/7.png      named after the block that first uses the image
 ```
@@ -810,14 +816,14 @@ example.rmath
 - **Our own zip code** (`format/archive.rs`), on bytes in memory. Nothing is compressed, so a small file can never unpack into a huge one (SEC-11, zip limits). The reader accepts only a file that is byte for byte what the writer gives, so other programs can open a document but not repack it.
   - **Decision, 2026-12-26:** write this instead of using the `zip` crate.
   - **Rationale:** `zip` 8.6.0 has 8 security advisories that are fixed only in 9.x, and 9.x brings crates into core that call the operating system. Our code could not reach those faults, but the audit check would have needed 8 exceptions. The format needs only about 100 lines.
-  - **Revisit if** documents with images become too large without compression (M5-T1).
+  - **Images need no compression** (M5-T1): PNG, JPEG and WebP are compressed already. Revisit if documents with large SVG files become too large.
 - **The manifest comes first,** uncompressed, in every version. An older app can then always read the version, whatever follows it (FIL-02).
-- **Limits.** 100 MB for a file, 32 MB for `document.json`, and 100,000 blocks.
+- **Limits.** 100 MB for a file, 32 MB for `document.json`, 100,000 blocks, and 900 images of 64 MB together. An image that does not fit is refused when it is inserted, so that the document can always be saved.
 - **All or nothing** (SEC-10). The file is read into its structs, and every rule of the document model is checked, before the open document is replaced. An unknown field is an error.
-- **Not in version 1 yet:** `assets/`, which comes with images (M5-T1).
+- **Images** are in `assets/` since version 3. Each is stored once, named after the first block that shows it. A file with a missing, unused or wrongly named image is refused.
 - **Readable math.** Math is stored in its text syntax, so diffs are readable.
 - **Separate structs.** The file has its own structs, apart from the in-memory model, so the model can change without changing the format.
-- **Versioning** (FIL-02). Each schema version that changes what older files mean adds one migration function with a golden test (a stored reference with a known correct result). A version that only adds optional fields needs no function, because the new structs read the old files. Version 2, which covers all of M4 (approved 2026-12-30), adds only such fields, with one exception: it uses U+FFFC for inline math. `upgraded_from_1` in `format/schema.rs` removes that character from the text of older files. Newer versions are refused with a message.
+- **Versioning** (FIL-02). Each schema version that changes what older files mean adds one migration function with a golden test (a stored reference with a known correct result). A version that only adds optional fields needs no function, because the new structs read the old files. Version 2, which covers all of M4 (approved 2026-12-30), adds only such fields, with one exception: it uses U+FFFC for inline math. `upgraded_from_1` in `format/schema.rs` removes that character from the text of older files. Version 3 covers all of M5. Newer versions are refused with a message.
 - **Atomic saves** (REL-01). A save writes a temporary file in the same folder, flushes it, reads it back to check it, then renames it over the target. It keeps the permissions of the old file, and follows a link to the file it stands for. A read-only file is not replaced.
 - **Unsaved changes** (EDT-01, open and save). New, Open, Quit and the window's close button ask first. The document counts as changed when it differs from what is in the file, so undoing back to the saved state clears the mark. After "Don't save" and Open, the changes are given up only once a file is chosen, and only if nothing was edited meanwhile.
 - **Opening with the app.** The first argument on the command line is a file to open. Operating systems open a double-clicked document this way, except macOS (M6-T5 packaging).
@@ -1066,8 +1072,12 @@ Written for the WYSIWYG editor. M1 chose it on 2026-12-25.
 - **The date** in headers and the title block is typed by the author. The same document then always gives the same PDF, and no date crate is needed.
 - **Theme fonts:** the present one, and New Computer Modern Sans if its license allows it.
 - **Before an export,** the app says how many errors, failed checks and excluded regions the document has.
+- **Before closing M5,** save a golden file of version 3 with everything M5 adds, as for versions 1 and 2 (FIL-02).
 
-- [ ] M5-T1 Images: insert, paste, caption, resize, align (IMG-01 to IMG-04 images; SEC-06 SVG isolation; EDT-04 image paste).
+- [x] M5-T1 Images: insert, paste, caption, resize, align (IMG-01 to IMG-04 images; SEC-06 SVG isolation; EDT-04 image paste).
+  - **Speed:** in the caption of a photo of 12 million pixels, a keystroke takes 24 ms at most in a release build (PRF-03, ≤ 50 ms). Pasting that photo takes 0.3 s, during which the window waits.
+  - **Accepted gaps:** files cannot be dropped on the window under Wayland, because winit 0.30.13 does not support it. Text in an SVG uses our fonts. Other programs get only the caption of a copied image.
+  - **Not tried yet** in a real window: the file dialog, pasting from another program, and dropping a file.
 - [ ] M5-T2 Themes and page setup (STY-01 paper, orientation, margins; STY-02 document-wide styles).
 - [ ] M5-T3 Headers, footers and title block (STY-03 header and footer fields; STY-06 title block).
 - [ ] M5-T4 Numbering and cross-references (STY-04 equations and sections; IMG-02 figure numbers).

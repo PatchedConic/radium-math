@@ -33,7 +33,7 @@ fn zip_of(files: &[(&str, &str)]) -> Vec<u8> {
 }
 
 const GOOD_MANIFEST: &str =
-    r#"{ "format": "radium-math", "schemaVersion": 2, "appVersion": "0.1.0" }"#;
+    r#"{ "format": "radium-math", "schemaVersion": 3, "appVersion": "0.1.0" }"#;
 
 fn with_document(json: &str) -> Vec<u8> {
     zip_of(&[(MANIFEST, GOOD_MANIFEST), (DOCUMENT, json)])
@@ -192,7 +192,7 @@ fn fil_02_a_file_of_version_2_still_opens() {
 
 #[test]
 fn fil_02_a_newer_version_is_refused_with_its_name() {
-    let manifest = r#"{ "format": "radium-math", "schemaVersion": 3, "appVersion": "3.0\n!",
+    let manifest = r#"{ "format": "radium-math", "schemaVersion": 4, "appVersion": "3.0\n!",
                         "new": [] }"#;
     let bytes = zip_of(&[(MANIFEST, manifest), ("new.bin", "")]);
     let app_version = "3.0".to_owned();
@@ -340,6 +340,112 @@ fn sec_10_a_document_too_large_to_open_is_not_written() {
     let paste: Vec<_> = blocks(MAX_BLOCKS).collect();
     assert!(state.check_paste(&paste).is_err());
     assert_eq!(state.check_paste(&paste[1..]), Ok(()));
+}
+
+fn sample_with_images() -> Document {
+    use crate::image::tests::png;
+    use crate::image::{Align, ImageStyle};
+    let image = |image, width, align, caption| BlockKind::Image {
+        image,
+        style: ImageStyle { width, align },
+        caption: Text::plain(caption),
+    };
+    let svg = Arc::new(ImageData::new(b"<svg/>".to_vec()).unwrap());
+    let kinds = [
+        BlockKind::default(),
+        image(png(b"a"), 50, Align::Left, "The bracket"),
+        image(svg, 100, Align::Center, ""),
+        // The same image again, but not the same memory.
+        image(png(b"a"), 5, Align::Right, ""),
+    ];
+    Document::new(Settings::default(), kinds)
+}
+
+#[test]
+fn img_04_images_are_saved_once_in_the_file() {
+    let doc = sample_with_images();
+    let bytes = write(&doc).unwrap();
+    let entries = archive::read(&bytes, MAX_ENTRIES).unwrap();
+    let names: Vec<_> = entries.iter().map(|entry| entry.name).collect();
+    assert_eq!(names, [MANIFEST, DOCUMENT, "assets/2.png", "assets/3.svg"]);
+    let again = read(&bytes).unwrap();
+    assert_eq!(again, doc);
+    assert_eq!(write(&again).unwrap(), bytes);
+}
+
+#[test]
+fn sec_10_images_that_do_not_fit_the_document_are_refused() {
+    let block = |file: &str, width: u32| {
+        json(&format!(
+            r#"{{ "type": "image", "id": 7, "file": "{file}", "width": {width},
+                  "align": "left", "caption": [] }}"#
+        ))
+    };
+    let file = |json: &str, assets: &[(&str, &str)]| {
+        let mut files = vec![(MANIFEST, GOOD_MANIFEST), (DOCUMENT, json)];
+        files.extend(assets);
+        read(&zip_of(&files))
+    };
+    let good = block("7.svg", 50);
+    assert!(file(&good, &[("assets/7.svg", "<svg/>")]).is_ok());
+    for (json, assets) in [
+        (&good, &[][..]),
+        (&good, &[("assets/7.svg", "<html/>")]),
+        (&good, &[("7.svg", "<svg/>")]),
+        (&good, &[("assets/../7.svg", "<svg/>")]),
+        (
+            &good,
+            &[("assets/7.svg", "<svg/>"), ("assets/8.svg", "<svg />")],
+        ),
+        (
+            &good,
+            &[("assets/7.svg", "<svg/>"), ("assets/7.svg", "<svg/>")],
+        ),
+        (&block("8.svg", 50), &[("assets/8.svg", "<svg/>")]),
+        (&block("7.png", 50), &[("assets/7.png", "<svg/>")]),
+        (&block("7.svg", 4), &[("assets/7.svg", "<svg/>")]),
+        (&block("7.svg", 101), &[("assets/7.svg", "<svg/>")]),
+    ] {
+        let result = file(json, assets);
+        assert!(
+            matches!(result, Err(FileError::Damaged(_))),
+            "{json} {assets:?}"
+        );
+    }
+}
+
+#[test]
+fn sec_11_too_many_images_are_neither_pasted_nor_written() {
+    use crate::image::tests::png;
+    use crate::image::{Align, ImageStyle};
+    let images = |count: usize, size: usize| -> Vec<BlockKind> {
+        let image = |i: usize| {
+            let mut rest = vec![0; size];
+            rest[..8].copy_from_slice(&i.to_le_bytes());
+            BlockKind::Image {
+                image: png(&rest),
+                style: ImageStyle::new(50, Align::Left),
+                caption: Text::default(),
+            }
+        };
+        (0..count).map(image).collect()
+    };
+    let state = State::new(Document::default());
+    let megabyte = 1024 * 1024;
+    for (count, size, is_allowed) in [
+        (MAX_IMAGES, 8, true),
+        (MAX_IMAGES + 1, 8, false),
+        (63, megabyte, true),
+        (65, megabyte, false),
+    ] {
+        let images = images(count, size);
+        assert_eq!(state.check_paste(&images).is_ok(), is_allowed);
+        let doc = Document::new(Settings::default(), images);
+        assert_eq!(write(&doc).is_ok(), is_allowed);
+        // The same images again take no room.
+        let kinds: Vec<_> = doc.blocks.iter().map(|block| block.kind.clone()).collect();
+        assert_eq!(State::new(doc).check_paste(&kinds).is_ok(), is_allowed);
+    }
 }
 
 proptest! {

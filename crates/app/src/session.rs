@@ -64,6 +64,8 @@ pub struct Update {
     /// The history now belongs to another document.
     pub is_replaced: bool,
     pub message: Option<String>,
+    /// The user chose this image to be inserted.
+    pub image: Option<PathBuf>,
 }
 
 impl Session {
@@ -145,6 +147,11 @@ impl Session {
         self.ask(Ask::Save(self.name()))
     }
 
+    /// Asks for an image to insert.
+    pub fn choose_image(&mut self) -> Update {
+        self.ask(Ask::Image)
+    }
+
     /// Opens a file without a dialog, as at the start of the app. If there is no
     /// such file, the document will be saved there.
     pub fn open_path(&mut self, path: PathBuf, history: &mut History) -> Update {
@@ -157,7 +164,7 @@ impl Session {
             Ok(doc) => self.replace(Some(path), doc, history),
             Err(message) => Update {
                 message: Some(message),
-                is_replaced: false,
+                ..Update::default()
             },
         }
     }
@@ -170,7 +177,7 @@ impl Session {
         *history = History::new(State::new(doc));
         Update {
             is_replaced: true,
-            message: None,
+            ..Update::default()
         }
     }
 
@@ -197,7 +204,7 @@ impl Session {
                 }
                 Err(message) => Update {
                     message: Some(message),
-                    is_replaced: false,
+                    ..Update::default()
                 },
             },
             Next::Quit => {
@@ -213,7 +220,7 @@ impl Session {
             self.after_save = None;
             return Update {
                 message: Some("A file dialog is already open, or about to open.".into()),
-                is_replaced: false,
+                ..Update::default()
             };
         }
         self.wanted = Some(ask);
@@ -232,7 +239,7 @@ impl Session {
                 self.after_save = None;
                 Update {
                     message: Some(message),
-                    is_replaced: false,
+                    ..Update::default()
                 }
             }
         }
@@ -298,7 +305,7 @@ impl Session {
         let given_up = self.given_up.take();
         let message = |text: String| Update {
             message: Some(text),
-            is_replaced: false,
+            ..Update::default()
         };
         match (ask, path) {
             (Ask::Open, Some(path)) => {
@@ -324,7 +331,11 @@ impl Session {
                 }
                 self.save_to(path, &history.state().doc)
             }
-            (Ask::Open | Ask::Save(_), None) => {
+            (Ask::Image, image @ Some(_)) => Update {
+                image,
+                ..Update::default()
+            },
+            (Ask::Open | Ask::Save(_) | Ask::Image, None) => {
                 self.after_save = None;
                 if is_seen {
                     return Update::default();

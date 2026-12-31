@@ -15,6 +15,8 @@ use crate::canvas::Canvas;
 use crate::check_list;
 use crate::commands::{Command, Entry, KINDS, MENUS, TOOLBAR, TOOLBAR_END, entry_for};
 use crate::dialogs;
+use crate::files;
+use crate::image_dialog::ImageDialog;
 use crate::inline_dialog::InlineDialog;
 use crate::links::{self, Answer, LinkDialog, Opener};
 use crate::number_dialog::NumberDialog;
@@ -34,6 +36,7 @@ pub struct RadiumApp {
     link_dialog: Option<LinkDialog>,
     number_dialog: Option<NumberDialog>,
     inline_dialog: Option<InlineDialog>,
+    image_dialog: Option<ImageDialog>,
     /// Whether the list of checks is on screen.
     shows_checks: bool,
     open_link: Opener,
@@ -55,6 +58,7 @@ impl RadiumApp {
             link_dialog: None,
             number_dialog: None,
             inline_dialog: None,
+            image_dialog: None,
             shows_checks: false,
             open_link: Box::new(links::open),
         };
@@ -71,6 +75,29 @@ impl RadiumApp {
         }
         if let Some(message) = update.message {
             self.canvas.notify(message);
+        }
+        if let Some(path) = update.image {
+            let image = files::open_image(&path);
+            self.canvas.insert_image(&mut self.history, image);
+        }
+    }
+
+    /// Inserts image files dropped on the window (IMG-01).
+    fn take_dropped(&mut self) {
+        let dropped = self.context.input(|input| input.raw.dropped_files.clone());
+        // A question in front of the document comes first.
+        if self.is_asking() {
+            return;
+        }
+        for file in dropped {
+            let image = files::open_image(file.path());
+            let failed = image.is_err();
+            self.canvas.insert_image(&mut self.history, image);
+            self.canvas.take_focus();
+            // The next image would remove the message.
+            if failed {
+                break;
+            }
         }
     }
 
@@ -100,8 +127,14 @@ impl RadiumApp {
                     .state()
                     .link()
                     .and_then(|address| (self.open_link)(address).err()),
-                is_replaced: false,
+                ..Update::default()
             },
+            Command::InsertImage => self.session.choose_image(),
+            Command::ImageStyle => {
+                let image = history.state().focus_kind().image();
+                self.image_dialog = image.map(|(_, style)| ImageDialog::new(*style));
+                Update::default()
+            }
             Command::Numbers => {
                 let numbers = history.state().doc.settings.numbers;
                 self.number_dialog = Some(NumberDialog::for_document(numbers));
@@ -149,7 +182,8 @@ impl RadiumApp {
         match command {
             Command::Undo => self.history.can_undo(),
             Command::Redo => self.history.can_redo(),
-            Command::Cut | Command::Copy => !self.history.state().selection.is_empty(),
+            Command::Cut | Command::Copy => self.history.state().can_copy(),
+            Command::ImageStyle => self.history.state().focus_kind().image().is_some(),
             Command::EditLink | Command::EditInline => {
                 self.history.state().focus_kind().text().is_some()
             }
@@ -170,6 +204,7 @@ impl RadiumApp {
             | Command::Indent { .. }
             | Command::InsertMath
             | Command::InsertTemplate(_)
+            | Command::InsertImage
             | Command::Units(_)
             | Command::Numbers
             | Command::Checks
@@ -207,6 +242,8 @@ impl RadiumApp {
             | Command::Indent { .. }
             | Command::InsertMath
             | Command::InsertTemplate(_)
+            | Command::InsertImage
+            | Command::ImageStyle
             | Command::EditInline
             | Command::OpenLink
             | Command::Numbers
@@ -326,6 +363,17 @@ impl RadiumApp {
         }
     }
 
+    fn show_image_dialog(&mut self) {
+        let dialog = self.image_dialog.as_mut();
+        let Some(answer) = dialog.and_then(|d| d.show(&self.context)) else {
+            return;
+        };
+        self.image_dialog = None;
+        if let Some(action) = answer {
+            self.canvas.act(&mut self.history, action);
+        }
+    }
+
     /// The math or live value at the caret, which cannot be edited in the text, and
     /// why a value is missing.
     fn show_inline(&self, ui: &mut egui::Ui) -> Option<Command> {
@@ -426,6 +474,7 @@ impl RadiumApp {
             || self.link_dialog.is_some()
             || self.number_dialog.is_some()
             || self.inline_dialog.is_some()
+            || self.image_dialog.is_some()
     }
 
     /// Shows everything in the window. Tests call this without a window.
@@ -444,6 +493,8 @@ impl RadiumApp {
         self.show_link_dialog();
         self.show_number_dialog();
         self.show_inline_dialog();
+        self.show_image_dialog();
+        self.take_dropped();
         if was_asking && !self.is_asking() {
             self.canvas.take_focus();
         }

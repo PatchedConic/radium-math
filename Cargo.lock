@@ -3569,6 +3569,7 @@ dependencies = [
 name = "radium-layout"
 version = "0.1.0"
 dependencies = [
+ "image",
  "radium-core",
  "typst",
  "typst-layout",

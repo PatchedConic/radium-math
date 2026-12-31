@@ -21,6 +21,7 @@ pub use text::boundaries;
 
 use crate::calc::UnitSystem;
 use crate::doc::{BlockId, BlockKind, Document, Format, Inline, Text};
+use crate::image::ImageStyle;
 use crate::math::caret::between;
 use crate::math::{MathCaret, MathEdit, Step, Template};
 use crate::numfmt::NumberFormat;
@@ -216,6 +217,8 @@ pub enum Action {
     SetBlockNumbers(Option<NumberFormat>),
     /// Shows or hides the work of the selected math blocks (MTH-10).
     SetShowWork(bool),
+    /// Sets the size and place of the selected images (IMG-03).
+    SetImageStyle(ImageStyle),
     /// Changes the kind of the selected blocks, or back to paragraphs.
     SetTextKind(TextKind),
     /// Moves list items one level in or out.
@@ -307,6 +310,7 @@ pub fn apply(state: &State, action: Action) -> State {
         Action::SetNumbers(numbers) => state.doc.settings.numbers = numbers,
         Action::SetBlockNumbers(numbers) => state.restyle_math(|_, style| style.numbers = numbers),
         Action::SetShowWork(show) => state.set_show_work(show),
+        Action::SetImageStyle(style) => state.restyle_images(style),
         Action::SetTextKind(kind) => state.set_text_kind(kind),
         Action::Indent { deeper } => state.indent(deeper),
         Action::InsertBlock(kind) => state.insert_block(kind),
@@ -364,9 +368,10 @@ impl State {
 
     pub fn start_of(&self, block: usize) -> Caret {
         match &self.doc.blocks[block].kind {
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
-                Caret::text(block, 0)
-            }
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => Caret::text(block, 0),
             BlockKind::Math { .. } => Caret::math(block, MathCaret::default()),
         }
     }
@@ -375,7 +380,8 @@ impl State {
         match &self.doc.blocks[block].kind {
             BlockKind::Heading { text, .. }
             | BlockKind::Paragraph(text)
-            | BlockKind::ListItem { text, .. } => Caret::text(block, text.len()),
+            | BlockKind::ListItem { text, .. }
+            | BlockKind::Image { caption: text, .. } => Caret::text(block, text.len()),
             BlockKind::Math { row, .. } => Caret::math(block, row.end()),
         }
     }
@@ -387,7 +393,8 @@ impl State {
             (
                 BlockKind::Heading { text, .. }
                 | BlockKind::Paragraph(text)
-                | BlockKind::ListItem { text, .. },
+                | BlockKind::ListItem { text, .. }
+                | BlockKind::Image { caption: text, .. },
                 Place::Text(at),
             ) => Place::Text(TextCaret {
                 byte: text::boundary_at_or_after(&text.to_string(), at.byte),
@@ -546,16 +553,23 @@ impl State {
             for c in typed.chars() {
                 self.edit_math(|edit| edit.typed(c));
             }
-        } else if let Place::Text(at) = self.selection.focus.place {
-            let block = self.selection.focus.block;
-            let inserted = Text::with_format(typed, format);
-            let end = at.byte + inserted.len();
-            self.edit_text(block, |text| text.replace(at.byte..at.byte, inserted));
-            // Joining text can merge characters: an accent typed after a letter
-            // becomes part of it. The caret then moves past the whole character.
-            let caret = self.valid(Caret::text(block, end));
-            self.place_caret(caret);
+        } else {
+            self.insert_text(Text::with_format(typed, format));
         }
+    }
+
+    /// Puts text at the caret, and the caret after it.
+    fn insert_text(&mut self, inserted: Text) {
+        let Place::Text(at) = self.selection.focus.place else {
+            return;
+        };
+        let block = self.selection.focus.block;
+        let end = at.byte + inserted.len();
+        self.edit_text(block, |text| text.replace(at.byte..at.byte, inserted));
+        // Joining text can merge characters: an accent typed after a letter
+        // becomes part of it. The caret then moves past the whole character.
+        let caret = self.valid(Caret::text(block, end));
+        self.place_caret(caret);
     }
 
     /// Finds blocks again after they have moved.

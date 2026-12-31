@@ -15,8 +15,9 @@ use typst::text::{FontFamily, FontList, SubElem, SuperElem, TextElem, UnderlineE
 use typst_layout::Page;
 
 use crate::block::BlockContent;
+use crate::image;
 use crate::math::{self, ERROR_COLOR, QUIET_COLOR};
-use crate::page::{Rgb, colored, part_index, span, text_size, typeset};
+use crate::page::{MARGIN, Rgb, colored, part_index, span, text_size, typeset};
 use crate::positions::TextPositions;
 use crate::world::CODE_FONT;
 
@@ -214,7 +215,7 @@ fn list_item(content: Content, marker: &str, depth: u8) -> Content {
     PadElem::new(line.pack()).with_left(left.into()).pack()
 }
 
-fn content(block: BlockContent, is_blank: bool) -> (Content, Pieces) {
+fn content(block: BlockContent, is_blank: bool, width: f64) -> Result<(Content, Pieces), String> {
     let BlockContent {
         kind,
         number,
@@ -237,9 +238,12 @@ fn content(block: BlockContent, is_blank: bool) -> (Content, Pieces) {
             };
             list_item(content, &marker, *depth)
         }
+        BlockKind::Image { image, style, .. } => {
+            image::with_caption(image, *style, content, width - 2.0 * MARGIN)?
+        }
         BlockKind::Paragraph(_) | BlockKind::Math { .. } => ParElem::new(content).pack(),
     };
-    (content, pieces)
+    Ok((content, pieces))
 }
 
 /// Lays out a block of text. `width` is in Typst points and includes the margins.
@@ -254,7 +258,7 @@ fn lay_out(
     width: f64,
     is_blank: bool,
 ) -> Result<(Page, TextPositions), String> {
-    let (body, pieces) = content(block, is_blank);
+    let (body, pieces) = content(block, is_blank, width)?;
     let body = body.set(TextElem::hyphenate, Smart::Custom(false));
     let page = typeset(body, Some(width))?;
     let text = block.kind.text().map(Text::to_string).unwrap_or_default();
@@ -320,7 +324,7 @@ pub(crate) mod tests {
 
     fn assert_every_letter_is_drawn(kind: &BlockKind, width: f64) {
         let text = kind.text().unwrap().to_string();
-        let (body, pieces) = content(plain(kind, Some(12)), false);
+        let (body, pieces) = content(plain(kind, Some(12)), false, 480.0).unwrap();
         let page = typeset(body, Some(width)).unwrap();
         let mut covered = vec![false; text.len()];
         check(&page.frame, &pieces, &text, &mut covered);

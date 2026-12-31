@@ -3,6 +3,7 @@
 
 use super::{BlockKind, Caret, Covered, MathEdit, Place, State, Text};
 use crate::doc::MAX_BLOCKS;
+use crate::image::{MAX_IMAGE_BYTES, MAX_IMAGES, add_distinct};
 use crate::markdown;
 use crate::math::MathRow;
 
@@ -17,10 +18,18 @@ pub struct Clip {
 }
 
 impl State {
-    /// The selected content. `None` if nothing is selected.
+    /// True if `copied` gives something.
+    pub fn can_copy(&self) -> bool {
+        !self.selection.is_empty() || self.focus_kind().image().is_some()
+    }
+
+    /// The selected content, or the image at the caret. `None` if there is neither.
     pub fn copied(&self) -> Option<Clip> {
         let (first, last) = self.selection.blocks();
         let mut blocks = Vec::new();
+        if self.selection.is_empty() && self.focus_kind().image().is_some() {
+            blocks.push(self.focus_kind().clone());
+        }
         for block in first..=last {
             let kind = &self.doc.blocks[block].kind;
             match (self.selection.within(block), kind) {
@@ -28,6 +37,25 @@ impl State {
                 (Covered::Math(path, nodes), BlockKind::Math { row, .. }) => {
                     let nodes = row.at(&path).and_then(|row| row.0.get(nodes));
                     blocks.push(BlockKind::from(MathRow(nodes.unwrap_or_default().to_vec())));
+                }
+                // The image stands before its caption. A part of the caption alone is
+                // only text.
+                (
+                    Covered::Text(range),
+                    BlockKind::Image {
+                        image,
+                        style,
+                        caption,
+                    },
+                ) if first < last && range.start == 0 => {
+                    blocks.push(BlockKind::Image {
+                        image: image.clone(),
+                        style: *style,
+                        caption: caption.slice(range),
+                    });
+                }
+                (Covered::Text(range), BlockKind::Image { caption, .. }) => {
+                    blocks.push(BlockKind::Paragraph(caption.slice(range)));
                 }
                 (Covered::Text(range), _) => {
                     let text = kind.text()?;
@@ -80,6 +108,18 @@ impl State {
                 "This is too much to paste: a document can have at most {MAX_BLOCKS} blocks."
             ));
         }
+        let mut images: Vec<_> = self.doc.images().into_iter().map(|(_, i)| i).collect();
+        for (image, _) in blocks.iter().filter_map(BlockKind::image) {
+            add_distinct(&mut images, image);
+        }
+        let bytes: usize = images.iter().map(|image| image.bytes().len()).sum();
+        if images.len() > MAX_IMAGES || bytes > MAX_IMAGE_BYTES {
+            let limit = MAX_IMAGE_BYTES / (1024 * 1024);
+            return Err(format!(
+                "This does not fit: a document can have at most {MAX_IMAGES} images of \
+                 {limit} MB together."
+            ));
+        }
         Ok(())
     }
 
@@ -98,6 +138,9 @@ impl State {
             return;
         }
         let kind = self.doc.blocks[block].kind.clone();
+        if let (Some(_), [BlockKind::Paragraph(text)]) = (kind.image(), kinds.as_slice()) {
+            return self.insert_text(text.clone());
+        }
         // The text before and after the caret. Math is not split.
         let (head, tail) = match (&kind, &self.selection.focus.place) {
             (BlockKind::Math { .. }, _) => (kind.clone(), None),
@@ -149,8 +192,13 @@ impl State {
     }
 }
 
-/// Adds the text of `next` to the last block. False if either has no text.
+/// Adds the text of `next` to the last block. False if either has no text, or is an
+/// image, whose caption stays with it.
 fn join(blocks: &mut [BlockKind], next: &BlockKind) -> bool {
+    let is_image = |kind: &BlockKind| kind.image().is_some();
+    if blocks.last().is_some_and(is_image) || is_image(next) {
+        return false;
+    }
     let last = blocks.last_mut().and_then(BlockKind::text_mut);
     let (Some(last), Some(next)) = (last, next.text()) else {
         return false;

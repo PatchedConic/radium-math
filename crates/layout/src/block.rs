@@ -6,6 +6,7 @@ use radium_core::calc::Outcome;
 use radium_core::doc::BlockKind;
 use radium_core::edit::{Covered, Place};
 
+use crate::image;
 use crate::math::{self, MathPositions};
 use crate::page::MARGIN;
 use crate::picture::Picture;
@@ -30,6 +31,8 @@ pub struct BlockContent<'a> {
 pub struct BlockLayout {
     pub picture: Picture,
     pub positions: Positions,
+    /// Where the image is, in an image block.
+    pub image: Option<Area>,
 }
 
 /// Maps places in a block to places on its picture, and back. Lengths are in
@@ -48,13 +51,21 @@ pub fn layout_block(content: BlockContent, pixels_per_pt: f64) -> Result<BlockLa
                 let (page, positions) = math::layout(row, content.outcome, PAGE_WIDTH)?;
                 (page, Positions::Math(positions))
             }
-            BlockKind::Heading { .. } | BlockKind::Paragraph(_) | BlockKind::ListItem { .. } => {
+            BlockKind::Heading { .. }
+            | BlockKind::Paragraph(_)
+            | BlockKind::ListItem { .. }
+            | BlockKind::Image { .. } => {
                 let (page, positions) = text::layout(content, PAGE_WIDTH)?;
                 (page, Positions::Text(positions))
             }
         };
+        let image = image::area(&page.frame);
         let picture = Picture::new(page, pixels_per_pt);
-        Ok(BlockLayout { picture, positions })
+        Ok(BlockLayout {
+            picture,
+            positions,
+            image,
+        })
     })
 }
 

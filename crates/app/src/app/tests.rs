@@ -7,6 +7,7 @@ use eframe::egui::{
 };
 use radium_core::doc::{BlockKind, Settings, Text};
 use radium_core::edit::{Caret, Place, Selection};
+use radium_core::image::Align;
 use radium_core::math::{MathRow, Template};
 use radium_core::numfmt::{Digits, Notation, NumberFormat};
 
@@ -1099,4 +1100,163 @@ fn edt_06_tab_still_indents_list_items_and_moves_in_math() {
     window.key(Modifiers::NONE, Key::Tab);
     window.text("+c");
     assert_eq!(window.lines(), ["one", "two", "$a/b+c"]);
+}
+
+/// A dropped file. egui's own kinds of it belong to a window.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        Err("the app reads the file itself".into())
+    }
+}
+
+fn square() -> Event {
+    let image = egui::ColorImage::filled([312, 312], egui::Color32::RED);
+    Event::PasteImage(std::sync::Arc::new(image))
+}
+
+impl Window {
+    /// The width and side of the image in a block.
+    fn image(&self, block: usize) -> (u8, Align) {
+        let kind = &self.app.history.state().doc.blocks[block].kind;
+        let (_, style) = kind.image().expect("not an image");
+        (style.width, style.align)
+    }
+}
+
+#[test]
+fn img_01_images_come_from_the_dialog_the_clipboard_and_dropped_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.svg");
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="312" height="50"/>"#;
+    std::fs::write(&path, svg).unwrap();
+    let mut window = Window::new(&["one"]);
+    window.answers(vec![Some(path.clone()), None]);
+    window.key(CTRL_SHIFT, Key::I);
+    window.frame(vec![]);
+    window.text("from a file");
+    assert_eq!(window.lines(), ["one", "from a file"]);
+    assert_eq!(window.image(1), (50, Align::Center));
+
+    window.frame(vec![square()]);
+    window.text("pasted");
+    assert_eq!(window.lines(), ["one", "from a file", "pasted"]);
+    assert_eq!(window.image(2), (50, Align::Center));
+
+    let not_image = folder.path().join("b.png");
+    std::fs::write(&not_image, "text").unwrap();
+    let mut drop = |path: &PathBuf| {
+        let input = RawInput {
+            dropped_files: vec![std::sync::Arc::new(Dropped(path.clone()))],
+            focused: true,
+            ..RawInput::default()
+        };
+        let app = &mut window.app;
+        let mut output = window.context.run_ui(input, |ui| app.show(ui, None));
+        output.textures_delta.clear();
+        app.canvas.notice().map(str::to_owned)
+    };
+    assert_eq!(drop(&path), None);
+    let message = drop(&not_image).unwrap();
+    assert!(
+        message.starts_with("b.png was not inserted. Only PNG"),
+        "{message}"
+    );
+    assert_eq!(window.lines().len(), 4);
+
+    // The images are saved in the document (IMG-04).
+    let saved = folder.path().join("c.rmath");
+    std::fs::remove_file(&path).unwrap();
+    window.answers(vec![Some(saved.clone())]);
+    window.key(CTRL, Key::S);
+    window.frame(vec![]);
+    let doc = files::open(&saved).unwrap();
+    assert_eq!(doc, window.app.history.state().doc);
+    assert_eq!(doc.images().len(), 2);
+}
+
+#[test]
+fn edt_04_an_image_is_cut_and_pasted_with_its_caption() {
+    let mut window = Window::new(&["one"]);
+    window.frame(vec![square()]);
+    window.text("cap");
+    let output = window.frame(vec![Event::Cut]);
+    let commands = output.platform_output.commands;
+    let [egui::OutputCommand::CopyText(text)] = commands.as_slice() else {
+        panic!("{commands:?}");
+    };
+    assert_eq!(window.lines(), ["one"]);
+    window.frame(vec![Event::Paste(text.clone())]);
+    assert_eq!(window.lines(), ["one", "cap"]);
+    assert_eq!(window.image(1).0, 50);
+}
+
+#[test]
+fn img_03_an_image_is_resized_in_the_dialog_and_by_its_corner() {
+    let mut window = Window::new(&["one"]);
+    window.frame(vec![square()]);
+    window.key(CTRL.plus(Modifiers::ALT), Key::I);
+    assert!(window.app.is_asking());
+    window.frame(vec![]);
+    window.key(Modifiers::NONE, Key::Enter);
+    assert!(!window.app.is_asking());
+    assert_eq!(window.image(1), (50, Align::Center));
+
+    // The image has the shape of a square, so its corner is known from the caption,
+    // which is centered below it.
+    let zoom = 1.6;
+    let side = 234.0 * zoom;
+    window.frame(vec![]);
+    let caption = window.caret();
+    let corner = egui::pos2(caption.center().x + side / 2.0, caption.top() - 8.0);
+    window.button(corner, true);
+    let to = corner - vec2(side / 4.0, 0.0);
+    window.frame(vec![Event::PointerMoved(corner - vec2(20.0, 0.0))]);
+    window.frame(vec![Event::PointerMoved(to)]);
+    // Nothing changes before the button is released.
+    assert_eq!(window.image(1).0, 50);
+    window.button(to, false);
+    let (width, _) = window.image(1);
+    assert!((23..=27).contains(&width), "{width}");
+    window.key(CTRL, Key::Z);
+    assert_eq!(window.image(1).0, 50);
+    window.text("x");
+    assert_eq!(window.lines(), ["one", "x"]);
+}
+
+/// As `prf_03_a_keystroke_takes_less_than_50_ms_in_50_pages`, and run like it.
+#[test]
+#[ignore = "a measurement, only useful in a release build"]
+fn prf_03_a_keystroke_in_the_caption_of_a_photo_takes_less_than_50_ms() {
+    // 12 million pixels that do not compress well, like a photo.
+    let mut noise: u32 = 1;
+    let mut pixel = || {
+        noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        egui::Color32::from_gray((noise >> 24) as u8)
+    };
+    let pixels = (0..4000 * 3000).map(|_| pixel()).collect();
+    let photo = egui::ColorImage::new([4000, 3000], pixels);
+    let mut window = Window::new(&["one"]);
+    let start = std::time::Instant::now();
+    window.frame(vec![Event::PasteImage(std::sync::Arc::new(photo))]);
+    println!("paste: {:.0} ms", start.elapsed().as_secs_f64() * 1000.0);
+    let mut times: Vec<f64> = (0..50)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            window.text("a");
+            start.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    times.sort_by(f64::total_cmp);
+    println!(
+        "caption: median {:.1} ms, longest {:.1} ms",
+        times[25], times[49]
+    );
+    assert!(times[49] < 50.0);
 }

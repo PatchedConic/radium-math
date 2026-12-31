@@ -1,5 +1,6 @@
 use super::*;
 use crate::doc::{Format, Inline, OBJECT, Settings};
+use crate::image::{Align, tests::png};
 use crate::math::MathRow;
 use proptest::prelude::*;
 
@@ -23,7 +24,7 @@ const RIGHT: Action = Action::Move {
 };
 
 /// Reads a block: `# ` is a heading, `- ` and `1. ` are list items, `$` is math,
-/// and anything else is a paragraph.
+/// `!` is an image with a caption, and anything else is a paragraph.
 fn kind(line: &str) -> BlockKind {
     let item = |ordered, text| BlockKind::ListItem {
         ordered,
@@ -37,6 +38,12 @@ fn kind(line: &str) -> BlockKind {
         item(false, text)
     } else if let Some(text) = line.strip_prefix("1. ") {
         item(true, text)
+    } else if let Some(caption) = line.strip_prefix('!') {
+        BlockKind::Image {
+            image: png(b""),
+            style: ImageStyle::new(50, Align::Center),
+            caption: Text::plain(caption),
+        }
     } else if let Some(math) = line.strip_prefix('$') {
         BlockKind::from(math.parse::<MathRow>().unwrap())
     } else {
@@ -77,6 +84,7 @@ fn lines(state: &State) -> Vec<String> {
             } => format!("- {text}"),
             BlockKind::ListItem { text, .. } => format!("1. {text}"),
             BlockKind::Math { row, .. } => format!("${row}"),
+            BlockKind::Image { caption, .. } => format!("!{caption}"),
         })
         .collect()
 }
@@ -623,7 +631,7 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         // Deliberately includes places that do not exist.
         4 => (any_caret(), any_caret())
             .prop_map(|(anchor, focus)| Action::Select(Selection { anchor, focus })),
-        1 => prop::sample::select(vec!["$", "$a/b^2", "# h", "- i"])
+        1 => prop::sample::select(vec!["$", "$a/b^2", "# h", "- i", "!", "!cap"])
             .prop_map(|line| Action::InsertBlock(kind(line))),
         1 => Just(Action::DeleteBlocks),
         1 => Just(Action::SelectWord),
@@ -643,11 +651,126 @@ pub(crate) fn any_action() -> impl Strategy<Value = Action> {
         1 => any::<bool>().prop_map(|forward| Action::Tab { forward }),
         1 => prop::sample::select(vec!["a", "# h\n- i", "$$x$$", "b\n$$y$$\nc", "$$/$$", ""])
             .prop_map(|text| Action::Paste(crate::markdown::read(text))),
+        1 => prop::sample::select(vec![vec!["!cap"], vec!["!", "a"], vec!["a", "!b", "c"]])
+            .prop_map(|lines| Action::Paste(lines.into_iter().map(kind).collect())),
+        1 => (0..200u8).prop_map(|width| {
+            Action::SetImageStyle(ImageStyle { width, align: Align::Right })
+        }),
         1 => prop::sample::select(vec![Template::Fraction, Template::Sum, Template::Unit])
             .prop_map(Action::InsertTemplate),
         1 => prop::sample::select(vec![UnitSystem::Si, UnitSystem::UsCustomary])
             .prop_map(Action::SetUnits),
     ]
+}
+
+#[test]
+fn img_02_a_caption_is_edited_like_text() {
+    check(at(&["!ab"], t(0, 1)), typed("x"), &["!axb"], t(0, 2));
+    check(at(&["!ab"], t(0, 1)), Action::Enter, &["!a", "b"], t(1, 0));
+    check(at(&["!"], t(0, 0)), Action::Enter, &["!", ""], t(1, 0));
+    // At the start of a caption, Enter makes room above.
+    check(at(&["!ab"], t(0, 0)), Action::Enter, &["", "!ab"], t(1, 0));
+    let paste = Action::Paste(vec![kind("x")]);
+    check(at(&["!ab"], t(0, 1)), paste, &["!axb"], t(0, 2));
+    let bold = apply(
+        &state(&["!ab"], t(0, 0), t(0, 2)),
+        Action::ToggleMark(Mark::Bold),
+    );
+    assert!(bold.has_mark(Mark::Bold));
+    // An image cannot become a heading.
+    let heading = Action::SetTextKind(TextKind::Heading(1));
+    check(at(&["!ab"], t(0, 1)), heading, &["!ab"], t(0, 1));
+    check(at(&["!#"], t(0, 1)), typed(" "), &["!# "], t(0, 2));
+}
+
+#[test]
+fn img_02_captions_do_not_join_other_text() {
+    check(at(&["!a", "b"], t(1, 0)), BACKSPACE, &["!a", "b"], t(0, 1));
+    check(at(&["!a", ""], t(1, 0)), BACKSPACE, &["!a"], t(0, 1));
+    check(at(&["!a", "b"], t(0, 1)), DELETE, &["!a", "b"], t(1, 0));
+    check(at(&["a", "!b"], t(0, 1)), DELETE, &["a", "!b"], t(1, 0));
+    check(at(&["", "!b"], t(0, 0)), DELETE, &["!b"], t(0, 0));
+    check(at(&["a", "!b"], t(1, 0)), BACKSPACE, &["a", "!b"], t(0, 1));
+    // Without a caption, Backspace deletes the image.
+    check(at(&["a", "!"], t(1, 0)), BACKSPACE, &["a", ""], t(1, 0));
+}
+
+#[test]
+fn edt_02_a_selection_deletes_the_images_in_it() {
+    let lines = ["ab", "!cd", "ef"];
+    let deleted = |anchor, focus, expected: &[&str], caret| {
+        check(state(&lines, anchor, focus), DELETE, expected, caret);
+    };
+    deleted(t(0, 1), t(2, 1), &["af"], t(0, 1));
+    deleted(t(0, 1), t(1, 1), &["ad", "ef"], t(0, 1));
+    // From the middle of a caption, the image stays, and its caption stays alone.
+    deleted(t(1, 1), t(2, 1), &["ab", "!c", "f"], t(1, 1));
+    deleted(t(1, 1), t(2, 2), &["ab", "!c"], t(1, 1));
+    // From its start, the image goes too.
+    deleted(t(1, 0), t(2, 1), &["ab", "f"], t(1, 0));
+    let all = state(&["!a", "!b"], t(0, 0), t(1, 1));
+    check(all, DELETE, &[""], t(0, 0));
+    let math = state(&["$x", "!ab"], m(0, 0), t(1, 1));
+    check(math, DELETE, &["b"], t(0, 0));
+    let images = state(&["!ab", "!cd"], t(0, 1), t(1, 1));
+    check(images, DELETE, &["!a", "d"], t(0, 1));
+}
+
+#[test]
+fn edt_04_images_are_copied_and_pasted() {
+    let copied = |state: &State| {
+        let clip = state.copied().unwrap();
+        let doc = Document::new(Settings::default(), clip.blocks);
+        (lines(&State::new(doc)), clip.text)
+    };
+    let text = |lines: &[&str]| {
+        lines
+            .iter()
+            .map(|&line| line.to_owned())
+            .collect::<Vec<_>>()
+    };
+    // With nothing selected, the image at the caret.
+    let image = at(&["!ab"], t(0, 1));
+    assert!(image.can_copy() && !at(&["ab"], t(0, 1)).can_copy());
+    assert_eq!(copied(&image), (text(&["!ab"]), "![ab]()".into()));
+    // Selected letters of a caption are only text.
+    let letters = state(&["!ab"], t(0, 0), t(0, 2));
+    assert_eq!(copied(&letters), (text(&["ab"]), "ab".into()));
+    let across = state(&["!ab", "cd", "!ef"], t(0, 0), t(2, 1));
+    assert_eq!(copied(&across).0, text(&["!ab", "cd", "!e"]));
+    let across = state(&["!ab", "cd"], t(0, 1), t(1, 1));
+    assert_eq!(copied(&across).0, text(&["b", "c"]));
+
+    let paste = |lines: &[&str]| Action::Paste(lines.iter().map(|line| kind(line)).collect());
+    check(
+        at(&["ab"], t(0, 1)),
+        paste(&["!x"]),
+        &["a", "!x", "b"],
+        t(1, 1),
+    );
+    check(at(&[""], t(0, 0)), paste(&["!x"]), &["!x"], t(0, 1));
+    let expected = ["!a", "x", "yb"];
+    check(
+        at(&["!ab"], t(0, 1)),
+        paste(&["x", "y"]),
+        &expected,
+        t(2, 1),
+    );
+}
+
+#[test]
+fn img_03_size_and_place_apply_to_the_selected_images() {
+    let before = state(&["!a", "b", "!c"], t(0, 0), t(2, 0));
+    let style = ImageStyle {
+        width: 1,
+        align: Align::Right,
+    };
+    let after = apply(&before, Action::SetImageStyle(style));
+    let styles: Vec<_> = after.doc.blocks.iter().map(|b| b.kind.image()).collect();
+    let expected = ImageStyle::new(5, Align::Right);
+    assert_eq!(styles[0].unwrap().1, &expected);
+    assert_eq!(styles[2].unwrap().1, &expected);
+    assert_eq!(expected.width, 5);
 }
 
 proptest! {

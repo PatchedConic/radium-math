@@ -1,15 +1,18 @@
-//! Version 2 of `document.json`, which also reads version 1. These structs are
+//! Version 3 of `document.json`, which also reads versions 1 and 2. These structs are
 //! separate from the document model, so that the model can change while the file
 //! format stays.
 
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 
-use super::{FileError, damaged};
+use super::{FileError, assets, damaged};
 use crate::calc::UnitSystem;
 use crate::doc::{
     self, BlockId, BlockKind, Inline, MAX_BLOCKS, MAX_HEADING_LEVEL, MAX_LIST_DEPTH, MathStyle,
     OBJECT, is_link_address,
 };
+use crate::image::{self, ImageData, ImageStyle, MIN_IMAGE_WIDTH};
 use crate::math::{MathRow, plain_name};
 use crate::numfmt::{self, MAX_DIGITS, NumberFormat};
 
@@ -96,6 +99,24 @@ enum Block {
         #[serde(default, skip_serializing_if = "is_off")]
         show_work: bool,
     },
+    /// Since version 3.
+    Image {
+        id: u64,
+        /// The name of its file in `assets`.
+        file: String,
+        /// In percent of the width of the text.
+        width: u8,
+        align: Align,
+        caption: Vec<Run>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Align {
+    Left,
+    Center,
+    Right,
 }
 
 /// Marks that are off are left out.
@@ -149,7 +170,11 @@ impl From<&doc::Document> for Document {
         Document {
             settings,
             next_id: doc.next_id(),
-            blocks: doc.blocks.iter().map(|block| write_block(block)).collect(),
+            blocks: {
+                let files = assets(doc);
+                let write = |block: &Arc<doc::Block>| write_block(block, &files);
+                doc.blocks.iter().map(write).collect()
+            },
         }
     }
 }
@@ -186,7 +211,7 @@ fn read_numbers(numbers: Numbers) -> Result<NumberFormat, FileError> {
     Ok(NumberFormat { digits, notation })
 }
 
-fn write_block(block: &doc::Block) -> Block {
+fn write_block(block: &doc::Block, files: &[(String, &Arc<ImageData>)]) -> Block {
     let id = block.id.0;
     match &block.kind {
         BlockKind::Heading { level, text } => Block::Heading {
@@ -214,6 +239,24 @@ fn write_block(block: &doc::Block) -> Block {
             numbers: style.numbers.map(write_numbers),
             show_work: style.show_work,
         },
+        BlockKind::Image {
+            image,
+            style,
+            caption,
+        } => {
+            let file = files.iter().find(|(_, other)| *other == image);
+            Block::Image {
+                id,
+                file: file.map(|(name, _)| name.clone()).unwrap_or_default(),
+                width: style.width,
+                align: match style.align {
+                    image::Align::Left => Align::Left,
+                    image::Align::Center => Align::Center,
+                    image::Align::Right => Align::Right,
+                },
+                caption: write_text(caption),
+            }
+        }
     }
 }
 
@@ -251,7 +294,8 @@ impl Document {
                 Block::Heading { text, .. }
                 | Block::Paragraph { text, .. }
                 | Block::ListItem { text, .. } => remove_objects(text),
-                Block::Math { .. } => {}
+                // Version 1 has no images.
+                Block::Math { .. } | Block::Image { .. } => {}
             }
         }
         self
@@ -282,11 +326,11 @@ fn remove_objects(runs: &mut Vec<Run>) {
     });
 }
 
-impl TryFrom<Document> for doc::Document {
-    type Error = FileError;
-
-    /// Checks every rule of the document model (SEC-10).
-    fn try_from(file: Document) -> Result<doc::Document, FileError> {
+impl Document {
+    /// Checks every rule of the document model (SEC-10). `images` are the files in
+    /// `assets`, with their names.
+    pub fn read(self, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Document, FileError> {
+        let file = self;
         let Settings {
             units,
             digits,
@@ -302,7 +346,8 @@ impl TryFrom<Document> for doc::Document {
         if file.blocks.len() > MAX_BLOCKS {
             return Err(FileError::TooLarge);
         }
-        let blocks = file.blocks.into_iter().map(read_block);
+        let read = |block| read_block(block, images);
+        let blocks = file.blocks.into_iter().map(read);
         let blocks = blocks.collect::<Result<_, _>>()?;
         let doc = if file.next_id <= MAX_ID {
             doc::Document::from_saved(settings, blocks, file.next_id)
@@ -313,7 +358,7 @@ impl TryFrom<Document> for doc::Document {
     }
 }
 
-fn read_block(block: Block) -> Result<doc::Block, FileError> {
+fn read_block(block: Block, images: &[(&str, Arc<ImageData>)]) -> Result<doc::Block, FileError> {
     let (id, kind) = match block {
         Block::Heading { id, level, text } => {
             if !(1..=MAX_HEADING_LEVEL).contains(&level) {
@@ -352,6 +397,31 @@ fn read_block(block: Block) -> Result<doc::Block, FileError> {
             let numbers = numbers.map(read_numbers).transpose()?;
             let style = MathStyle { numbers, show_work };
             (id, BlockKind::Math { row, style })
+        }
+        Block::Image {
+            id,
+            file,
+            width,
+            align,
+            caption,
+        } => {
+            let Some((_, image)) = images.iter().find(|(name, _)| *name == file) else {
+                return damaged(format!("the image of block {id} is missing"));
+            };
+            if !(MIN_IMAGE_WIDTH..=100).contains(&width) {
+                return damaged(format!("the width of image {id} is not valid"));
+            }
+            let align = match align {
+                Align::Left => image::Align::Left,
+                Align::Center => image::Align::Center,
+                Align::Right => image::Align::Right,
+            };
+            let kind = BlockKind::Image {
+                image: Arc::clone(image),
+                style: ImageStyle { width, align },
+                caption: read_text(id, caption)?,
+            };
+            (id, kind)
         }
     };
     let id = BlockId(id);

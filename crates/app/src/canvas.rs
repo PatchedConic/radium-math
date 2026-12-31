@@ -11,8 +11,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Color32, CursorIcon, Event, EventFilter, FontId, IMEPurpose, Id, ImeEvent, Key,
-    Modifiers, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, output::IMEOutput,
+    self, Color32, ColorImage, CursorIcon, Event, EventFilter, FontId, IMEPurpose, Id, ImeEvent,
+    Key, Modifiers, Pos2, Rect, Response, ScrollArea, Sense, Stroke, StrokeKind, output::IMEOutput,
     pos2, vec2,
 };
 use radium_core::calc::Outcome;
@@ -21,9 +21,11 @@ use radium_core::doc::{Block, BlockId, BlockKind, Text};
 use radium_core::edit::{
     Action, Caret, Clip, Covered, History, Selection, State, TextKind, with_preedit,
 };
+use radium_core::image::{Align, ImageStyle};
 use radium_core::math::MathRow;
 use radium_layout::{
-    BlockContent, BlockLayout, Direction, PAGE_WIDTH, Point, Positions, layout_block,
+    BlockContent, BlockLayout, Direction, MARGIN, PAGE_WIDTH, Point, Positions, image_from_pixels,
+    layout_block,
 };
 
 use crate::calc_thread::Outcomes;
@@ -40,6 +42,9 @@ const TEXT_WIDTH: f32 = PAGE_WIDTH as f32 * ZOOM;
 /// The strip left of the text that holds the handles for moving blocks.
 const GUTTER: f32 = 32.0;
 const HANDLE_WIDTH: f32 = 16.0;
+
+/// The side of the square for resizing an image.
+const CORNER: f32 = 8.0;
 
 /// Blank paper above the first block and below the last.
 const TOP_SPACE: f32 = 24.0;
@@ -166,6 +171,8 @@ pub struct Canvas {
     /// Where the next frame must scroll to.
     scroll_to: Option<f32>,
     drag: Option<Drag>,
+    /// The width of the image being resized with the mouse, in percent.
+    resize: Option<u8>,
     wants_focus: bool,
     unit_menu: UnitMenu,
     /// What was copied last. Text is only its form for other programs, which loses
@@ -191,6 +198,7 @@ impl Canvas {
             reveal: 0,
             scroll_to: None,
             drag: None,
+            resize: None,
             wants_focus: true,
             unit_menu: UnitMenu::default(),
             clip: None,
@@ -260,7 +268,31 @@ impl Canvas {
         if !history.state().selection.is_empty() {
             let (forward, word) = (true, false);
             self.act(history, Action::Delete { forward, word });
+        } else if history.state().can_copy() {
+            // The image at the caret.
+            self.act(history, Action::DeleteBlocks);
         }
+    }
+
+    /// Puts an image after the block with the caret, or shows why there is none.
+    pub fn insert_image(&mut self, history: &mut History, image: Result<BlockKind, String>) {
+        let checked = image.and_then(|image| {
+            let state = history.state();
+            state.check_paste(std::slice::from_ref(&image))?;
+            Ok(image)
+        });
+        match checked {
+            Ok(image) => self.act(history, Action::InsertBlock(image)),
+            Err(message) => self.notify(message),
+        }
+    }
+
+    fn paste_image(&mut self, history: &mut History, image: &ColorImage) {
+        let pixels = image.pixels().iter();
+        let rgba: Vec<u8> = pixels.flat_map(Color32::to_srgba_unmultiplied).collect();
+        let [width, height] = image.resolution();
+        let image = image_from_pixels(width, height, &rgba);
+        self.insert_image(history, image);
     }
 
     fn paste(&mut self, history: &mut History, text: &str) {
@@ -324,6 +356,8 @@ impl Canvas {
             | Command::EditLink
             | Command::EditInline
             | Command::OpenLink
+            | Command::InsertImage
+            | Command::ImageStyle
             | Command::Numbers
             | Command::Checks
             | Command::BlockNumbers
@@ -487,6 +521,7 @@ impl Canvas {
             Event::Copy => self.copy(history.state()),
             Event::Cut => self.cut(history),
             Event::Paste(text) => self.paste(history, text),
+            Event::PasteImage(image) => self.paste_image(history, image),
             Event::Text(text) => self.act(history, Action::Type(text.clone())),
             Event::Key {
                 key,
@@ -753,6 +788,10 @@ impl Canvas {
             }
         }
         self.on_pointer(ui, &response, &view, history, origin);
+        if visible.contains(&caret.block) {
+            let corner = pos2(origin.x, top_of(&self.tops, caret.block));
+            self.show_corner(ui, &view, caret.block, history, corner);
+        }
         for block in visible {
             self.show_handle(ui, &shown, block, history, origin);
         }
@@ -960,6 +999,80 @@ impl Canvas {
         }
     }
 
+    /// Frames the image at the caret, and lets the mouse drag its corner to resize it
+    /// (IMG-03). The document changes when the button is released, so that this is
+    /// one step to undo.
+    fn show_corner(
+        &mut self,
+        ui: &egui::Ui,
+        view: &View,
+        block: usize,
+        history: &mut History,
+        origin: Pos2,
+    ) {
+        let kind = &view.state.doc.blocks[block].kind;
+        let Some((_, &ImageStyle { align, .. })) = kind.image() else {
+            self.resize = None;
+            return;
+        };
+        let layout = self.layout(view, block).layout.as_ref();
+        let Some(area) = layout.ok().and_then(|layout| layout.image) else {
+            return;
+        };
+        let place = |x: f64, y: f64| origin + vec2(x as f32, y as f32) * ZOOM;
+        let image = Rect::from_min_max(place(area.left, area.top), place(area.right, area.bottom));
+        // The corner that moves, and the frame for an image of some width. The other
+        // side stays in place, or in the center both move.
+        let frame = |width: f32| {
+            let size = vec2(width, width * image.height() / image.width());
+            let left = match align {
+                Align::Left => image.left(),
+                Align::Center => image.center().x - width / 2.0,
+                Align::Right => image.right() - width,
+            };
+            Rect::from_min_size(pos2(left, image.top()), size)
+        };
+        let corner_of = |frame: Rect| match align {
+            Align::Left | Align::Center => frame.right_bottom(),
+            Align::Right => frame.left_bottom(),
+        };
+        let square = |frame| Rect::from_center_size(corner_of(frame), vec2(CORNER, CORNER));
+        let id = Id::unique(("corner", view.state.doc.blocks[block].id));
+        let response = ui.interact(square(image).expand(4.0), id, Sense::drag());
+        if response.hovered() || response.dragged() {
+            ui.ctx().set_cursor_icon(match align {
+                Align::Left | Align::Center => CursorIcon::ResizeNwSe,
+                Align::Right => CursorIcon::ResizeNeSw,
+            });
+        }
+        let room = TEXT_WIDTH - 2.0 * MARGIN as f32 * ZOOM;
+        if response.dragged()
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let width = match align {
+                Align::Left => pointer.x - image.left(),
+                Align::Center => 2.0 * (pointer.x - image.center().x),
+                Align::Right => image.right() - pointer.x,
+            };
+            let share = (100.0 * width / room).round().clamp(0.0, 100.0);
+            self.resize = Some(ImageStyle::new(share as u8, align).width);
+        }
+        let shown = match self.resize {
+            Some(width) => frame(room * f32::from(width) / 100.0),
+            None => image,
+        };
+        let painter = ui.painter();
+        let stroke = Stroke::new(1.0, CARET_COLOR);
+        painter.rect_stroke(shown, 0.0, stroke, StrokeKind::Outside);
+        painter.rect_filled(square(shown), 0.0, CARET_COLOR);
+        if response.drag_stopped()
+            && let Some(width) = self.resize.take()
+        {
+            self.act(history, Action::SetImageStyle(ImageStyle { width, align }));
+            self.take_focus();
+        }
+    }
+
     /// The handle beside the block under the pointer. Dragging it moves the block,
     /// or all selected blocks if it is one of them.
     fn show_handle(
@@ -1044,5 +1157,6 @@ fn guess_height(kind: &BlockKind) -> f32 {
             32.0 + bytes as f32 * 0.25
         }
         BlockKind::Math { .. } => 60.0,
+        BlockKind::Image { .. } => 300.0,
     }
 }

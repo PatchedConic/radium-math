@@ -2,7 +2,14 @@
 
 use super::{Caret, Covered, Place, State, text};
 use crate::doc::{BlockKind, Text};
+use crate::image::ImageStyle;
 use crate::math::{MathCaret, MathEdit, MathRow};
+
+/// The text of a block, if it can join the text of a neighbor. A caption stays with
+/// its image.
+fn flowing(kind: &BlockKind) -> Option<&Text> {
+    kind.text().filter(|_| kind.image().is_none())
+}
 
 impl State {
     pub(super) fn delete_selection(&mut self) {
@@ -27,15 +34,32 @@ impl State {
             }
             return;
         }
-        // What is left of the first and last block. Nothing is left of math.
+        // What is left of the first and last block. Nothing is left of math, nor of
+        // an image selected from the start of its caption.
+        let is_image = |block: usize| self.doc.blocks[block].kind.image().is_some();
         let left = |block: usize| {
-            let text = self.doc.blocks[block].kind.text()?;
+            let kind = &self.doc.blocks[block].kind;
+            let text = kind.text()?;
+            if block == first
+                && is_image(first)
+                && matches!(self.selection.within(first), Covered::Text(range) if range.start == 0)
+            {
+                return None;
+            }
             match self.selection.within(block) {
                 Covered::Text(range) => Some(text.replace(range, Text::default())),
                 Covered::Nothing | Covered::Math(..) | Covered::Whole => None,
             }
         };
         match (left(first), left(last)) {
+            // The rest of a text does not become a caption.
+            (Some(head), Some(tail)) if is_image(first) && !tail.is_empty() => {
+                let caret = Caret::text(first, head.len());
+                self.edit_text(first, |_| head);
+                self.keep_tail(last, tail);
+                self.doc.blocks.drain(first + 1..last);
+                self.place_caret(caret);
+            }
             (Some(head), tail) => {
                 let caret = Caret::text(first, head.len());
                 let joined = head.replace(head.len()..head.len(), tail.unwrap_or_default());
@@ -45,7 +69,7 @@ impl State {
                 self.place_caret(caret);
             }
             (None, Some(tail)) => {
-                self.edit_text(last, |_| tail);
+                self.keep_tail(last, tail);
                 self.doc.blocks.drain(first..last);
                 self.place_caret(Caret::text(first, 0));
             }
@@ -54,6 +78,15 @@ impl State {
                 self.doc.blocks.splice(first..=last, [empty]);
                 self.place_caret(Caret::text(first, 0));
             }
+        }
+    }
+
+    /// Leaves only this text of a block. An image above it is gone.
+    fn keep_tail(&mut self, block: usize, tail: Text) {
+        if self.doc.blocks[block].kind.image().is_some() {
+            *self.kind_mut(block) = BlockKind::Paragraph(tail);
+        } else {
+            self.edit_text(block, |_| tail);
         }
     }
 
@@ -96,7 +129,8 @@ impl State {
     }
 
     /// Backspace at the start of a heading or list item first makes it a
-    /// paragraph. False if it was one already.
+    /// paragraph, and so does an image without a caption. False if there is nothing
+    /// to change.
     fn make_plainer(&mut self, block: usize) -> bool {
         let kind = self.kind_mut(block);
         match kind {
@@ -104,7 +138,11 @@ impl State {
                 *kind = BlockKind::Paragraph(std::mem::take(text));
                 true
             }
-            BlockKind::Paragraph(_) | BlockKind::Math { .. } => false,
+            BlockKind::Image { caption, .. } if caption.is_empty() => {
+                *kind = BlockKind::default();
+                true
+            }
+            BlockKind::Paragraph(_) | BlockKind::Math { .. } | BlockKind::Image { .. } => false,
         }
     }
 
@@ -119,14 +157,14 @@ impl State {
         }
     }
 
-    /// Joins two neighboring blocks. Text joins text. Beside a math block, an
+    /// Joins two neighboring blocks. Text joins text. Beside math or an image, an
     /// empty text block is removed, and otherwise only the caret crosses over.
     fn join(&mut self, upper: usize, lower: usize, forward: bool) {
         if lower >= self.doc.blocks.len() {
             return;
         }
-        let kind = |block: usize| &self.doc.blocks[block].kind;
-        match (kind(upper).text().cloned(), kind(lower).text().cloned()) {
+        let text = |block: usize| flowing(&self.doc.blocks[block].kind).cloned();
+        match (text(upper), text(lower)) {
             (Some(text), Some(_)) if text.is_empty() => {
                 self.doc.blocks.remove(upper);
                 self.place_caret(Caret::text(upper, 0));
@@ -191,6 +229,11 @@ impl State {
                 self.selection.focus.block += 1;
                 return self.place_caret(self.selection.focus.clone());
             }
+            (BlockKind::Image { caption, .. }, _) if at_start && !caption.is_empty() => {
+                let above = self.doc.new_block(BlockKind::default());
+                self.doc.blocks.insert(block, above);
+                return self.place_caret(self.start_of(block + 1));
+            }
             (BlockKind::Math { .. }, _) => BlockKind::from(MathRow::default()),
             (_, Place::Text(at)) => {
                 let byte = at.byte;
@@ -205,7 +248,8 @@ impl State {
                     },
                     BlockKind::Heading { .. }
                     | BlockKind::Paragraph(_)
-                    | BlockKind::Math { .. } => BlockKind::Paragraph(tail),
+                    | BlockKind::Math { .. }
+                    | BlockKind::Image { .. } => BlockKind::Paragraph(tail),
                 }
             }
             (_, Place::Math(_)) => return,
@@ -229,6 +273,18 @@ impl State {
             block + 1
         };
         self.place_caret(self.end_of(at));
+    }
+
+    pub(super) fn restyle_images(&mut self, new: ImageStyle) {
+        let (first, last) = self.selection.blocks();
+        for block in first..=last {
+            // Looks first, because `kind_mut` makes a new copy of a shared block.
+            if self.doc.blocks[block].kind.image().is_some()
+                && let BlockKind::Image { style, .. } = self.kind_mut(block)
+            {
+                *style = ImageStyle::new(new.width, new.align);
+            }
+        }
     }
 
     pub(super) fn delete_blocks(&mut self) {

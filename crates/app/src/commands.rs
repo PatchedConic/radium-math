@@ -29,6 +29,10 @@ pub enum Command {
     },
     InsertMath,
     InsertTemplate(Template),
+    /// Asks for an image file.
+    InsertImage,
+    /// Asks for the size and place of the image at the caret.
+    ImageStyle,
     /// Asks for math or a live value to stand in the text.
     EditInline,
     /// Asks for the address of a link.
@@ -145,6 +149,7 @@ pub const MENUS: [Menu; 5] = [
                 entry(C::EditLink, "Link…", CTRL, Key::K),
                 entry(C::OpenLink, "Open link", CTRL_SHIFT, Key::O),
             ],
+            &[entry(C::InsertImage, "Image…", CTRL_SHIFT, Key::I)],
             &[
                 template(Template::Fraction, "Fraction", "/"),
                 template(Template::Power, "Power", "^"),
@@ -237,6 +242,12 @@ pub const MENUS: [Menu; 5] = [
                     Key::F,
                 ),
             ],
+            &[entry(
+                C::ImageStyle,
+                "Size and place of this image…",
+                CTRL_ALT,
+                Key::I,
+            )],
         ],
     },
     Menu {
@@ -269,6 +280,7 @@ pub const TOOLBAR: &[&[(Command, &str)]] = &[
         (C::Kind(TextKind::List { ordered: false }), "• List"),
         (C::Kind(TextKind::List { ordered: true }), "1. List"),
         (C::EditLink, "Link"),
+        (C::InsertImage, "Image"),
     ],
     &[
         (C::InsertMath, "Math"),

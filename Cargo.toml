@@ -40,6 +40,14 @@ rfd = { version = "0.18.0", default-features = false, features = ["xdg-portal"] 
 # Atomic saves.
 tempfile = "3.27.0"
 
+# Reads the size of an image before Typst decodes it, and stores pasted ones as
+# PNG. Typst uses the same crate.
+image = { version = "0.25.10", default-features = false, features = [
+  "jpeg",
+  "png",
+  "webp",
+] }
+
 # Typst is pinned exactly: its Rust interface changes between releases.
 typst = "=0.15.1"
 typst-layout = "=0.15.1"

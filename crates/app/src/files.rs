@@ -1,14 +1,16 @@
-//! Reads and writes documents on disk. Only this file and `recovery.rs` touch the
+//! Reads and writes documents on disk, and reads images. Only this file and `recovery.rs` touch the
 //! file system (SEC-09).
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use radium_core::doc::Document;
+use radium_core::doc::{BlockKind, Document};
 use radium_core::format::{self, MAX_FILE_SIZE};
+use radium_core::image::MAX_IMAGE_BYTES;
 
 pub const EXTENSION: &str = "rmath";
+pub const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
 
 /// The tutorial is part of the program, so it needs no file at run time.
 const TUTORIAL: &[u8] = include_bytes!("../../../examples/feature-tour.rmath");
@@ -28,15 +30,28 @@ pub fn name(path: &Path) -> String {
 /// Reads a document. The error is a message for the user.
 pub fn open(path: &Path) -> Result<Document, String> {
     let failed = |error: String| format!("{} was not opened. {error}", name(path));
-    // One byte more than allowed is enough to know that it is too large.
-    let read = || -> std::io::Result<Vec<u8>> {
-        let mut bytes = Vec::new();
-        let file = File::open(path)?;
-        file.take(MAX_FILE_SIZE + 1).read_to_end(&mut bytes)?;
-        Ok(bytes)
-    };
-    let bytes = read().map_err(|error| failed(error.to_string()))?;
+    let bytes = read(path, MAX_FILE_SIZE).map_err(|error| failed(error.to_string()))?;
     format::read(&bytes).map_err(|error| failed(error.to_string()))
+}
+
+/// Reads an image and makes a block of it. The error is a message for the user.
+pub fn open_image(path: &Path) -> Result<BlockKind, String> {
+    let failed = |error: String| format!("{} was not inserted. {error}", name(path));
+    let bytes = read(path, MAX_IMAGE_BYTES as u64).map_err(|error| failed(error.to_string()))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        let limit = MAX_IMAGE_BYTES / (1024 * 1024);
+        return Err(failed(format!("It is larger than {limit} MB.")));
+    }
+    radium_layout::read_image(bytes).map_err(failed)
+}
+
+/// Reads a file, but at most one byte more than `limit`. That is enough to know that
+/// it is too large.
+fn read(path: &Path, limit: u64) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = File::open(path)?;
+    file.take(limit + 1).read_to_end(&mut bytes)?;
+    Ok(bytes)
 }
 
 /// Writes a document so that a crash at any moment leaves either the old file or

@@ -11,7 +11,7 @@ use std::thread::{self, Thread};
 use eframe::egui::{self, Id, Key, Modal};
 use rfd::AsyncFileDialog;
 
-use crate::files::EXTENSION;
+use crate::files::{EXTENSION, IMAGE_EXTENSIONS};
 
 /// Asks a question in front of the document. Returns the number of the button that
 /// was chosen. The last one is for doing nothing, and Escape chooses it too.
@@ -44,6 +44,8 @@ pub enum Ask {
     Open,
     /// With a suggested file name.
     Save(String),
+    /// An image to insert.
+    Image,
 }
 
 /// Shows a dialog. The answer is `None` if the user cancels it.
@@ -52,7 +54,11 @@ pub fn show(
     context: &egui::Context,
     parent: Option<&eframe::Frame>,
 ) -> Receiver<Option<PathBuf>> {
-    let mut dialog = AsyncFileDialog::new().add_filter("Radium Notebook document", &[EXTENSION]);
+    let mut dialog = AsyncFileDialog::new();
+    dialog = match ask {
+        Ask::Open | Ask::Save(_) => dialog.add_filter("Radium Notebook document", &[EXTENSION]),
+        Ask::Image => dialog.add_filter("Image", &IMAGE_EXTENSIONS),
+    };
     if let Some(parent) = parent {
         dialog = dialog.set_parent(parent);
     }
@@ -61,7 +67,7 @@ pub fn show(
     // macOS allows a dialog to be made only on the main thread, which is this one.
     // Waiting for it may happen anywhere.
     let future = match ask {
-        Ask::Open => wait_later(dialog.pick_file()),
+        Ask::Open | Ask::Image => wait_later(dialog.pick_file()),
         Ask::Save(name) => wait_later(dialog.set_file_name(name).save_file()),
     };
     // If the thread does not start, the answer never comes, which counts as

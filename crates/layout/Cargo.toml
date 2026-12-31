@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+image.workspace = true
 radium-core = { path = "../core" }
 typst.workspace = true
 typst-layout.workspace = true

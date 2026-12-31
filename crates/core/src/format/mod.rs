@@ -9,26 +9,31 @@ mod archive;
 mod schema;
 
 use std::fmt;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
 use self::archive::Entry;
-use crate::doc::{Document, MAX_BLOCKS};
+use crate::doc::{BlockId, Document, MAX_BLOCKS};
+use crate::image::{ImageData, MAX_IMAGE_BYTES, MAX_IMAGES};
 
 /// The version of the layout and schema that this app writes. Version 2 came with
 /// M4. It adds optional fields to version 1, and gives one character a meaning.
-const SCHEMA_VERSION: u32 = 2;
+/// Version 3 comes with M5, and adds images.
+const SCHEMA_VERSION: u32 = 3;
 
 const FORMAT_NAME: &str = "radium-math";
 const MANIFEST: &str = "manifest.json";
 const DOCUMENT: &str = "document.json";
+/// The folder of the images.
+const ASSETS: &str = "assets/";
 
 /// The largest file that is opened, in bytes. Callers check it before they load a
 /// file into memory.
 pub const MAX_FILE_SIZE: u64 = 100 * 1024 * 1024;
 const MAX_DOCUMENT_SIZE: u64 = 32 * 1024 * 1024;
-/// Far above what a document needs.
-const MAX_ENTRIES: usize = 1000;
+/// The manifest, the document and its images.
+const MAX_ENTRIES: usize = 2 + MAX_IMAGES;
 
 /// Why a file cannot be read or written, for the user.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -92,8 +97,31 @@ pub fn write(doc: &Document) -> Result<Vec<u8>, FileError> {
         return Err(FileError::TooLarge);
     }
     let entry = |name, content| Entry { name, content };
-    let entries = [entry(MANIFEST, &manifest), entry(DOCUMENT, &document)];
+    let mut entries = vec![entry(MANIFEST, &manifest), entry(DOCUMENT, &document)];
+    let assets = assets(doc);
+    let bytes: usize = assets.iter().map(|(_, image)| image.bytes().len()).sum();
+    if assets.len() > MAX_IMAGES || bytes > MAX_IMAGE_BYTES {
+        return Err(FileError::TooLarge);
+    }
+    let names: Vec<String> = assets
+        .iter()
+        .map(|(name, _)| format!("{ASSETS}{name}"))
+        .collect();
+    for (name, (_, image)) in names.iter().zip(&assets) {
+        entries.push(entry(name, image.bytes()));
+    }
     archive::write(&entries).ok_or(FileError::TooLarge)
+}
+
+/// The images with their file names. Each is stored once, and named after the first
+/// block that shows it.
+fn assets(doc: &Document) -> Vec<(String, &Arc<ImageData>)> {
+    let name =
+        |(id, image): (BlockId, &ImageData)| format!("{}.{}", id.0, image.format().extension());
+    let images = doc.images().into_iter();
+    images
+        .map(|(id, image)| (name((id, image)), image))
+        .collect()
 }
 
 /// Indented and in a fixed order, so that two versions of a document can be
@@ -116,11 +144,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
     if manifest.format != FORMAT_NAME {
         return Err(FileError::NotRadium);
     }
-    // The same structs read versions 1 and 2. A later version adds its case here, and
-    // a function that turns the structs of version 2 into its own.
+    // The same structs read all versions. A version that changes what older files mean
+    // adds a function here that turns those into its own.
     let version = manifest.schema_version;
     match version {
-        1 | SCHEMA_VERSION => {}
+        1..=SCHEMA_VERSION => {}
         newer if newer > SCHEMA_VERSION => {
             // It ends up in a message, so it must look like a version.
             let is_version = |c: &char| c.is_ascii_alphanumeric() || ".-+".contains(*c);
@@ -134,7 +162,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
         return damaged("some of it is missing or was changed outside Radium Notebook");
     };
     // Only names from the fixed layout, so no name can lead anywhere else.
-    let [_, document] = entries.as_slice() else {
+    let [_, document, files @ ..] = entries.as_slice() else {
         return damaged("it does not contain the right files");
     };
     if document.name != DOCUMENT {
@@ -150,7 +178,22 @@ pub fn read(bytes: &[u8]) -> Result<Document, FileError> {
     } else {
         document
     };
-    document.try_into()
+    let mut images = Vec::new();
+    for Entry { name, content } in files {
+        let name = name.strip_prefix(ASSETS);
+        match (name, ImageData::new(content.to_vec())) {
+            (Some(name), Some(image)) => images.push((name, Arc::new(image))),
+            _ => return damaged("it holds a file that is not an image"),
+        }
+    }
+    let doc = document.read(&images)?;
+    // The names are as this app gives them, and no image is left over.
+    let expected = assets(&doc);
+    let expected = expected.iter().map(|(name, _)| name.as_str());
+    if !expected.eq(images.iter().map(|(name, _)| *name)) {
+        return damaged("its images are not the ones it shows");
+    }
+    Ok(doc)
 }
 
 #[cfg(test)]

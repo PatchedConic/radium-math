@@ -292,6 +292,12 @@ pub fn write(blocks: &[BlockKind]) -> String {
                 write_text(text, &mut out);
             }
             BlockKind::Math { row, .. } => out.push_str(&format!("$${row}$$")),
+            // Text cannot hold the image. Other programs see where it was.
+            BlockKind::Image { caption, .. } => {
+                out.push_str("![");
+                write_text(caption, &mut out);
+                out.push_str("]()");
+            }
         }
     }
     out
@@ -463,6 +469,7 @@ mod tests {
                 text: t,
             } => format!("{}{depth} {}", if *ordered { "n" } else { "-" }, text(t)),
             BlockKind::Math { row, .. } => format!("${row}"),
+            BlockKind::Image { .. } => unreachable!("Markdown gives no images"),
         };
         read(markdown).iter().map(block).collect()
     }
